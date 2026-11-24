@@ -142,3 +142,32 @@ the transport into the model.
 </EXTREMELY-IMPORTANT>
 
 Historical Developer PDF limits: **50 MB or 1,000 pages** per file. Check current Cloud model/media limits for production, not Files storage limits. Use generateContent `fileData.fileUri` in Batch (GCS for Cloud, uploaded Files URI for Developer); Interactions uses typed document input blocks. Developer Batch also supports inline data within its request-size limit. Gemini 3 media_resolution changes image tokenization; the historical 258/page calculation is not a guarantee for every model/resolution.
+
+## Page slicing on Vertex: skim then zoom (2026-11-23)
+
+Google's file-slicing controls (`processing.page_options`, `content_layers`; SDK `Part.document_metadata`) are documented for the Developer Interactions API. **On Vertex they are accepted or rejected but never applied.** Measured on `gemini-3.8-flash`, location `global`, Flex header, 44-page slide PDF, question "which page has the table titled X":
+
+- generateContent rejects `processing` on a part (HTTP 400, unknown name). generateContent v1/v1beta1 accept `documentMetadata`, and the v1beta1 Interactions endpoint accepts `processing`, but both ignore them.
+- Developer API route untested (AI Studio prepay depleted, HTTP 402).
+
+| Request | Image tokens | Note |
+|---|---|---|
+| Whole PDF | 23,188 | baseline |
+| Whole PDF, `mediaResolution` LOW | 11,616 | answer still correct |
+| `documentMetadata` PAGE_TEXT | 23,188 | ignored |
+| `documentMetadata` page 20 only, HIGH | 48,400 | whole deck at high res; transcribed a table from a different page |
+| Local skim: `pdftotext` sent as text | 9,096 (text) | locates the page |
+| Local one-page cut, inline, HIGH | 1,100 | table transcribed verbatim |
+| Skim + zoom | about 10.2k total | vs 23.2k |
+
+**Page-marker pitfall.** Without a marker per page the model answered "15" from the slide footer "15 / 34" instead of PDF page 20. Every page in the skim text carries `=== PDF page N ===` (1-indexed), and the prompt says to ignore printed numbers.
+
+This is a locating step, not a substitute for sending the PDF: the "Send the PDF, not extracted text" rule above still governs extraction. The skim text only picks the page; the answer comes from the native one-page cut.
+
+```bash
+S=skills/gemini-vertex/scripts/skim_zoom.py   # needs ADC, GOOGLE_CLOUD_PROJECT, pdftotext; one model call per run
+$S skim deck.pdf "which page has the table titled X?"   # -> {"pages": [20], "reason": "..."}
+$S zoom deck.pdf 20 "transcribe the table titled X"     # pages like 20 or 3,5-7
+```
+
+Both print token counts to stderr; `--model` overrides the `vision` role (before the subcommand). Pilot one document before looping, as everywhere else.
