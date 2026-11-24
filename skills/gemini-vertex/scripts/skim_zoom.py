@@ -1,39 +1,39 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pypdf", "google-genai"]
+# dependencies = ["google-genai"]
 # ///
-"""Skim-then-zoom for PDFs on Vertex: find the page cheaply, then read only that page at high resolution.
+"""Skim-then-zoom for PDFs on Vertex using native Gemini 4 page slicing.
 
-    skim_zoom.py skim PDF QUESTION        # text-only call; prints {"pages": [...], "reason": "..."}
-    skim_zoom.py zoom PDF PAGES QUESTION  # one-page cut sent inline at HIGH resolution; prints the answer
+    skim_zoom.py skim PDF QUESTION         # PAGE_TEXT whole doc; prints {"pages": [...], "reason": "..."}
+    skim_zoom.py zoom PDF RANGE QUESTION   # PAGE_IMAGE on RANGE at HIGH resolution; prints the answer
 
-PAGES is like `20` or `3,5-7` (1-indexed PDF pages). Each invocation makes exactly one model call.
-Vertex ignores documentMetadata page slicing, so the skim and the cut are done locally.
-See references/files-api.md ("Page slicing on Vertex: skim then zoom").
+PDF may be a local path (sent inline) or a gs:// URI (sent as file_data).
+RANGE is N or N-M (one 1-indexed contiguous range). Each invocation makes one model call.
+Requires a Gemini 4 model: Vertex ignores Part.documentMetadata on Gemini 3.x (measured 2026-11-23),
+and Vertex Flex rejects Gemini 4, so calls use standard-tier Vertex v1beta1 on location=global.
+See references/files-api.md ("Page slicing on Vertex (2026-11-23)").
 """
 import argparse
-import io
 import os
-import subprocess
+import re
 import sys
 from pathlib import Path
 
-import pypdf
 from google import genai
 from google.genai import types
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "lib"))
 from gemini_models import resolve_model  # noqa: E402
 
-FLEX_HEADER = {"X-Vertex-AI-LLM-Shared-Request-Type": "flex"}
+MAX_OUTPUT_TOKENS = 8192
+RANGE_RE = re.compile(r"^\s*(\d+)(?:\s*-\s*(\d+))?\s*$")
 
 SKIM_PROMPT = (
-    "Below is the text of a PDF, one section per page. Each section starts with a marker line "
-    "`=== PDF page N ===`, where N is the 1-indexed PDF page. Answer with PDF page numbers taken from "
-    "those markers only. Ignore any slide, footer or printed page numbers inside the text.\n\n"
-    "Question: {question}\n\nReturn JSON: {{\"pages\": [PDF page numbers that answer the question], "
-    "\"reason\": \"one sentence\"}}.\n\n{text}"
+    "Find which 1-indexed PDF pages answer the question below. "
+    "Use 1-indexed PDF page numbers only; ignore any printed slide, footer, or document page numbers.\n\n"
+    "Question: {question}\n\n"
+    'Return JSON: {{"pages": [1-indexed PDF page numbers], "reason": "one sentence"}}.'
 )
 
 SKIM_SCHEMA = {
@@ -43,61 +43,69 @@ SKIM_SCHEMA = {
 }
 
 
-def label_pages(pdf_path: str) -> str:
-    """Per-page text from one pdftotext call, each page preceded by `=== PDF page N ===`."""
-    out = subprocess.run(
-        ["pdftotext", "-layout", str(pdf_path), "-"], capture_output=True, text=True, check=True
-    ).stdout
-    pages = out.split("\f")
-    if pages and not pages[-1].strip():
-        pages.pop()
-    return "\n".join(f"=== PDF page {i} ===\n{t.rstrip()}\n" for i, t in enumerate(pages, 1))
+def parse_range(spec: str) -> tuple[int, int]:
+    """'20' -> (20, 20), '3-5' -> (3, 5); raises ValueError on anything else."""
+    m = RANGE_RE.match(spec)
+    if not m:
+        raise ValueError(f"bad page range {spec!r}: expected N or N-M (one contiguous 1-indexed range)")
+    start = int(m.group(1))
+    end = int(m.group(2)) if m.group(2) is not None else start
+    if start < 1 or end < start:
+        raise ValueError(f"bad page range {spec!r}: pages are 1-indexed and ranges must ascend")
+    return start, end
 
 
-def parse_pages(spec: str) -> list[int]:
-    """'3,5-7' -> [3, 5, 6, 7]; raises ValueError on anything malformed."""
-    pages: list[int] = []
-    for part in spec.split(","):
-        part = part.strip()
-        try:
-            if "-" in part:
-                a, b = (int(x) for x in part.split("-", 1))
-            else:
-                a = b = int(part)
-        except ValueError:
-            raise ValueError(f"bad page spec {part!r} in {spec!r}") from None
-        if a < 1 or b < a:
-            raise ValueError(f"bad page range {part!r}: pages are 1-indexed and ranges ascend")
-        pages.extend(range(a, b + 1))
-    return pages
+def require_gemini4(model: str) -> str:
+    if not model.startswith("gemini-4"):
+        raise ValueError(
+            f"Vertex ignores documentMetadata on Gemini 3.x (measured 2026-11-23); "
+            f"pass a Gemini 4 model (got {model!r})"
+        )
+    return model
 
 
-def cut_pages(pdf_path: str, pages: list[int]) -> bytes:
-    """New in-memory PDF holding only the given 1-indexed pages."""
-    reader = pypdf.PdfReader(str(pdf_path))
-    n = len(reader.pages)
-    writer = pypdf.PdfWriter()
-    for p in pages:
-        if not 1 <= p <= n:
-            raise ValueError(f"page {p} out of range: PDF has {n} pages")
-        writer.add_page(reader.pages[p - 1])
-    buf = io.BytesIO()
-    writer.write(buf)
-    return buf.getvalue()
+def make_pdf_part(source: str, *, document_metadata, media_resolution=None) -> types.Part:
+    kwargs: dict = {"document_metadata": document_metadata}
+    if media_resolution is not None:
+        kwargs["media_resolution"] = media_resolution
+    if source.startswith("gs://"):
+        kwargs["file_data"] = types.FileData(file_uri=source, mime_type="application/pdf")
+    else:
+        kwargs["inline_data"] = types.Blob(data=Path(source).read_bytes(), mime_type="application/pdf")
+    return types.Part(**kwargs)
 
 
-def build_skim_request(pdf_path: str, question: str, model: str | None):
-    text = SKIM_PROMPT.format(question=question, text=label_pages(pdf_path))
-    contents = [types.Content(role="user", parts=[types.Part.from_text(text=text)])]
-    config = types.GenerateContentConfig(response_mime_type="application/json", response_schema=SKIM_SCHEMA)
-    return resolve_model("vision", model), contents, config
+def build_skim_request(source: str, question: str, model: str | None):
+    resolved = require_gemini4(resolve_model("vision", model))
+    pdf_part = make_pdf_part(
+        source,
+        document_metadata=types.DocumentMetadata(content_layers=["PAGE_TEXT"]),
+    )
+    prompt = SKIM_PROMPT.format(question=question)
+    contents = [types.Content(role="user", parts=[pdf_part, types.Part.from_text(text=prompt)])]
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=SKIM_SCHEMA,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+    )
+    return resolved, contents, config
 
 
-def build_zoom_request(pdf_path: str, pages: list[int], question: str, model: str | None):
-    part = types.Part.from_bytes(data=cut_pages(pdf_path, pages), mime_type="application/pdf")
-    config = types.GenerateContentConfig(media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH)
-    contents = [types.Content(role="user", parts=[part, types.Part.from_text(text=question)])]
-    return resolve_model("vision", model), contents, config
+def build_zoom_request(source: str, page_range: tuple[int, int], question: str, model: str | None):
+    resolved = require_gemini4(resolve_model("vision", model))
+    start, end = page_range
+    pdf_part = make_pdf_part(
+        source,
+        document_metadata=types.DocumentMetadata(
+            start_page=start,
+            end_page=end,
+            content_layers=["PAGE_IMAGE"],
+        ),
+        media_resolution=types.PartMediaResolution(level="MEDIA_RESOLUTION_HIGH"),
+    )
+    contents = [types.Content(role="user", parts=[pdf_part, types.Part.from_text(text=question)])]
+    config = types.GenerateContentConfig(max_output_tokens=MAX_OUTPUT_TOKENS)
+    return resolved, contents, config
 
 
 def make_client():
@@ -105,7 +113,7 @@ def make_client():
         vertexai=True,
         project=os.environ.get("GOOGLE_CLOUD_PROJECT"),
         location="global",
-        http_options=types.HttpOptions(headers=FLEX_HEADER),
+        http_options=types.HttpOptions(api_version="v1beta1"),
     )
 
 
@@ -116,6 +124,8 @@ def call_model(client, model, contents, config):
 
 def print_usage(response) -> None:
     u = response.usage_metadata
+    if u is None:
+        return
     print(
         f"usage: prompt={u.prompt_token_count} candidates={u.candidates_token_count} total={u.total_token_count}",
         file=sys.stderr,
@@ -126,21 +136,26 @@ def print_usage(response) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", help="model override (default: the 'vision' role)")
+    ap.add_argument("--model", help="Gemini 4 model override (default: the 'vision' role)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sk = sub.add_parser("skim")
     sk.add_argument("pdf")
     sk.add_argument("question")
     zm = sub.add_parser("zoom")
     zm.add_argument("pdf")
-    zm.add_argument("pages")
+    zm.add_argument("range")
     zm.add_argument("question")
     args = ap.parse_args(argv)
 
-    if args.cmd == "skim":
-        req = build_skim_request(args.pdf, args.question, args.model)
-    else:
-        req = build_zoom_request(args.pdf, parse_pages(args.pages), args.question, args.model)
+    try:
+        if args.cmd == "skim":
+            req = build_skim_request(args.pdf, args.question, args.model)
+        else:
+            req = build_zoom_request(args.pdf, parse_range(args.range), args.question, args.model)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
     response = call_model(make_client(), *req)
     print(response.text)
     print_usage(response)

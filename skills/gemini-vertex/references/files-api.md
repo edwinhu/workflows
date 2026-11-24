@@ -143,31 +143,29 @@ the transport into the model.
 
 Historical Developer PDF limits: **50 MB or 1,000 pages** per file. Check current Cloud model/media limits for production, not Files storage limits. Use generateContent `fileData.fileUri` in Batch (GCS for Cloud, uploaded Files URI for Developer); Interactions uses typed document input blocks. Developer Batch also supports inline data within its request-size limit. Gemini 3 media_resolution changes image tokenization; the historical 258/page calculation is not a guarantee for every model/resolution.
 
-## Page slicing on Vertex: skim then zoom (2026-11-23)
+## Page slicing on Vertex (2026-11-23)
 
-Google's file-slicing controls (`processing.page_options`, `content_layers`; SDK `Part.document_metadata`) are documented for the Developer Interactions API. **On Vertex they are accepted or rejected but never applied.** Measured on `gemini-3.8-flash`, location `global`, Flex header, 44-page slide PDF, question "which page has the table titled X":
+On Vertex (`location="global"`, `api_version="v1beta1"`), **Gemini 4 applies `Part.documentMetadata` page slicing (`start_page`, `end_page`, `content_layers`)**, whereas **Gemini 3.x accepts and silently ignores it**. `countTokens` also ignores `documentMetadata`, and Vertex Flex rejects Gemini 4 (HTTP 400 `"Flex API is not supported for model: gemini-4-hydrogen."`), so native slicing runs at standard-tier Gemini 4 pricing.
 
-- generateContent rejects `processing` on a part (HTTP 400, unknown name). generateContent v1/v1beta1 accept `documentMetadata`, and the v1beta1 Interactions endpoint accepts `processing`, but both ignore them.
-- Developer API route untested (AI Studio prepay depleted, HTTP 402).
+Measured 2026-11-23 (Vertex, `location="global"`, `api_version="v1beta1"`, inline PDF, 44-page slide deck):
 
-| Request | Image tokens | Note |
+| Request | Tokens | Result |
 |---|---|---|
-| Whole PDF | 23,188 | baseline |
-| Whole PDF, `mediaResolution` LOW | 11,616 | answer still correct |
-| `documentMetadata` PAGE_TEXT | 23,188 | ignored |
-| `documentMetadata` page 20 only, HIGH | 48,400 | whole deck at high res; transcribed a table from a different page |
-| Local skim: `pdftotext` sent as text | 9,096 (text) | locates the page |
-| Local one-page cut, inline, HIGH | 1,100 | table transcribed verbatim |
-| Skim + zoom | about 10.2k total | vs 23.2k |
+| `gemini-3.8-flash`, `documentMetadata` page 20 `PAGE_IMAGE`, standard tier | 23,188 image | ignored: model saw all 44 pages |
+| `gemini-3.8-flash`, same, Flex | 23,188 image | ignored |
+| `countTokens` with/without `documentMetadata` (`3.8-flash`) | 24,665 both | `countTokens` does not reflect slicing |
+| `gemini-4-hydrogen`, page 20 `PAGE_IMAGE`, default res | 527 image | applied |
+| `gemini-4-hydrogen`, `PAGE_TEXT` whole doc (skim) | 8,917 text | answered PDF page 20 correctly with NO local page markers |
+| `gemini-4-hydrogen`, page 20 `PAGE_IMAGE` + part `mediaResolution` HIGH | 1,100 image | table transcribed verbatim |
+| `gemini-4-hydrogen` with Flex header | — | HTTP 400 `"Flex API is not supported for model: gemini-4-hydrogen."` |
+| (earlier) local route: `pdftotext` text w/ markers on `3.8-flash` Flex, then `pypdf` one-page cut HIGH | 9,555 text + 1,100 image | correct, but needed per-page markers (footer `"15 / 34"` otherwise misled the model) |
 
-**Page-marker pitfall.** Without a marker per page the model answered "15" from the slide footer "15 / 34" instead of PDF page 20. Every page in the skim text carries `=== PDF page N ===` (1-indexed), and the prompt says to ignore printed numbers.
-
-This is a locating step, not a substitute for sending the PDF: the "Send the PDF, not extracted text" rule above still governs extraction. The skim text only picks the page; the answer comes from the native one-page cut.
+**Cost tradeoff.** `gemini-4-hydrogen` standard tier is $1.50/1M input vs `gemini-3.8-flash` Flex at half of $0.75/1M ($0.375/1M). The local route on `3.8-flash` Flex is cheaper per call, but requires local `pdftotext`/`pypdf` tooling and explicit per-page markers; native slicing works directly on inline PDFs or `gs://` URIs with no local extraction. Set `max_output_tokens` generously (e.g. `8192`): Gemini 4 thinking consumed a 200-token cap and returned empty text.
 
 ```bash
-S=skills/gemini-vertex/scripts/skim_zoom.py   # needs ADC, GOOGLE_CLOUD_PROJECT, pdftotext; one model call per run
-$S skim deck.pdf "which page has the table titled X?"   # -> {"pages": [20], "reason": "..."}
-$S zoom deck.pdf 20 "transcribe the table titled X"     # pages like 20 or 3,5-7
+S=skills/gemini-vertex/scripts/skim_zoom.py   # needs ADC, GOOGLE_CLOUD_PROJECT; one model call per run; local PDF or gs:// URI
+$S skim deck.pdf "which page has the table titled X?"    # PAGE_TEXT whole doc -> {"pages": [20], "reason": "..."}
+$S zoom deck.pdf 20 "transcribe the table titled X"      # PAGE_IMAGE + part HIGH res; RANGE is N or N-M (one contiguous range)
 ```
 
-Both print token counts to stderr; `--model` overrides the `vision` role (before the subcommand). Pilot one document before looping, as everywhere else.
+Both print token counts to stderr; `--model` overrides the `vision` role (before the subcommand) and must be a `gemini-4*` model. Pilot one document before looping, as everywhere else.

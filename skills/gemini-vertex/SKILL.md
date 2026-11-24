@@ -21,7 +21,7 @@ user-invocable: false
 
 **Route by row count: ≤10 documents/rows → Cloud Flex PayGo; more → Cloud Batch.** This is a judgment default from Flex throughput (~9 rows/hour at peak, measured on Developer Flex). Flex gives the same 50% discount as one direct `generate_content` call per row: no GCS JSONL, no queue, no import-format failures. A bulk-guard redirect for a few documents lands on Flex, not a Batch job; recipe in [Flex](references/flex-inference.md#few-document-extraction).
 
-For one large PDF where only a page or two matters, skim locally and zoom on one cut page: [skim then zoom](references/files-api.md#page-slicing-on-vertex-skim-then-zoom-2026-11-23); `documentMetadata` page slicing is ignored on Vertex.
+For one large PDF where only a page or two matters, use native `documentMetadata` skim-then-zoom on Gemini 4 (`v1beta1`, standard tier): [page slicing on Vertex](references/files-api.md#page-slicing-on-vertex-2026-11-23).
 
 | Tier | Use | Price / availability | Request path |
 |---|---|---|---|
