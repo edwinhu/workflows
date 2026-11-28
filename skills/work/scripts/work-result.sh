@@ -1,22 +1,21 @@
 #!/usr/bin/env bash
-# work-result.sh — adjudicate the JSON that `farm.sh --out` wrote for a work run, then print it.
+# work-result.sh — adjudicate a work run's result JSON, then print its verdict and score table.
 #
 #   work-result.sh <work-result.json>
 #
-# exit 0  shape is a work gate return, every claimed mechanical exit code was re-observed, overallPass true
+# exit 0  shape is a work gate return, mechanical claims verified, overallPass true
 # exit 1  same, but overallPass false — the run FAILED. Verdict and score table still print on stdout.
 # exit 2  refused — stdout stays empty, every reason is named on stderr
 #
-# THIS EXIT CODE IS THE VERDICT. A model is in the return path (the delegated agent transcribes the
-# workflow's object into the file), so a caller reading overallPass out of the file is trusting that
-# model; the adjudication below is what makes the code trustworthy where the field is not.
+# THIS EXIT CODE IS THE VERDICT. Never read overallPass out of the file directly.
 #
-# Adjudication: `args.json` beside the result names each mechanical check's cmd, and EVERY declared
-# check is re-run here, in a shell, from the run's projectDir. Not only the claimed passes: this file
-# is a transcription of the gate object, so a transcription pairing a claimed-failed check with
-# overallPass true would otherwise be waved through. Re-running all of them is affordable because a
-# workflow exposes one entry point per component. The one exception is a check claiming exitCode -1,
-# the sentinel for a probe that never reported: no claim exists to contradict, so it FAILS not refuses.
+# Adjudication: `args.json` beside the result declares each mechanical check's cmd. Shape, selector
+# consistency, kill-code refusal (124/137/143), and readOnly tree guards always run. Mechanical shell
+# re-runs are skipped only when `args.json.resultProvenance` proves the file came unmodified from a
+# script-produced path (`work-checks` via work-stage.mjs assemble, or `farm-extract` via farm.sh
+# extracting .result from tasks/<id>.output) and its source artifact still matches by sha256 and
+# contents. Any absence or mismatch falls back to re-running every declared check in projectDir.
+# Exit code -1 (unreported probe sentinel) is skipped as a FAIL, not refused.
 set -euo pipefail
 
 # key -> required JSON type. Must stay identical to the gate return at the tail of
@@ -84,6 +83,7 @@ fi
 # a real verdict reported as could-not-run, which is the one code a caller cannot act on. The prompt in
 # farm.sh now names the envelope explicitly; this stays tolerant because the writer is a model and the
 # envelope is unambiguous — no gate keys at the top, all of them one level down.
+UNWRAPPED=0
 if printf '%s' "$SLURP" | jq -e '
   .[0] as $r
   | ($r | type) == "object"
@@ -93,6 +93,7 @@ if printf '%s' "$SLURP" | jq -e '
   printf 'work-result.sh: unwrapped the Workflow tool envelope — the gate return was nested under .result (top level: %s)\n' \
     "$(printf '%s' "$SLURP" | jq -r '.[0] | keys | join(", ")')" >&2
   SLURP=$(printf '%s' "$SLURP" | jq '[ .[0].result ]')
+  UNWRAPPED=1
 fi
 
 PROBLEMS=$(printf '%s' "$SLURP" | jq -r --argjson contract "$CONTRACT" --argjson optional "$OPTIONAL" '
@@ -166,6 +167,125 @@ jq -e '
 RUN_BASELINE=$(jq -r '.runBaseline // empty' -- "$ARGS")
 if [[ "$RUN_BASELINE" =~ ^[0-9a-f]{40,64}$ ]]; then export WORK_RUN_BASELINE="$RUN_BASELINE"; else unset WORK_RUN_BASELINE; fi
 
+# Provenance check: skip shell re-runs only when args.json.resultProvenance cryptographically ties
+# $FILE to a script-produced artifact (work-checks.sh's checks.json or farm.sh's tasks/<id>.output).
+MECH_COUNT=$(jq -r '(.mechanicalChecks // []) | length' -- "$ARGS")
+TRUST_PROVENANCE=0
+if [ "$MECH_COUNT" -gt 0 ]; then
+  PROV_STATUS=$(python3 - "$FILE" "$ARGS" "$UNWRAPPED" <<'PY'
+import hashlib, json, os, sys
+
+file_path, args_path, unwrapped = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def fail(reason):
+    print(f"FALLBACK {reason}")
+    sys.exit(0)
+
+def sha256_file(path):
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+if unwrapped == "1":
+    fail("unwrapped envelope")
+
+try:
+    with open(args_path, encoding="utf-8") as fh:
+        args = json.load(fh)
+except (OSError, ValueError):
+    fail("unreadable args.json")
+
+prov = args.get("resultProvenance") if isinstance(args, dict) else None
+if not isinstance(prov, dict):
+    fail("no provenance")
+
+real_file = os.path.realpath(file_path)
+if prov.get("outFile") != real_file:
+    fail("outFile mismatch")
+
+try:
+    actual_out_sha = sha256_file(file_path)
+except OSError:
+    fail("unreadable result file")
+
+if prov.get("outSha256") != actual_out_sha:
+    fail("outSha256 mismatch")
+
+try:
+    with open(file_path, encoding="utf-8") as fh:
+        res_obj = json.load(fh)
+except (OSError, ValueError):
+    fail("unparseable result file")
+
+kind = prov.get("kind")
+if kind == "farm-extract":
+    src = prov.get("sourceOutputFile")
+    src_sha = prov.get("sourceSha256")
+    if not isinstance(src, str) or not src or not os.path.isfile(src):
+        fail("sourceOutputFile missing")
+    try:
+        actual_src_sha = sha256_file(src)
+    except OSError:
+        fail("sourceOutputFile unreadable")
+    if src_sha != actual_src_sha:
+        fail("sourceSha256 mismatch")
+    try:
+        with open(src, encoding="utf-8") as fh:
+            env = json.load(fh)
+    except (OSError, ValueError):
+        fail("sourceOutputFile invalid JSON")
+    if not isinstance(env, dict) or "result" not in env or env["result"] != res_obj:
+        fail("source .result mismatch")
+    print("TRUSTED farm-extract")
+    sys.exit(0)
+
+if kind == "work-checks":
+    chk = prov.get("checksFile")
+    chk_sha = prov.get("checksSha256")
+    if not isinstance(chk, str) or not chk or not os.path.isfile(chk):
+        fail("checksFile missing")
+    try:
+        actual_chk_sha = sha256_file(chk)
+    except OSError:
+        fail("checksFile unreadable")
+    if chk_sha != actual_chk_sha:
+        fail("checksSha256 mismatch")
+    try:
+        with open(chk, encoding="utf-8") as fh:
+            checks_obj = json.load(fh)
+    except (OSError, ValueError):
+        fail("checksFile invalid JSON")
+    if not isinstance(checks_obj, dict) or not isinstance(checks_obj.get("mechanical"), list):
+        fail("checks.json mechanical mismatch")
+    res_mech = res_obj.get("mechanical") if isinstance(res_obj, dict) else None
+    if not isinstance(res_mech, list):
+        fail("checks.json mechanical mismatch")
+    for decl in args.get("mechanicalChecks") or []:
+        name, cmd = decl.get("name"), decl.get("cmd")
+        c_match = next((m for m in checks_obj["mechanical"] if isinstance(m, dict) and m.get("name") == name and m.get("cmd") == cmd), None)
+        r_match = next((m for m in res_mech if isinstance(m, dict) and m.get("name") == name), None)
+        if not c_match or not r_match:
+            fail("checks.json mechanical mismatch")
+        c_code, r_code = c_match.get("exitCode"), r_match.get("exitCode")
+        if type(c_code) is not int or type(r_code) is not int or c_code != r_code:
+            fail("checks.json mechanical mismatch")
+    print("TRUSTED work-checks")
+    sys.exit(0)
+
+fail("unknown provenance kind")
+PY
+  )
+  case "$PROV_STATUS" in
+    TRUSTED\ *)
+      TRUST_PROVENANCE=1
+      printf 'work-result.sh: mechanical checks trusted via %s provenance (skipped %s re-run(s))\n' \
+        "${PROV_STATUS#TRUSTED }" "$MECH_COUNT" >&2 ;;
+    *)
+      TRUST_PROVENANCE=0
+      printf 'work-result.sh: mechanical checks re-run in shell (%s)\n' \
+        "${PROV_STATUS#FALLBACK }" >&2 ;;
+  esac
+fi
+
 while IFS=' ' read -r name64 cmd64; do
   [ -n "$name64" ] || continue
   name=$(printf '%s' "$name64" | base64 -d)
@@ -204,6 +324,10 @@ while IFS=' ' read -r name64 cmd64; do
   # claim was made, so there is nothing to re-run against. Structurally unadjudicable, and a
   # legitimate FAIL carried by overallPass — refusing here would lose a verdict the gate got right.
   if [ "$claimed" = -1 ]; then continue; fi
+
+  # Verified provenance proved the result came unmodified from a script-executed path; internal
+  # consistency and kill-code checks above still ran.
+  if [ "$TRUST_PROVENANCE" = 1 ]; then continue; fi
 
   # stdin from /dev/null: the loop is fed by the process substitution below, and a cmd that reads
   # stdin would otherwise eat the remaining checks and end the loop early — a silent skip.
