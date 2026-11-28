@@ -918,7 +918,9 @@ CRONMSG
   out=$(run_one workflow "Call the Workflow tool with scriptPath $wf_script and no args. Do not write your own script and do not pass any args.
 
 CRITICAL — Workflow returns IMMEDIATELY with a task id and then keeps running in the background. If you end your turn at that point the session exits and the entire run is destroyed. You MUST NOT end your turn until the workflow has actually returned. It may take 20-60 minutes.
-After calling Workflow, stay alive by polling: run \`sleep 120\` via Bash, then check whether it finished (ToolSearch for \"select:TaskList,TaskGet,TaskOutput\" and use those, or read the workflow transcript directory named in the Workflow result). Repeat for as long as it takes. Never emit a final text message while the workflow is still running.
+After calling Workflow, take the Task ID (<ID>) from its result and wait in the FOREGROUND with this single Bash call (timeout 590000, run_in_background false):
+  end=\$((SECONDS+540)); until f=\$(echo \"\${TMPDIR:-/tmp}\"/claude-\"\$(id -u)\"/*/*/tasks/<ID>.output); [ -s \"\$f\" ] || [ \"\$SECONDS\" -ge \"\$end\" ]; do sleep 20; done; [ -s \"\$f\" ] && echo \"DONE \$f\" || echo \"RUNNING\"
+Repeat that exact foreground Bash call until it prints DONE (or a <task-notification> arrives). Start no background jobs, do not use Monitor or bare sleep, and never use pkill/pgrep. Never emit a final text message while the workflow is still running.
 
 When it returns, write the SCRIPT'S OWN RETURN VALUE to $OUT as a single JSON document using the Write tool — verbatim, no commentary, no summarising. The Workflow tool wraps it: the tool result is an envelope {summary, agentCount, logs, totalTokens, result, …} and the script's return value is the object under its \`result\` key. Write THAT object, unwrapped, as the whole document. Do not write the envelope, and do not add a \`result\` key of your own. If Workflow throws, write {\"error\": \"<exact error text>\"} to that same path. Do not retry with invented arguments." "" "" "$BUDGET" "${FARM_MAX_TURNS:-250}" "$PROVIDER" "" "" "" "${EXPECT[@]:-}" "$OUT")
   [ -z "$wf_wrapper" ] || rm -f -- "$wf_wrapper"
