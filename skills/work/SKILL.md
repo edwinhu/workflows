@@ -655,8 +655,10 @@ so give it a quiet tree. Live-service and network commands are skipped unless `-
   `gate-command-not-found` (127), `gate-timeout` (no status); it has no could-not-run classifier,
   which reads the probe's OUTPUT and lives only in `work-dispatch.sh`'s `red_probe_gate`.
 - **`mechanicalChecks`** (TIER 2b, **including under `readOnly`** where they are the entire gate):
-  only a `critical` refuses (127, exit 2 / `COULD-NOT-CHECK`); a mixed red/green baseline is normal and reports
-  as `baseline-split`, since the run is what closes the gap.
+  only a `critical` refuses (127, a `COULD-NOT-CHECK` leg that printed no count line, or a bare exit 2
+  with no `COULD-NOT-CHECK` line — a vacuous zero-examined baseline on an empty/uncreated artifact is
+  allowed); a mixed red/green baseline is normal and reports as `baseline-split`, since the run is what
+  closes the gap.
 - **acceptance commands** (`--only acceptance`): `acceptance-command-not-found` (critical) when a
   command exits 127 — the clause names a binary this tree does not provide and can never mean what it
   claims; `acceptance-green-at-baseline` (major) when a task carries no `redCommand` and every one of

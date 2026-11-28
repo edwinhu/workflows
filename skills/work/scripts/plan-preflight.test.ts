@@ -31,8 +31,9 @@ beforeAll(() => {
   }
   shBody('cnc-exit2.sh', 'echo "COULD-NOT-CHECK: leg tests printed no count line" >&2\nexit 2')
   shBody('bare-exit2.sh', 'echo "check.sh: --test-cmd is required" >&2\nexit 2')
-  shBody('cnc-exit0.sh', 'echo "COULD-NOT-CHECK: leg lint examined 0 — vacuous"\nexit 0')
+  shBody('cnc-exit0.sh', 'echo "COULD-NOT-CHECK: leg tests printed no count line"\nexit 0')
   shBody('cnc-exit1.sh', 'echo "COULD-NOT-CHECK: leg tests printed no count line" >&2\nexit 1')
+  shBody('vacuous-exit2.sh', 'echo "COULD-NOT-CHECK: leg lines examined 0 — vacuous: lines: 0 line(s) examined over 1 file(s)" >&2\nexit 2')
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -216,6 +217,12 @@ test('a mechanical check printing COULD-NOT-CHECK with exit 0 or 1 is still a cr
 
 test('a mechanical check that legitimately fails (exit 1) at baseline still passes preflight', () => {
   const p = plan({ mechanicalChecks: [{ name: 'gate', cmd: 'bash scripts/red.sh' }] })
+  const r = preflight(p, opts({ only: 'mechanical' }))
+  expect(ruleset(r)).toEqual([])
+})
+
+test('a mechanical check exiting 2 only for vacuous zero-examined at baseline passes preflight', () => {
+  const p = plan({ mechanicalChecks: [{ name: 'gate', cmd: 'bash scripts/vacuous-exit2.sh' }] })
   const r = preflight(p, opts({ only: 'mechanical' }))
   expect(ruleset(r)).toEqual([])
 })
