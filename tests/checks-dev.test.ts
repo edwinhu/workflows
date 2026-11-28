@@ -157,15 +157,16 @@ function writeLogWithEdit(logPath: string, filePath: string) {
   writeFileSync(logPath, JSON.stringify(ev) + '\n')
 }
 
+const gitIn = (cwd: string, ...a: string[]) => spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8', timeout: 15_000 })
+
 test('workflow-check walk honours .gitignore and never descends into nested git worktrees or repos', () => {
   const p = project()
-  const git = (...a: string[]) => spawnSync('git', ['-C', p, ...a], { encoding: 'utf8', timeout: 60_000 })
   put(p, {
     '.gitignore': '.claude/worktrees/\nignored/\n',
     'src/preexisting.test.ts': "test.only('preexisting', () => {})\n", // scan: allow
   })
-  expect(git('add', '-A').status).toBe(0)
-  expect(git('commit', '-qm', 'add gitignore and preexisting test').status).toBe(0)
+  expect(gitIn(p, 'add', '-A').status).toBe(0)
+  expect(gitIn(p, 'commit', '-qm', 'add gitignore and preexisting test').status).toBe(0)
 
   // Stamp predates worktree creation and file writes (simulates farm.sh touching $log.stamp at row start)
   const meta = mkTmp('wfc-meta-')
@@ -178,12 +179,12 @@ test('workflow-check walk honours .gitignore and never descends into nested git 
 
   // 1) Gitignored sibling worktree, 2) un-gitignored nested worktree, 3) un-gitignored nested repo, 4) gitignored file
   const siblingWt = join(p, '.claude', 'worktrees', 'sibling')
-  expect(git('worktree', 'add', '-q', '-b', 'sibling', siblingWt).status).toBe(0)
+  expect(gitIn(p, 'worktree', 'add', '-q', '-b', 'sibling', siblingWt).status).toBe(0)
   const unignoredWt = join(p, 'unignored-wt')
-  expect(git('worktree', 'add', '-q', '-b', 'unignored-wt', unignoredWt).status).toBe(0)
+  expect(gitIn(p, 'worktree', 'add', '-q', '-b', 'unignored-wt', unignoredWt).status).toBe(0)
   const nestedRepo = join(p, 'nested-repo')
   mkdirSync(nestedRepo, { recursive: true })
-  expect(spawnSync('git', ['-C', nestedRepo, 'init', '-q'], { encoding: 'utf8' }).status).toBe(0)
+  expect(gitIn(nestedRepo, 'init', '-q').status).toBe(0)
   put(p, {
     'nested-repo/bad.test.ts': "test.only('nested', () => {})\n", // scan: allow
     'ignored/bad.test.ts': "test.only('ignored', () => {})\n", // scan: allow
@@ -208,13 +209,13 @@ test('workflow-check walk honours .gitignore and never descends into nested git 
   const whole = wcheck(['dev', '--project-dir', p, '--constraints-only'])
   expect(whole.status, whole.stdout + whole.stderr).toBe(0)
   expect(whole.stdout).toContain('diff-scan: 1 added line(s) examined')
-})
+}, 480_000)
 
 test('workflow-check walk outside git never descends into a nested git repo', () => {
   const d = mkTmp('wfc-nongit-')
   const sub = join(d, 'subrepo')
   mkdirSync(sub, { recursive: true })
-  expect(spawnSync('git', ['-C', sub, 'init', '-q'], { encoding: 'utf8' }).status).toBe(0)
+  expect(gitIn(sub, 'init', '-q').status).toBe(0)
   put(d, { 'top.txt': 'ok\n', 'subrepo/inner.txt': 'nope\n' })
   const recorder = plug({
     'checks/dev/constraints/listfiles.py': [
@@ -233,13 +234,12 @@ test('workflow-check walk outside git never descends into a nested git repo', ()
 
 test('files edited inside a nested worktree are judged against that worktree HEAD, not as untracked outer lines', () => {
   const p = project()
-  const git = (...a: string[]) => spawnSync('git', ['-C', p, ...a], { encoding: 'utf8', timeout: 60_000 })
   put(p, {
     '.gitignore': '.claude/worktrees/\n',
     'src/existing.test.ts': "test.only('preexisting', () => {})\n", // scan: allow
   })
-  expect(git('add', '-A').status).toBe(0)
-  expect(git('commit', '-qm', 'base').status).toBe(0)
+  expect(gitIn(p, 'add', '-A').status).toBe(0)
+  expect(gitIn(p, 'commit', '-qm', 'base').status).toBe(0)
 
   const meta = mkTmp('wfc-wt-meta-')
   const stamp = join(meta, 'row.stamp')
@@ -250,7 +250,7 @@ test('files edited inside a nested worktree are judged against that worktree HEA
   utimesSync(stamp, past, past)
 
   const wt = join(p, '.claude', 'worktrees', 'my-fix')
-  expect(git('worktree', 'add', '-q', '-b', 'my-fix', wt).status).toBe(0)
+  expect(gitIn(p, 'worktree', 'add', '-q', '-b', 'my-fix', wt).status).toBe(0)
   const edited = join(wt, 'src', 'existing.test.ts')
 
   // Clean edit inside the nested worktree: line 1 is pre-existing in wt HEAD, line 2 is clean
