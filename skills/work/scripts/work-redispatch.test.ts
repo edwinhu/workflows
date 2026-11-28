@@ -940,7 +940,8 @@ describe('M1/M2/M3 — the loop no longer dead-ends', () => {
     amendRed(f, 'T1')
     const r = redispatch(f.plan, f.args)
     expect(r.code).toBe(0)
-    expect(only(f.args)).toBeUndefined()
+    // Spec-diff selects the amended task (T1) rather than ZERO-IMPLEMENTER (onlyTasks: []) or FULL.
+    expect(only(f.args)).toEqual(['T1'])
     expect(carriedIds(f.args, 'red')).toEqual(['T2', 'T3', 'T4', 'T5'])
     expect(existsSync(join(f.dir, 'reprobed-T1'))).toBe(true)
   })
@@ -1120,8 +1121,24 @@ describe('M1/M2/M3 — the loop no longer dead-ends', () => {
     const routed = { title: 'outside every writablePath', severity: 'major', detail: 'd',
                      file: 'scripts/gen.ts', ownerTask: 'plan', lens: 'lens' }
     selResult(f.dir, [], { findings: [routed], planFindings: [routed] })
-    // The amendment: a VALUE inside the dispatch block, which is what moves the spec hash.
-    writeFileSync(f.plan, readFileSync(f.plan, 'utf8').replace('"do part 1"', '"do part 1, AMENDED"'))
+    // The amendment modifies a task entry (T2; T3 and T4 depend on T2), so spec-diff selects
+    // T2 + transitive dependents instead of a ZERO-IMPLEMENTER round.
+    writeFileSync(f.plan, readFileSync(f.plan, 'utf8').replace('"do part 2"', '"do part 2, AMENDED"'))
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(0)
+    expect(only(f.args)).toEqual(['T2', 'T3', 'T4'])
+    expect(r.out).toContain('spec-diff changed')
+    expect(r.out).not.toMatch(/ZERO-IMPLEMENTER round/)
+  }, 180_000)
+
+  test('planFindings after a plan-level-only amendment (no task entry changed) still dispatches ZERO-IMPLEMENTER', () => {
+    const f = selFixture()
+    syncHash(f)
+    const routed = { title: 'mechanical check command is wrong', severity: 'major', detail: 'd',
+                     file: 'scripts/gen.ts', ownerTask: 'plan', lens: 'lens' }
+    selResult(f.dir, [], { findings: [routed], planFindings: [routed] })
+    // Amendment touches only a plan-level field (mechanicalChecks cmd); no task entry differs.
+    writeFileSync(f.plan, readFileSync(f.plan, 'utf8').replace('"bun test"', '"bun test --bail"'))
     const r = redispatch(f.plan, f.args)
     expect(r.code).toBe(0)
     expect(only(f.args)).toEqual([])
@@ -1148,7 +1165,7 @@ describe('M1/M2/M3 — the loop no longer dead-ends', () => {
     const r = redispatch(f.plan, f.args)
     expect(r.out).not.toContain('BLOCKED')
     expect(r.code).toBe(0)
-    expect(only(f.args)).toEqual([])
+    expect(only(f.args)).toEqual(['T1'])
   }, 300_000)
 
   test('no planFindings and an unchanged hash is not refused', () => {
@@ -1898,3 +1915,108 @@ describe('the real 1002-notes-18-repair-b verdict: a task-routed fix beside plan
     expect(r.out).toMatch(/BLOCKED: 2 major\/critical plan-lint finding/)
   }, 180_000)
 })
+
+describe('selection by spec diff — human edits to unflagged tasks narrow instead of forcing FULL', () => {
+  const specHashOf = (plan: string) =>
+    execFileSync('bash', [join(import.meta.dir, 'work-dispatch.sh'), '--spec-hash', plan],
+      { encoding: 'utf8', timeout: 60_000 }).trim()
+
+  const syncHash = (f: { plan: string; args: string }) => {
+    const h = specHashOf(f.plan)
+    const a = readArgs(f.args)
+    a.specHash = h
+    writeFileSync(f.args, JSON.stringify(a, null, 2) + '\n')
+    return h
+  }
+
+  const editPlanTask = (plan: string, taskId: string, mutate: (task: any) => void) => {
+    const raw = readFileSync(plan, 'utf8')
+    const m = raw.match(/(<!--\s*work:dispatch\s*\n)([\s\S]*?)(\n-->)/)
+    if (!m) throw new Error('no work:dispatch block in plan')
+    const block = JSON.parse(m[2])
+    const task = block.args.tasks.find((t: any) => t.id === taskId)
+    if (!task) throw new Error(`task ${taskId} not found`)
+    mutate(task)
+    writeFileSync(plan, raw.replace(m[0], `${m[1]}${JSON.stringify(block, null, 2)}${m[3]}`))
+  }
+
+  test('editing one unflagged task acceptance selects only that task (+ transitive dependents)', () => {
+    const f = selFixture()
+    const h = syncHash(f)
+    writeFileSync(join(f.dir, `plan-${h.slice(0, 12)}.md`), readFileSync(f.plan, 'utf8'))
+    selResult(f.dir, [])
+    // T2 is unflagged; T3 dependsOn T2, T4 dependsOn T3.
+    editPlanTask(f.plan, 'T2', t => { t.acceptance = '`bash scripts/red2.sh` exits 0 and emits v2' })
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(0)
+    expect(only(f.args)).toEqual(['T2', 'T3', 'T4'])
+    expect(carriedIds(f.args, 'verified')).toEqual(['T1', 'T5'])
+    expect(r.out).toMatch(/spec[- ]diff/i)
+  })
+
+  test('editing an unflagged independent task selects it alone; unioned with flagged tasks', () => {
+    const f = selFixture()
+    const h = syncHash(f)
+    writeFileSync(join(f.dir, `plan-${h.slice(0, 12)}.md`), readFileSync(f.plan, 'utf8'))
+    selResult(f.dir, ['T5'])
+    // T1 is unflagged and independent; T5 was flagged.
+    editPlanTask(f.plan, 'T1', t => { t.work = 'do part 1 with revised rationale' })
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(0)
+    expect(only(f.args)).toEqual(['T1', 'T5'])
+    expect(carriedIds(f.args, 'verified')).toEqual(['T2', 'T3', 'T4'])
+  })
+
+  test('no spec change leaves old behaviour unchanged (empty flagged -> FULL, flagged -> flagged)', () => {
+    const fEmpty = selFixture()
+    syncHash(fEmpty)
+    selResult(fEmpty.dir, [])
+    const rEmpty = redispatch(fEmpty.plan, fEmpty.args)
+    expect(rEmpty.code).toBe(0)
+    expect(only(fEmpty.args)).toBeUndefined()
+    expect(rEmpty.out).toMatch(/FULL re-run/)
+
+    const fFlagged = selFixture()
+    syncHash(fFlagged)
+    selResult(fFlagged.dir, ['T5'])
+    const rFlagged = redispatch(fFlagged.plan, fFlagged.args)
+    expect(rFlagged.code).toBe(0)
+    expect(only(fFlagged.args)).toEqual(['T5'])
+    expect(carriedIds(fFlagged.args, 'verified')).toEqual(['T1', 'T2', 'T3', 'T4'])
+  })
+
+  test('unreadable archived prior spec falls back to FULL', () => {
+    const f = selFixture()
+    const h = syncHash(f)
+    writeFileSync(join(f.dir, `plan-${h.slice(0, 12)}.md`), '# Plan\n\n<!-- work:dispatch\n{ broken json\n-->\n')
+    selResult(f.dir, ['T5'])
+    editPlanTask(f.plan, 'T1', t => { t.acceptance = '`bash scripts/red1.sh` exits 0 and updated' })
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(0)
+    expect(only(f.args)).toBeUndefined()
+    expect(r.out).toMatch(/FULL re-run/)
+    expect(r.out).toMatch(/prior spec/i)
+  })
+
+  test('added or removed task ids fall back to FULL', () => {
+    const f = selFixture()
+    const h = syncHash(f)
+    writeFileSync(join(f.dir, `plan-${h.slice(0, 12)}.md`), readFileSync(f.plan, 'utf8'))
+    selResult(f.dir, [])
+    const raw = readFileSync(f.plan, 'utf8')
+    const m = raw.match(/(<!--\s*work:dispatch\s*\n)([\s\S]*?)(\n-->)/)!
+    const block = JSON.parse(m[2])
+    redScript(f.dir, 'red6.sh', 'echo "1 failed"\nexit 1')
+    block.args.tasks.push({
+      id: 'T6', name: 'task 6', work: 'do part 6', writablePaths: ['src/t6'], refs: [],
+      redCommand: 'bash scripts/red6.sh', acceptance: '`bash scripts/red6.sh` exits 0',
+    })
+    writeFileSync(f.plan, raw.replace(m[0], `${m[1]}${JSON.stringify(block, null, 2)}${m[3]}`))
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(0)
+    expect(only(f.args)).toBeUndefined()
+    expect(r.out).toMatch(/FULL re-run/)
+    expect(r.out).toMatch(/task id/i)
+  })
+})
+
