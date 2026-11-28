@@ -12,8 +12,9 @@
  * error that takes the file down and reports a fail count of 0.
  */
 import { afterAll, describe, expect, test, setDefaultTimeout } from 'bun:test'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -851,3 +852,174 @@ describe('work-result.sh re-runs checks under the dispatched run baseline', () =
     expect(r.code).toBe(2)
   })
 })
+
+describe('work-result.sh skips mechanical re-runs when resultProvenance is verified', () => {
+  const sha = (p: string) => createHash('sha256').update(readFileSync(p)).digest('hex')
+
+  function mkFarmExtractRun(opts: {
+    resultObj?: Record<string, unknown>
+    cmd?: string
+    tamperResult?: (file: string) => void
+    tamperSource?: (src: string) => void
+    deleteSource?: boolean
+    omitProvenance?: boolean
+  } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'work-result-prov-'))
+    scratch.push(dir)
+    const marker = join(dir, 'ran.marker')
+    const cmd = opts.cmd ?? `touch "${marker}"; exit 0`
+    const resultObj = opts.resultObj ?? claiming(0)
+    const file = join(dir, 'result.json')
+    const src = join(dir, 'wtask1.output')
+    writeFileSync(src, JSON.stringify({ summary: 'done', agentCount: 1, logs: [], result: resultObj }) + '\n')
+    writeFileSync(file, JSON.stringify(resultObj) + '\n')
+    const argsObj: Record<string, unknown> = {
+      projectDir: dir,
+      mechanicalChecks: [{ name: 'm1', cmd }],
+    }
+    if (!opts.omitProvenance) {
+      argsObj.resultProvenance = {
+        kind: 'farm-extract',
+        outFile: realpathSync(file),
+        outSha256: sha(file),
+        sourceOutputFile: realpathSync(src),
+        sourceSha256: sha(src),
+        taskId: 'wtask1',
+        extractedAt: '2026-11-28T00:00:00Z',
+      }
+    }
+    writeFileSync(join(dir, 'args.json'), JSON.stringify(argsObj, null, 2))
+    if (opts.tamperResult) opts.tamperResult(file)
+    if (opts.tamperSource) opts.tamperSource(src)
+    if (opts.deleteSource) unlinkSync(src)
+    return { dir, file, src, marker }
+  }
+
+  function mkWorkChecksRun(opts: {
+    resultObj?: Record<string, unknown>
+    cmd?: string
+    checksCmd?: string
+    checksExit?: number
+    tamperChecks?: (p: string) => void
+    tamperResult?: (p: string) => void
+  } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'work-result-wchk-'))
+    scratch.push(dir)
+    const marker = join(dir, 'ran.marker')
+    const cmd = opts.cmd ?? `touch "${marker}"; exit 0`
+    const resultObj = opts.resultObj ?? claiming(0)
+    const file = join(dir, 'result.json')
+    const checksPath = join(dir, 'checks.json')
+    writeFileSync(checksPath, JSON.stringify({
+      red: [], acceptance: [], rules: [], suite: { checked: 0, changed: [] },
+      mechanical: [{ name: 'm1', cmd: opts.checksCmd ?? cmd, exitCode: opts.checksExit ?? 0, output: '' }],
+    }, null, 2) + '\n')
+    writeFileSync(file, JSON.stringify(resultObj, null, 2) + '\n')
+    writeFileSync(join(dir, 'args.json'), JSON.stringify({
+      projectDir: dir,
+      mechanicalChecks: [{ name: 'm1', cmd }],
+      resultProvenance: {
+        kind: 'work-checks',
+        outFile: realpathSync(file),
+        outSha256: sha(file),
+        checksFile: realpathSync(checksPath),
+        checksSha256: sha(checksPath),
+        assembledAt: '2026-11-28T00:00:00Z',
+      },
+    }, null, 2))
+    if (opts.tamperChecks) opts.tamperChecks(checksPath)
+    if (opts.tamperResult) opts.tamperResult(file)
+    return { dir, file, checksPath, marker }
+  }
+
+  test('trusted farm-extract provenance skips re-running the mechanical check', () => {
+    const { file, marker } = mkFarmExtractRun()
+    const r = runOn(file)
+    expect(r.code).toBe(0)
+    expect(existsSync(marker)).toBe(false)
+    expect(r.stderr).toMatch(/trusted via farm-extract provenance/)
+    expect(r.stdout).toContain('PASS')
+  })
+
+  test('trusted work-checks provenance skips re-running the mechanical check', () => {
+    const { file, marker } = mkWorkChecksRun()
+    const r = runOn(file)
+    expect(r.code).toBe(0)
+    expect(existsSync(marker)).toBe(false)
+    expect(r.stderr).toMatch(/trusted via work-checks provenance/)
+    expect(r.stdout).toContain('PASS')
+  })
+
+  test('tampered result.json (outSha256 mismatch) falls back to full re-run and refuses a lie', () => {
+    const { file, marker } = mkFarmExtractRun({
+      resultObj: claiming(1, { overallPass: false, verdict: 'FAIL' }),
+      cmd: `touch "$PWD/ran.marker"; exit 1`,
+      tamperResult: (f) => writeFileSync(f, JSON.stringify(claiming(0)) + '\n'),
+    })
+    const r = runOn(file)
+    expect(r.code).toBe(2)
+    expect(existsSync(marker)).toBe(true)
+    expect(r.stderr).toMatch(/re-run in shell.*outSha256 mismatch/)
+    expect(r.stderr).toMatch(/claims exitCode 0, the shell observed 1/)
+    expect(r.stdout).toBe('')
+  })
+
+  test('tampered sourceOutputFile (sourceSha256 mismatch) falls back to full re-run', () => {
+    const { file, marker } = mkFarmExtractRun({
+      tamperSource: (s) => writeFileSync(s, readFileSync(s, 'utf8') + ' '),
+    })
+    const r = runOn(file)
+    expect(r.code).toBe(0)
+    expect(existsSync(marker)).toBe(true)
+    expect(r.stderr).toMatch(/re-run in shell.*sourceSha256 mismatch/)
+  })
+
+  test('deleted sourceOutputFile falls back to full re-run', () => {
+    const { file, marker } = mkFarmExtractRun({ deleteSource: true })
+    const r = runOn(file)
+    expect(r.code).toBe(0)
+    expect(existsSync(marker)).toBe(true)
+    expect(r.stderr).toMatch(/re-run in shell.*sourceOutputFile missing/)
+  })
+
+  test('tampered checks.json (checksSha256 mismatch) falls back to full re-run', () => {
+    const { file, marker } = mkWorkChecksRun({
+      tamperChecks: (p) => writeFileSync(p, readFileSync(p, 'utf8') + '\n'),
+    })
+    const r = runOn(file)
+    expect(r.code).toBe(0)
+    expect(existsSync(marker)).toBe(true)
+    expect(r.stderr).toMatch(/re-run in shell.*checksSha256 mismatch/)
+  })
+
+  test('work-checks provenance with a different cmd in checks.json falls back to full re-run', () => {
+    const { file, marker } = mkWorkChecksRun({ checksCmd: 'true' })
+    const r = runOn(file)
+    expect(r.code).toBe(0)
+    expect(existsSync(marker)).toBe(true)
+    expect(r.stderr).toMatch(/re-run in shell.*checks\.json mechanical mismatch/)
+  })
+
+  test('missing provenance falls back to full re-run', () => {
+    const { file, marker } = mkFarmExtractRun({ omitProvenance: true })
+    const r = runOn(file)
+    expect(r.code).toBe(0)
+    expect(existsSync(marker)).toBe(true)
+    expect(r.stderr).toMatch(/re-run in shell.*no provenance/)
+  })
+
+  test('trusted provenance still refuses a kill exitCode (124) and non-zero beside overallPass true', () => {
+    const killed = mkFarmExtractRun({ resultObj: claiming(124, { overallPass: false, verdict: 'FAIL' }) })
+    const r1 = runOn(killed.file)
+    expect(r1.code).toBe(2)
+    expect(r1.stderr).toMatch(/kill \(timeout\/SIGKILL\)/)
+    expect(existsSync(killed.marker)).toBe(false)
+
+    const lying = mkFarmExtractRun({ resultObj: claiming(1) })
+    const r2 = runOn(lying.file)
+    expect(r2.code).toBe(2)
+    expect(r2.stderr).toContain('overallPass true')
+    expect(existsSync(lying.marker)).toBe(false)
+  })
+})
+

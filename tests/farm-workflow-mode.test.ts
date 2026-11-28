@@ -1,5 +1,6 @@
 import { test, expect, setDefaultTimeout } from 'bun:test'
-import { mkdtempSync, writeFileSync, mkdirSync, chmodSync, rmSync, readdirSync, readFileSync, existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, writeFileSync, mkdirSync, chmodSync, rmSync, readdirSync, readFileSync, existsSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -210,3 +211,79 @@ test('non-object .result still fails the existing JSON-object check on --out', (
   expect(res.status).toBe(1)
   expect(res.stderr).toContain('not a JSON object')
 })
+
+function sha256File(path: string) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+test('farm.sh --workflow records resultProvenance in sibling args.json on successful .result extraction', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'wfprov-'))
+  try {
+    const bin = join(tmp, 'bin'); mkdirSync(bin, { recursive: true })
+    const out = join(tmp, 'result.json')
+    const argsPath = join(tmp, 'args.json')
+    writeFileSync(argsPath, JSON.stringify({ projectDir: tmp, mechanicalChecks: [] }, null, 2))
+    const wfOutFile = join(tmp, 'fake-tasks', 'wprov1.output')
+    const expected = { overallPass: true, verdict: 'PASS' }
+    const envJson = JSON.stringify({ summary: 'done', agentCount: 1, logs: [], result: expected })
+    writeFileSync(join(bin, 'claude-code'), `#!/usr/bin/env bash
+cat > /dev/null
+mkdir -p "$(dirname "${wfOutFile}")"
+cat <<'__WFOUT__' > "${wfOutFile}"
+${envJson}
+__WFOUT__
+printf '{"type":"user","message":{"role":"user","content":"<task-notification>\\\\n<task-id>wprov1</task-id>\\\\n<output-file>%s</output-file>\\\\n<status>completed</status>\\\\n</task-notification>"}}\\n' "${wfOutFile}"
+printf '{"type":"result","result":"done"}\\n'
+`)
+    chmodSync(join(bin, 'claude-code'), 0o755)
+    const wf = join(tmp, 'wf.js'); writeFileSync(wf, 'export const meta = { name: "x", description: "x" }\n')
+    const res = spawnSync('bash', [FARM, '--provider', 'claude', '--no-cron', '--workflow', wf, '--args', argsPath, '--out', out, '--cwd', tmp], {
+      timeout: 120_000, encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: tmp, FARM_OUT_CHILD: '1', CLAUDE_CODE_SESSION_ID: '' },
+    })
+    expect(res.status, res.stderr).toBe(0)
+    const args = JSON.parse(readFileSync(argsPath, 'utf8'))
+    const prov = args.resultProvenance
+    expect(prov).toBeDefined()
+    expect(prov.kind).toBe('farm-extract')
+    expect(prov.outFile).toBe(realpathSync(out))
+    expect(prov.outSha256).toBe(sha256File(out))
+    expect(prov.sourceOutputFile).toBe(realpathSync(wfOutFile))
+    expect(prov.sourceSha256).toBe(sha256File(wfOutFile))
+    expect(prov.taskId).toBe('wprov1')
+    expect(typeof prov.extractedAt).toBe('string')
+    expect(prov.extractedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('farm.sh --workflow does not record resultProvenance when the envelope carried an error', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'wfprov-err-'))
+  try {
+    const bin = join(tmp, 'bin'); mkdirSync(bin, { recursive: true })
+    const out = join(tmp, 'result.json')
+    const argsPath = join(tmp, 'args.json')
+    writeFileSync(argsPath, JSON.stringify({ projectDir: tmp, mechanicalChecks: [] }, null, 2))
+    const wfOutFile = join(tmp, 'fake-tasks', 'werr1.output')
+    writeFileSync(join(bin, 'claude-code'), `#!/usr/bin/env bash
+cat > /dev/null
+mkdir -p "$(dirname "${wfOutFile}")"
+printf '%s\\n' '{"summary":"failed","error":"boom"}' > "${wfOutFile}"
+printf '{"type":"user","message":{"role":"user","content":"<task-notification>\\\\n<task-id>werr1</task-id>\\\\n<output-file>%s</output-file>\\\\n<status>completed</status>\\\\n</task-notification>"}}\\n' "${wfOutFile}"
+printf '{"type":"result","result":"done"}\\n'
+`)
+    chmodSync(join(bin, 'claude-code'), 0o755)
+    const wf = join(tmp, 'wf.js'); writeFileSync(wf, 'export const meta = { name: "x", description: "x" }\n')
+    const res = spawnSync('bash', [FARM, '--provider', 'claude', '--no-cron', '--workflow', wf, '--args', argsPath, '--out', out, '--cwd', tmp], {
+      timeout: 120_000, encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: tmp, FARM_OUT_CHILD: '1', CLAUDE_CODE_SESSION_ID: '' },
+    })
+    expect(res.status, res.stderr).toBe(0)
+    const args = JSON.parse(readFileSync(argsPath, 'utf8'))
+    expect(args.resultProvenance).toBeUndefined()
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
