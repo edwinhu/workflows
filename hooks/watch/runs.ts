@@ -39,6 +39,37 @@ export function beaconFresh(text: string | undefined, nowMs: number): boolean {
   return age >= -BEACON_FRESH_MS && age <= BEACON_FRESH_MS
 }
 
+const WORK_HEARTBEAT = /^\s*and\?\s*\(\s*work\s+run\s+(\S+)\s*\)\s*$/
+const FARM_HEARTBEAT = /^\s*and\?\s*\(\s*farm\s+(\S+)\s*\)\s*$/
+
+export type Heartbeat = { kind: 'work' | 'farm'; target: string }
+
+/** Parse a work-dispatch (`and? (work run <id>)`) or farm.sh (`and? (farm <label>)`) heartbeat cron prompt. */
+export function parseHeartbeat(text: string): Heartbeat | null {
+  const w = WORK_HEARTBEAT.exec(text)
+  if (w) return { kind: 'work', target: w[1]! }
+  const f = FARM_HEARTBEAT.exec(text)
+  if (f) return { kind: 'farm', target: f[1]! }
+  return null
+}
+
+/**
+ * The in-flight wakeable view a heartbeat cron prompt is polling, if it is still running within the
+ * wake horizon and has nothing to report yet. Callers also check that the watcher beacon is fresh and,
+ * for a work run, that `result.json` does not exist in `v.runDir`.
+ */
+export function quietHeartbeatRun(hb: Heartbeat, views: View[], nowMs: number): View | undefined {
+  for (const v of wakeable(views)) {
+    if (v.state !== 'running' || v.wait || pastHorizon(v, nowMs)) continue
+    if (hb.kind === 'work') {
+      if ((v.kind === 'work-round' || v.kind === 'work-loop') && v.runDir && basename(v.runDir) === hb.target) return v
+    } else if (v.kind === 'farm' && !v.artifactsPresent && (v.label === hb.target || (!!v.out && basename(dirname(v.out)) === hb.target))) {
+      return v
+    }
+  }
+  return undefined
+}
+
 export type Run = {
   id: string
   file: string
