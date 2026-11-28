@@ -45,6 +45,9 @@ works, not what the user wants.
    and refuses to dispatch. **For a surface that does not exist yet, that means a stub** — one that
    exists and raises, so the failure is an assertion rather than an ImportError — and the stub is
    named in the plan's `scaffoldPaths` so the main thread may author it while the run is armed.
+   **Under `farmOutOnly` (`.claude-workflows.json`), main-thread writes are refused — write the
+   stubs and the red suite in ONE stage-0 `farm-out` `--tasks` row (`"workflow": "dev"`, `expect` =
+   the scaffold paths) from the approved plan before `work-dispatch.sh`.**
 6. **Required runtime evidence** — what has to be observed at runtime rather than read in source:
    logs, HTTP/WS exchanges, rendered output, exit codes, screenshots.
 7. **Review surface** — working tree, commit range, or PR.
@@ -226,7 +229,7 @@ Handle the result per `work`'s Phase 4 — including that a `red-not-red`, `red-
 
 | Situation | Wrong move | Right move |
 |---|---|---|
-| Guard denies a pre-dispatch write | `--abandon` to get moving | read the denial: an uncovered path is already writable, and a covered one that must pre-exist goes in `scaffoldPaths`. `--abandon` unguards the rest of the session and silences the Stop nudge with it |
+| Guard denies a pre-dispatch write | `--abandon` to get moving | read the denial: under `farmOutOnly`, run the stage-0 farm row; otherwise an uncovered path is already writable, and a covered one that must pre-exist goes in `scaffoldPaths`. `--abandon` unguards the rest of the session and silences the Stop nudge with it |
 | RED is an ImportError on the module being built | call it red and dispatch | the probe refuses it as `could-not-run`; write the throwing stub, declare it in `scaffoldPaths` |
 | LSP enabled, binary never installed | trust the install's exit 0 | one `LSP documentSymbol` on a repo file before recon; `ENOENT` there is the whole failure |
 | No test harness in the repo | proceed and test by hand | test infrastructure is the first task, decided at CLARIFY — absence of tests is never a waiver |
