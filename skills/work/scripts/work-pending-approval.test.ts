@@ -191,7 +191,7 @@ describe('live farm row suppresses the undispatched nudge', () => {
   test('dead-PID (GONE) farm row with no DONE does not suppress pending', () => {
     const w = world()
     const t = transcript(w, 'sid-gone', exitPlanMode(w.plan, true, 'toolu_01', APPROVED_ISO))
-    const deadPid = spawnSync('true').pid!
+    const deadPid = spawnSync('true', { timeout: 5_000 }).pid!
     writeEvent(w, 'sid-gone', deadPid, `farm: START stage0 cwd=${encodeURIComponent(w.root)} out= expect=1 t=${AFTER_T}\n`)
     expect(pending(w, ['--transcript', t], { CLAUDE_CODE_SESSION_ID: 'sid-gone' })).toBe(w.plan)
   })
