@@ -564,7 +564,7 @@ Never call any model API (no requests to ANTHROPIC_BASE_URL or any /v1/ endpoint
   if [ -n "${WORKFLOW:-}" ] && [ -n "${OUT:-}" ]; then
     local wf_extract_err=""
     if ! wf_extract_err=$(python3 - "$log" "$OUT" 2>&1 <<'PY'
-import glob, json, os, re, sys
+import datetime, glob, hashlib, json, os, re, sys
 
 log_path, out_path = sys.argv[1], sys.argv[2]
 wf_tool_use_ids = set()
@@ -659,12 +659,15 @@ with fh:
             scan_text((e.get("attachment") or {}).get("prompt"))
 
 output_file = ""
+matched_task_id = ""
 if wf_task_ids or wf_tool_use_ids:
     for tid, tuid, of in reversed(notifications):
         if (tid and tid in wf_task_ids) or (tuid and tuid in wf_tool_use_ids):
             output_file = of
+            matched_task_id = tid or (wf_task_ids[-1] if wf_task_ids else "")
             break
 elif notifications:
+    matched_task_id = notifications[-1][0]
     output_file = notifications[-1][2]
 
 if (not output_file or not os.path.isfile(output_file)) and wf_task_ids:
@@ -682,6 +685,7 @@ if (not output_file or not os.path.isfile(output_file)) and wf_task_ids:
         if hits:
             hits.sort(key=lambda p: os.path.getmtime(p), reverse=True)
             output_file = hits[0]
+            matched_task_id = tid
             break
 
 if not output_file or not os.path.isfile(output_file):
@@ -690,19 +694,48 @@ if not output_file or not os.path.isfile(output_file):
     sys.exit(1)
 
 try:
-    with open(output_file, encoding="utf-8", errors="replace") as f:
-        raw = f.read()
+    with open(output_file, "rb") as f:
+        raw_bytes = f.read()
+    raw = raw_bytes.decode("utf-8", errors="replace")
 except OSError as exc:
     sys.stderr.write(f"workflow output not found: cannot read {output_file} ({exc})\n")
     sys.exit(1)
 
-def write_out(obj):
+def write_out(obj, record_provenance=False):
     parent = os.path.dirname(os.path.abspath(out_path))
     if parent:
         os.makedirs(parent, exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False)
-        f.write("\n")
+    out_bytes = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+    out_sha = hashlib.sha256(out_bytes).hexdigest()
+    if record_provenance:
+        args_sibling = os.path.join(parent, "args.json")
+        if os.path.isfile(args_sibling):
+            try:
+                with open(args_sibling, encoding="utf-8") as af:
+                    args_obj = json.load(af)
+                if isinstance(args_obj, dict):
+                    out_real = os.path.join(os.path.realpath(parent), os.path.basename(os.path.abspath(out_path)))
+                    args_obj["resultProvenance"] = {
+                        "kind": "farm-extract",
+                        "outFile": out_real,
+                        "outSha256": out_sha,
+                        "sourceOutputFile": os.path.realpath(output_file),
+                        "sourceSha256": hashlib.sha256(raw_bytes).hexdigest(),
+                        "taskId": matched_task_id,
+                        "extractedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    }
+                    tmp_args = f"{args_sibling}.tmp.{os.getpid()}"
+                    with open(tmp_args, "w", encoding="utf-8") as af:
+                        json.dump(args_obj, af, indent=2, ensure_ascii=False)
+                        af.write("\n")
+                    os.replace(tmp_args, args_sibling)
+            except (OSError, ValueError):
+                pass
+    tmp_out = f"{out_path}.tmp.{os.getpid()}"
+    with open(tmp_out, "wb") as f:
+        f.write(out_bytes)
+    os.replace(tmp_out, out_path)
+    return out_sha
 
 try:
     env = json.loads(raw)
@@ -727,7 +760,7 @@ if "result" not in env or env["result"] is None:
     write_out({"error": msg})
     sys.exit(0)
 
-write_out(env["result"])
+write_out(env["result"], record_provenance=True)
 PY
     ); then
       failure="${failure:+$failure; }${wf_extract_err:-workflow output not found}"
