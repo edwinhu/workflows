@@ -16,10 +16,12 @@
 #   WORK_SYSTEMD_RUN=PATH                                 # scope probe override
 #   WORK_SEL_* in the environment is refused (exit 2): use --full, never WORK_SEL_FULL=1
 #
-# Selection is closed under transitive dependents: their verification predates the upstream fix.
-# Blocking findings map by ownerTask, then location-stripped file containment in writablePaths.
-# Mechanical failures narrow only with a valid lens route. Unreadable results and unmapped items
-# fall back to FULL. The lens and mechanical checks always judge the whole deliverable.
+# Selection unions flagged tasks with spec-diff changed tasks (comparing the prior spec's tasks[]
+# against the new args), then closes under transitive dependents: their verification predates the
+# upstream fix. Blocking findings map by ownerTask, then location-stripped file containment in
+# writablePaths. Mechanical failures narrow only with a valid lens route. Unreadable results or
+# prior specs, added/removed task ids, and unmapped items fall back to FULL. The lens and
+# mechanical checks always judge the whole deliverable.
 #
 # Proven red survives FULL round >= 2 only for the same command: fixed code cannot reproduce RED.
 # Unchanged spec + planFindings refuses with exit 3 unless a failure is routed to a task; then the
@@ -503,8 +505,10 @@ fi
 # laying out half of an unschedulable plan.
 if [ "$DISPATCH" = "--dispatch" ]; then
   SEL=$(WORK_SEL_STAGE="$STAGE" WORK_SEL_PREV="$PREV_RESULT" WORK_SEL_FULL="$FULL" \
-        WORK_SEL_ROUND="$ROUND" WORK_SEL_HASH_CHANGED="$HASH_CHANGED" WORK_SKILL="$SKILL" bun -e '
-import { readFileSync, writeFileSync } from "node:fs"
+        WORK_SEL_ROUND="$ROUND" WORK_SEL_HASH_CHANGED="$HASH_CHANGED" \
+        WORK_SEL_PRIOR_ARGS="$ARGS_ABS" WORK_SEL_OLD_HASH="$OLD_HASH" WORK_SKILL="$SKILL" bun -e '
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 // coveredBy is plan-lint’s own writablePaths containment test — the one the lint rules use to decide
 // which task delivers which artifact. Mapping a finding’s file by a second rule would scope a round
 // by a boundary the plan is not linted against. stripLineSuffix is that same file’s one implementation
@@ -515,6 +519,8 @@ const stage = process.env.WORK_SEL_STAGE!
 const prevPath = process.env.WORK_SEL_PREV || ""
 const round = Number(process.env.WORK_SEL_ROUND || "1") || 1
 const hashChanged = process.env.WORK_SEL_HASH_CHANGED === "1"
+const priorArgsPath = process.env.WORK_SEL_PRIOR_ARGS || ""
+const oldHash = process.env.WORK_SEL_OLD_HASH || ""
 const args = JSON.parse(readFileSync(stage, "utf8"))
 
 const commit = (lines: string[]) => {
@@ -628,6 +634,66 @@ const unroutedMech = mechFailed.filter(n => !routeFor(n))
 if (unroutedMech.length)
   fullRun(`the previous verdict has ${unroutedMech.length} mechanical/rule check(s) failed with no lens route to a valid owner (${unroutedMech.join(", ")}) — an unattributed failure’s fix must not be scoped out`)
 
+// ---- spec diff: human edits to unflagged tasks narrow instead of forcing FULL ------------------
+const canonicalJson = (v: unknown): string => {
+  if (v === null || typeof v !== "object") return JSON.stringify(v)
+  if (Array.isArray(v)) return "[" + v.map(canonicalJson).join(",") + "]"
+  const obj = v as Record<string, unknown>
+  return "{" + Object.keys(obj).sort().map(k => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",") + "}"
+}
+const validTaskList = (xs: unknown): xs is Array<Record<string, unknown> & { id: string }> => {
+  if (!Array.isArray(xs)) return false
+  const ids = new Set<string>()
+  for (const t of xs) {
+    if (!t || typeof t !== "object" || Array.isArray(t)) return false
+    const id = (t as Record<string, unknown>).id
+    if (typeof id !== "string" || !id.trim() || ids.has(id)) return false
+    ids.add(id)
+  }
+  return true
+}
+
+let specChanged: string[] = []
+if (hashChanged) {
+  const runDir = dirname(stage)
+  const archivedPlan = oldHash && oldHash !== "(absent)" ? join(runDir, `plan-${oldHash.slice(0, 12)}.md`) : ""
+  let priorTasks: unknown = null
+  let priorSrc = ""
+  if (archivedPlan && existsSync(archivedPlan)) {
+    priorSrc = archivedPlan
+    try {
+      const m = readFileSync(archivedPlan, "utf8").match(/<!--\s*work:dispatch\s*([\s\S]*?)-->/)
+      if (!m) throw new Error("missing <!-- work:dispatch --> block")
+      const blk = JSON.parse(m[1])
+      const blkArgs = blk && typeof blk === "object" && blk.args && typeof blk.args === "object" ? blk.args : blk
+      priorTasks = blkArgs?.tasks
+    } catch (e) {
+      fullRun(`prior spec ${archivedPlan} is unreadable (${(e as Error).message})`)
+    }
+  } else {
+    priorSrc = priorArgsPath || "prior args.json"
+    try {
+      const priorArgs = JSON.parse(readFileSync(priorArgsPath, "utf8"))
+      priorTasks = priorArgs?.tasks
+    } catch (e) {
+      fullRun(`prior spec ${priorSrc} is unreadable (${(e as Error).message})`)
+    }
+  }
+  if (!validTaskList(priorTasks))
+    fullRun(`prior spec ${priorSrc} has no readable tasks[]`)
+  if (!validTaskList(args.tasks))
+    fullRun("current args.json has no readable tasks[]")
+  const priorById = new Map(priorTasks.map(t => [t.id, t]))
+  const currById = new Map(args.tasks.map(t => [t.id, t]))
+  const added = args.tasks.filter(t => !priorById.has(t.id)).map(t => t.id)
+  const removed = priorTasks.filter(t => !currById.has(t.id)).map(t => t.id)
+  if (added.length || removed.length) {
+    const parts = [added.length ? `added: ${added.join(", ")}` : "", removed.length ? `removed: ${removed.join(", ")}` : ""].filter(Boolean)
+    fullRun(`spec diff cannot map changed task ids (${parts.join("; ")})`)
+  }
+  specChanged = args.tasks.filter(t => canonicalJson(priorById.get(t.id)) !== canonicalJson(t)).map(t => t.id)
+}
+
 // Prefer ownerTask to file containment; both selections are closed under dependents below.
 let flagged = [...new Set([...reported, ...routedOwners])]
 let lensScoped = ""
@@ -636,8 +702,10 @@ if (routedOwners.length && reported.length !== flagged.length)
 if (flagged.length === 0) {
   const blocking = rec("findings").filter(isBlocking)
 
-  // A plan-only amendment needs re-judging, not implementation, with every task record carried.
-  if (planRouted.length && !unroutedMech.length && blocking.every((f: any) => ownerOf(f) === PLAN_OWNER)) {
+  // A plan-only amendment (no task entry changed) needs re-judging, not implementation, with every
+  // task record carried. When specChanged is non-empty, a task entry was amended so those tasks
+  // (plus transitive dependents) must re-run instead of a zero-implementer round.
+  if (planRouted.length && !unroutedMech.length && !specChanged.length && blocking.every((f: any) => ownerOf(f) === PLAN_OWNER)) {
     if (!hashChanged)
       fullRun("every open item is routed to the plan and the spec hash did not change — nothing in a round can close them")
     // workflow.js REFUSES onlyTasks: [] unless priorResults carries every task, because the task
@@ -660,41 +728,47 @@ if (flagged.length === 0) {
     ])
   }
 
-  if (!blocking.length)
+  if (!blocking.length && !specChanged.length)
     fullRun("the previous verdict flagged no task and carries no surviving blocking finding — a readOnly run, or a FAIL there is nothing to scope from")
 
-  // Findings may name an absolute path while writablePaths are project-relative.
-  const root = typeof args.projectDir === "string" ? args.projectDir.replace(/\/+$/, "") + "/" : ""
-  const rel = (p: string) => (root && p.startsWith(root) ? p.slice(root.length) : p)
+  // Plan-routed findings are addressed by the amended task(s) in specChanged; do not treat them as
+  // unmapped orphans that force a FULL fallback.
+  const taskBlocking = specChanged.length ? blocking.filter((f: any) => ownerOf(f) !== PLAN_OWNER) : blocking
+  if (taskBlocking.length) {
+    // Findings may name an absolute path while writablePaths are project-relative.
+    const root = typeof args.projectDir === "string" ? args.projectDir.replace(/\/+$/, "") + "/" : ""
+    const rel = (p: string) => (root && p.startsWith(root) ? p.slice(root.length) : p)
 
-  const scopedTo = new Set<string>()
-  const mapped: string[] = []
-  const orphan: string[] = []
-  for (const f of blocking) {
-    const declared = ownerOf(f)
-    if (byId.has(declared)) {
-      scopedTo.add(declared)
-      mapped.push(`${f.title || "(untitled)"} -> ${declared} (ownerTask)`)
-      continue
+    const scopedTo = new Set<string>()
+    const mapped: string[] = []
+    const orphan: string[] = []
+    for (const f of taskBlocking) {
+      const declared = ownerOf(f)
+      if (byId.has(declared)) {
+        scopedTo.add(declared)
+        mapped.push(`${f.title || "(untitled)"} -> ${declared} (ownerTask)`)
+        continue
+      }
+      // Finding files may include :line[-line][:column]; writablePaths contain paths, not locations.
+      const raw = typeof f.file === "string" ? f.file.trim() : ""
+      const file = raw ? stripLineSuffix(rel(raw)) : ""
+      const owns = file ? tasks.filter(t => coveredBy(file, t.writablePaths)).map(t => t.id) : []
+      if (!owns.length) { orphan.push(`${f.lens || "?"}: ${f.title || "(untitled)"}${file ? ` (${file})` : " (names no file)"}`); continue }
+      for (const id of owns) scopedTo.add(id)
+      mapped.push(`${file} -> ${owns.join("/")}`)
     }
-    // Finding files may include :line[-line][:column]; writablePaths contain paths, not locations.
-    const raw = typeof f.file === "string" ? f.file.trim() : ""
-    const file = raw ? stripLineSuffix(rel(raw)) : ""
-    const owns = file ? tasks.filter(t => coveredBy(file, t.writablePaths)).map(t => t.id) : []
-    if (!owns.length) { orphan.push(`${f.lens || "?"}: ${f.title || "(untitled)"}${file ? ` (${file})` : " (names no file)"}`); continue }
-    for (const id of owns) scopedTo.add(id)
-    mapped.push(`${file} -> ${owns.join("/")}`)
-  }
-  // ONE unmapped finding is enough to fall back: scoping to the rest would carry a task the
-  // unmapped finding may be about, and its "verified" record was earned before the fix.
-  if (orphan.length)
-    fullRun(`a lens-only FAIL, but ${orphan.length} blocking finding(s) map to no task’s writablePaths — ${orphan.join("; ")}`)
+    // ONE unmapped finding is enough to fall back: scoping to the rest would carry a task the
+    // unmapped finding may be about, and its "verified" record was earned before the fix.
+    if (orphan.length)
+      fullRun(`a lens-only FAIL, but ${orphan.length} blocking finding(s) map to no task’s writablePaths — ${orphan.join("; ")}`)
 
-  flagged = [...scopedTo]
-  lensScoped = `  lens-only FAIL: ${blocking.length} blocking finding(s) map to ${flagged.join(", ")} — ${mapped.join("; ")}`
+    flagged = [...scopedTo]
+    lensScoped = `  lens-only FAIL: ${taskBlocking.length} blocking finding(s) map to ${flagged.join(", ")} — ${mapped.join("; ")}`
+  }
 }
 
-if (flagged.length === 0)
+const seed = [...new Set([...flagged, ...specChanged])]
+if (seed.length === 0)
   fullRun("the previous verdict flagged no task — a readOnly run, or a FAIL carried entirely by the lens or the mechanical checks, which name no task to scope to")
 
 const unknown = flagged.filter((id: string) => !byId.has(id))
@@ -708,7 +782,8 @@ const settled = (t: { id: string; redCommand: string | null }) =>
   has("implemented", t.id) && has("verified", t.id) && (!t.redCommand || validRed.some((r: any) => r.id === t.id))
 
 const why = new Map<string, string>(flagged.map((id: string) => [id, "flagged"]))
-const selected = new Set<string>(flagged)
+for (const id of specChanged) if (!why.has(id)) why.set(id, "spec-diff")
+const selected = new Set<string>(seed)
 for (;;) {
   // Transitive dependents: anything reading a re-run task’s output was verified against code that
   // is about to change, so its carried verdict is stale.
@@ -737,8 +812,9 @@ args.onlyTasks = only
 args.priorResults = { implemented: carry("implemented"), verified: carry("verified"), red: carryRed,
                       ...(carryScores.length ? { scores: carryScores } : {}) }
 
-const lines = [`selection: ${only.length} of ${tasks.length} tasks re-run — ${only.join(", ")}`,
-  `  flagged by ${prevPath.replace(/^.*\//, "")}: ${pick("flagged").join(", ")}`]
+const lines = [`selection: ${only.length} of ${tasks.length} tasks re-run — ${only.join(", ")}`]
+if (pick("flagged").length) lines.push(`  flagged by ${prevPath.replace(/^.*\//, "")}: ${pick("flagged").join(", ")}`)
+if (specChanged.length) lines.push(`  spec-diff changed: ${specChanged.join(", ")}`)
 if (lensScoped) lines.push(lensScoped)
 lines.push(...mechNote)
 if (pick("dependent").length) lines.push(`  + transitive dependents:  ${pick("dependent").join(", ")}`)
