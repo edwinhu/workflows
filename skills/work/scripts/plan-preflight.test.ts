@@ -24,6 +24,15 @@ beforeAll(() => {
   }
   sh('green.sh', 0)
   sh('red.sh', 1)
+  const shBody = (name: string, body: string) => {
+    const p = join(dir, 'scripts', name)
+    writeFileSync(p, `#!/bin/bash\n${body}\n`)
+    chmodSync(p, 0o755)
+  }
+  shBody('cnc-exit2.sh', 'echo "COULD-NOT-CHECK: leg tests printed no count line" >&2\nexit 2')
+  shBody('bare-exit2.sh', 'echo "check.sh: --test-cmd is required" >&2\nexit 2')
+  shBody('cnc-exit0.sh', 'echo "COULD-NOT-CHECK: leg lint examined 0 — vacuous"\nexit 0')
+  shBody('cnc-exit1.sh', 'echo "COULD-NOT-CHECK: leg tests printed no count line" >&2\nexit 1')
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -173,5 +182,40 @@ test('--only acceptance probes acceptance and nothing else', () => {
   })
   const r = preflight(p, opts({ only: 'acceptance' }))
   expect(r.probes.map(x => x.kind)).toEqual(['acceptance'])
+  expect(ruleset(r)).toEqual([])
+})
+
+// ---------------------------------------------------------------- mechanical COULD-NOT-CHECK
+
+test('a mechanical check exiting 2 at baseline is a critical gate-could-not-check defect with its reason', () => {
+  const p = plan({ mechanicalChecks: [{ name: 'gate', cmd: 'bash scripts/cnc-exit2.sh' }] })
+  const r = preflight(p, opts({ only: 'mechanical' }))
+  const d = r.defects.find(x => x.rule === 'gate-could-not-check')
+  expect(d?.severity).toBe('critical')
+  expect(d?.where).toBe('mechanical gate')
+  expect(d?.message).toContain('leg tests printed no count line')
+})
+
+test('a mechanical check exiting 2 without COULD-NOT-CHECK text is still critical with its printed reason', () => {
+  const p = plan({ mechanicalChecks: [{ name: 'gate', cmd: 'bash scripts/bare-exit2.sh' }] })
+  const r = preflight(p, opts({ only: 'mechanical' }))
+  const d = r.defects.find(x => x.rule === 'gate-could-not-check')
+  expect(d?.severity).toBe('critical')
+  expect(d?.message).toContain('--test-cmd is required')
+})
+
+test('a mechanical check printing COULD-NOT-CHECK with exit 0 or 1 is still a critical defect', () => {
+  for (const script of ['cnc-exit0.sh', 'cnc-exit1.sh']) {
+    const p = plan({ mechanicalChecks: [{ name: 'gate', cmd: `bash scripts/${script}` }] })
+    const r = preflight(p, opts({ only: 'mechanical' }))
+    const d = r.defects.find(x => x.rule === 'gate-could-not-check')
+    expect(d?.severity).toBe('critical')
+    expect(d?.message).toContain('COULD-NOT-CHECK:')
+  }
+})
+
+test('a mechanical check that legitimately fails (exit 1) at baseline still passes preflight', () => {
+  const p = plan({ mechanicalChecks: [{ name: 'gate', cmd: 'bash scripts/red.sh' }] })
+  const r = preflight(p, opts({ only: 'mechanical' }))
   expect(ruleset(r)).toEqual([])
 })

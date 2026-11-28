@@ -337,6 +337,18 @@ describe('the redCommand probe runs at dispatch, not a round later', () => {
     expect(r.out).toMatch(/mech-probe gate: exit 1/)
   })
 
+  test('a mechanicalCheck that exits 2 (COULD-NOT-CHECK) at baseline REFUSES the dispatch', () => {
+    const f = fixture({ redCommand: 'bash scripts/check.sh',
+      extraArgs: { mechanicalChecks: [{ name: 'gate', cmd: 'bash scripts/cnc.sh' }] } })
+    script(f.dir, 'check.sh', 'echo "1 failed"\nexit 1')
+    script(f.dir, 'cnc.sh', 'echo "COULD-NOT-CHECK: leg tests printed no count line" >&2\nexit 2')
+    const r = dispatch(f)
+    expect(r.code).toBe(3)
+    expect(r.out).toMatch(/mech-probe gate: exit 2/)
+    expect(r.out).toMatch(/CRITICAL gate-could-not-check/)
+    expect(r.out).toMatch(/leg tests printed no count line/)
+  })
+
   test('--no-mech-probe is the escape hatch and keeps the red probe running', () => {
     const f = fixture({ redCommand: 'bash scripts/check.sh',
       extraArgs: { mechanicalChecks: [{ name: 'gate', cmd: 'bash scripts/absent-checker.sh' }] } })

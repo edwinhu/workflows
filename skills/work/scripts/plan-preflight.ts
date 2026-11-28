@@ -48,7 +48,7 @@ type Defect = {
 const DANGEROUS =
   /\b(systemctl|launchctl|reboot|shutdown|rm\s+-rf|git\s+(push|commit|reset\s+--hard)|sendmail|swaks|mail\s+-s)\b|:1143\b|--port\s+1143/
 
-const run = (cmd: string, cwd: string, timeoutSec: number): { status: number | null; ms: number } => {
+const run = (cmd: string, cwd: string, timeoutSec: number): { status: number | null; ms: number; output: string } => {
   const t0 = Date.now()
   const r = spawnSync('bash', ['-c', cmd], {
     cwd,
@@ -56,7 +56,18 @@ const run = (cmd: string, cwd: string, timeoutSec: number): { status: number | n
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  return { status: r.status, ms: Date.now() - t0 }
+  const output = [r.stdout ?? '', r.stderr ?? ''].filter(Boolean).join('\n')
+  return { status: r.status, ms: Date.now() - t0, output }
+}
+
+const couldNotCheckReason = (output: string): string => {
+  const lines = output
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean)
+  const cnc = lines.filter(l => l.includes('COULD-NOT-CHECK'))
+  const picked = (cnc.length ? cnc : lines.slice(-3)).join(' | ')
+  return picked.length > 500 ? `${picked.slice(0, 497)}...` : picked
 }
 
 /** A span whose first token is a plausible executable name. `commandsIn` only admits runners it
@@ -95,11 +106,11 @@ const preflight = (
     evidence: string,
   ) => defects.push({ rule, severity, where, message, evidence })
 
-  const exec = (kind: Probe['kind'], key: string, cmd: string): Probe => {
+  const exec = (kind: Probe['kind'], key: string, cmd: string): { pr: Probe; output: string } => {
     if (opts.skip.has(key)) {
       const pr: Probe = { kind, key, cmd, status: null, skipped: 'named in --skip', ms: 0 }
       probes.push(pr)
-      return pr
+      return { pr, output: '' }
     }
     if (DANGEROUS.test(cmd) && !opts.unsafe) {
       const pr: Probe = {
@@ -111,19 +122,19 @@ const preflight = (
         ms: 0,
       }
       probes.push(pr)
-      return pr
+      return { pr, output: '' }
     }
-    const { status, ms } = run(cmd, opts.cwd, opts.timeout)
+    const { status, ms, output } = run(cmd, opts.cwd, opts.timeout)
     const pr: Probe = { kind, key, cmd, status, ms }
     probes.push(pr)
-    return pr
+    return { pr, output }
   }
 
   const kind = (k: Probe['kind']) => opts.only == null || opts.only === k
 
   for (const t of kind('redCommand') ? p.tasks : []) {
     if (!t.redCommand) continue
-    const pr = exec('redCommand', t.id, t.redCommand)
+    const { pr } = exec('redCommand', t.id, t.redCommand)
     if (pr.skipped != null) continue
 
     if (pr.status === 127)
@@ -154,7 +165,7 @@ const preflight = (
 
   for (const m of kind('mechanical') ? p.mechanicalChecks : []) {
     if (!m.cmd) continue
-    const pr = exec('mechanical', m.name, m.cmd)
+    const { pr, output } = exec('mechanical', m.name, m.cmd)
     if (pr.skipped != null) continue
 
     if (pr.status === 127)
@@ -173,6 +184,16 @@ const preflight = (
         `check did not finish within ${opts.timeout}s at baseline`,
         m.cmd,
       )
+    else if (pr.status === 2 || output.includes('COULD-NOT-CHECK')) {
+      const reason = couldNotCheckReason(output)
+      add(
+        'gate-could-not-check',
+        'critical',
+        `mechanical ${m.name}`,
+        `check cannot judge at baseline (exit ${pr.status})${reason ? `: ${reason}` : ''} — a dead gate leg cannot verify the round`,
+        `${m.cmd} -> ${pr.status}${reason ? ` | ${reason}` : ''}`,
+      )
+    }
   }
 
   for (const t of kind('acceptance') ? p.tasks : []) {
@@ -180,7 +201,7 @@ const preflight = (
     if (!cmds.length) continue
     const ran: Probe[] = []
     for (const cmd of cmds) {
-      const pr = exec('acceptance', t.id, cmd)
+      const { pr } = exec('acceptance', t.id, cmd)
       if (pr.skipped != null) continue
       ran.push(pr)
       if (pr.status === 127)
