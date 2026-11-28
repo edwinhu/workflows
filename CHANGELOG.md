@@ -18,8 +18,9 @@
 
 - **`farm.sh --workflow` wrapper waits with one bounded foreground until-loop on `tasks/<id>.output`:** drops `sleep 120` and nonexistent `TaskList` tools.
 - **`work-redispatch.sh` selects tasks by spec diff:** changed tasks, flagged tasks, and their dependents are redispatched; an amended task beats the zero-implementer round.
-- **`plan-preflight.ts` flags baseline `COULD-NOT-CHECK` gates as critical:** a mechanical check exiting 2 or printing `COULD-NOT-CHECK` at baseline is now a `gate-could-not-check` defect.
+- **`plan-preflight.ts` flags unrunnable baseline `COULD-NOT-CHECK` gates as critical:** a mechanical check printing a `COULD-NOT-CHECK` no-count-line reason or exiting 2 with no `COULD-NOT-CHECK` line is now a `gate-could-not-check` defect; a vacuous zero-examined baseline on an empty/uncreated artifact is allowed.
 - **`/dev` under `farmOutOnly` runs stubs and the red suite as one stage-0 farm row:** `plan-approved.py` stays quiet while a farm row is live.
+- **`workflow-check` walk honours `.gitignore` and stops at nested worktrees:** nested-worktree edits are judged against their own `HEAD`.
 
 ## [6.66.1] - 2026-11-24
 
