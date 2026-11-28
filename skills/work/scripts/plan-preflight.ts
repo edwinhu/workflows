@@ -60,13 +60,21 @@ const run = (cmd: string, cwd: string, timeoutSec: number): { status: number | n
   return { status: r.status, ms: Date.now() - t0, output }
 }
 
-const couldNotCheckReason = (output: string): string => {
-  const lines = output
+/** leg_counts.py emits two COULD-NOT-CHECK forms: a leg that printed no count line (cannot run) and
+ * a leg that examined 0 items ("<verb> 0 — vacuous"). At baseline, an empty/uncreated artifact
+ * legitimately examines 0 items; only a leg that cannot run (no count line, or a bare exit 2 with no
+ * COULD-NOT-CHECK line at all) is a critical preflight defect. */
+const VACUOUS_ZERO = /\b(?:read|checked|examined|scanned)\s+0\s+(?:—|--|-)\s+vacuous\b/
+const NO_COUNT_LINE = /\bprinted no count line\b/
+
+const couldNotCheckLines = (output: string): string[] =>
+  output
     .split(/\r?\n/)
     .map(l => l.trim())
-    .filter(Boolean)
-  const cnc = lines.filter(l => l.includes('COULD-NOT-CHECK'))
-  const picked = (cnc.length ? cnc : lines.slice(-3)).join(' | ')
+    .filter(l => l.includes('COULD-NOT-CHECK'))
+
+const clipReason = (lines: string[]): string => {
+  const picked = lines.join(' | ')
   return picked.length > 500 ? `${picked.slice(0, 497)}...` : picked
 }
 
@@ -184,15 +192,24 @@ const preflight = (
         `check did not finish within ${opts.timeout}s at baseline`,
         m.cmd,
       )
-    else if (pr.status === 2 || output.includes('COULD-NOT-CHECK')) {
-      const reason = couldNotCheckReason(output)
-      add(
-        'gate-could-not-check',
-        'critical',
-        `mechanical ${m.name}`,
-        `check cannot judge at baseline (exit ${pr.status})${reason ? `: ${reason}` : ''} — a dead gate leg cannot verify the round`,
-        `${m.cmd} -> ${pr.status}${reason ? ` | ${reason}` : ''}`,
-      )
+    else {
+      const cnc = couldNotCheckLines(output)
+      const fatalCnc = cnc.filter(l => NO_COUNT_LINE.test(l) || !VACUOUS_ZERO.test(l))
+      if (fatalCnc.length > 0 || (pr.status === 2 && cnc.length === 0)) {
+        const tail = output
+          .split(/\r?\n/)
+          .map(l => l.trim())
+          .filter(Boolean)
+          .slice(-3)
+        const reason = clipReason(fatalCnc.length ? fatalCnc : tail)
+        add(
+          'gate-could-not-check',
+          'critical',
+          `mechanical ${m.name}`,
+          `check cannot judge at baseline (exit ${pr.status})${reason ? `: ${reason}` : ''} — a dead gate leg cannot verify the round`,
+          `${m.cmd} -> ${pr.status}${reason ? ` | ${reason}` : ''}`,
+        )
+      }
     }
   }
 
