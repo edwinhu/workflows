@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { useTmp } from './helpers/tmp.ts'
@@ -148,3 +148,125 @@ test('skills/dev/SKILL.md\'s example dispatch names the workflow instead of a ru
     expect(l).not.toContain('constraints/jev')
   }
 })
+
+function writeLogWithEdit(logPath: string, filePath: string) {
+  const ev = {
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: filePath } }] },
+  }
+  writeFileSync(logPath, JSON.stringify(ev) + '\n')
+}
+
+test('workflow-check walk honours .gitignore and never descends into nested git worktrees or repos', () => {
+  const p = project()
+  const git = (...a: string[]) => spawnSync('git', ['-C', p, ...a], { encoding: 'utf8', timeout: 60_000 })
+  put(p, {
+    '.gitignore': '.claude/worktrees/\nignored/\n',
+    'src/preexisting.test.ts': "test.only('preexisting', () => {})\n", // scan: allow
+  })
+  expect(git('add', '-A').status).toBe(0)
+  expect(git('commit', '-qm', 'add gitignore and preexisting test').status).toBe(0)
+
+  // Stamp predates worktree creation and file writes (simulates farm.sh touching $log.stamp at row start)
+  const meta = mkTmp('wfc-meta-')
+  const stamp = join(meta, 'row.stamp')
+  const emptyLog = join(meta, 'row.log')
+  writeFileSync(stamp, '')
+  writeFileSync(emptyLog, '')
+  const past = new Date(Date.now() - 5_000)
+  utimesSync(stamp, past, past)
+
+  // 1) Gitignored sibling worktree, 2) un-gitignored nested worktree, 3) un-gitignored nested repo, 4) gitignored file
+  const siblingWt = join(p, '.claude', 'worktrees', 'sibling')
+  expect(git('worktree', 'add', '-q', '-b', 'sibling', siblingWt).status).toBe(0)
+  const unignoredWt = join(p, 'unignored-wt')
+  expect(git('worktree', 'add', '-q', '-b', 'unignored-wt', unignoredWt).status).toBe(0)
+  const nestedRepo = join(p, 'nested-repo')
+  mkdirSync(nestedRepo, { recursive: true })
+  expect(spawnSync('git', ['-C', nestedRepo, 'init', '-q'], { encoding: 'utf8' }).status).toBe(0)
+  put(p, {
+    'nested-repo/bad.test.ts': "test.only('nested', () => {})\n", // scan: allow
+    'ignored/bad.test.ts': "test.only('ignored', () => {})\n", // scan: allow
+    'src/clean.ts': 'export const ok = 1\n',
+  })
+
+  // Farmed-row mode (--cwd/--stamp/--log)
+  const farmed = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', emptyLog, '--constraints-only'])
+  expect(farmed.status, farmed.stdout + farmed.stderr).toBe(0)
+  expect(farmed.stdout).toContain('diff-scan: 1 added line(s) examined')
+  expect(farmed.stdout).not.toContain('sibling')
+  expect(farmed.stdout).not.toContain('unignored-wt')
+  expect(farmed.stdout).not.toContain('nested-repo')
+  expect(farmed.stdout).not.toContain('ignored/bad.test.ts')
+
+  // Directory passed to --files
+  const byDir = wcheck(['dev', '--project-dir', p, '--constraints-only', '--files', p])
+  expect(byDir.status, byDir.stdout + byDir.stderr).toBe(0)
+  expect(byDir.stdout).toContain('diff-scan: 1 added line(s) examined')
+
+  // Whole-tree mode (no baseline, no --changed, no --files)
+  const whole = wcheck(['dev', '--project-dir', p, '--constraints-only'])
+  expect(whole.status, whole.stdout + whole.stderr).toBe(0)
+  expect(whole.stdout).toContain('diff-scan: 1 added line(s) examined')
+})
+
+test('workflow-check walk outside git never descends into a nested git repo', () => {
+  const d = mkTmp('wfc-nongit-')
+  const sub = join(d, 'subrepo')
+  mkdirSync(sub, { recursive: true })
+  expect(spawnSync('git', ['-C', sub, 'init', '-q'], { encoding: 'utf8' }).status).toBe(0)
+  put(d, { 'top.txt': 'ok\n', 'subrepo/inner.txt': 'nope\n' })
+  const recorder = plug({
+    'checks/dev/constraints/listfiles.py': [
+      'import sys',
+      'files = sys.argv[sys.argv.index("--files") + 1:]',
+      'print(f"listfiles: {len(files)} file(s) examined")',
+      'for f in files:',
+      '    print(f"warning: saw {f}")',
+    ].join('\n') + '\n',
+  })
+  const r = wcheck(['dev', '--project-dir', d, '--constraints-only'], { WORKFLOW_CHECKS_PATH: recorder })
+  expect(r.status, r.stdout + r.stderr).toBe(0)
+  expect(r.stdout).toContain('top.txt')
+  expect(r.stdout).not.toContain('inner.txt')
+})
+
+test('files edited inside a nested worktree are judged against that worktree HEAD, not as untracked outer lines', () => {
+  const p = project()
+  const git = (...a: string[]) => spawnSync('git', ['-C', p, ...a], { encoding: 'utf8', timeout: 60_000 })
+  put(p, {
+    '.gitignore': '.claude/worktrees/\n',
+    'src/existing.test.ts': "test.only('preexisting', () => {})\n", // scan: allow
+  })
+  expect(git('add', '-A').status).toBe(0)
+  expect(git('commit', '-qm', 'base').status).toBe(0)
+
+  const meta = mkTmp('wfc-wt-meta-')
+  const stamp = join(meta, 'row.stamp')
+  const log = join(meta, 'row.log')
+  const expectReport = join(meta, 'report.md')
+  writeFileSync(stamp, '')
+  const past = new Date(Date.now() - 5_000)
+  utimesSync(stamp, past, past)
+
+  const wt = join(p, '.claude', 'worktrees', 'my-fix')
+  expect(git('worktree', 'add', '-q', '-b', 'my-fix', wt).status).toBe(0)
+  const edited = join(wt, 'src', 'existing.test.ts')
+
+  // Clean edit inside the nested worktree: line 1 is pre-existing in wt HEAD, line 2 is clean
+  writeFileSync(edited, "test.only('preexisting', () => {})\n// clean edit\n") // scan: allow
+  writeFileSync(expectReport, '# clean report\n')
+  writeLogWithEdit(log, edited)
+
+  const clean = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--expect', expectReport, '--constraints-only'])
+  expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+  expect(clean.stdout).not.toContain('focused-or-skipped-test')
+
+  // Violating edit inside the nested worktree: line 3 must be caught, line 1 still ignored
+  writeFileSync(edited, "test.only('preexisting', () => {})\n// clean edit\nit.only('new-bug', () => {})\n") // scan: allow
+  const bad = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--expect', expectReport, '--constraints-only'])
+  expect(bad.status, bad.stdout + bad.stderr).toBe(1)
+  expect(bad.stdout).toContain('src/existing.test.ts:3: focused-or-skipped-test')
+  expect(bad.stdout).not.toContain('src/existing.test.ts:1:')
+})
+
