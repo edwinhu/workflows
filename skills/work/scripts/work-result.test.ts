@@ -1008,13 +1008,15 @@ describe('work-result.sh skips mechanical re-runs when resultProvenance is verif
     expect(r.stderr).toMatch(/re-run in shell.*no provenance/)
   })
 
-  test('trusted provenance still refuses a kill exitCode (124) and non-zero beside overallPass true', () => {
+  test('trusted provenance still refuses a kill exitCode (124)', () => {
     const killed = mkFarmExtractRun({ resultObj: claiming(124, { overallPass: false, verdict: 'FAIL' }) })
     const r1 = runOn(killed.file)
     expect(r1.code).toBe(2)
     expect(r1.stderr).toMatch(/kill \(timeout\/SIGKILL\)/)
     expect(existsSync(killed.marker)).toBe(false)
+  })
 
+  test('trusted provenance still refuses non-zero beside overallPass true', () => {
     const lying = mkFarmExtractRun({ resultObj: claiming(1) })
     const r2 = runOn(lying.file)
     expect(r2.code).toBe(2)
