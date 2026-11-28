@@ -10,11 +10,95 @@
 #                                                       files marked reviewed — NOT approval
 #
 # usage: human-review-gate.sh <tuicr args...>     e.g.  -w | -r <range> | pr <N>   (+ --no-update-check)
+#        human-review-gate.sh --surface <claude-docs|google-docs|m365> --marks <doc-marks.json>
 #
 # Comments are read from files.*.line_comments + files.*.file_comments + top-level review_comments,
 # filtered to author=="user" and created_at > launch time. `tuicr review comments` output is NOT
 # used — it lacks the author field, so it can't separate human notes from Claude's replies.
+#
+# --surface (a review held on a document surface): tuicr is never launched. The comments are every
+# unresolved mark of the doc-marks JSON plus every mark, resolved or not, whose text carries the
+# APPROVE/REJECT vocabulary — resolving a thread closes a note, it does not withdraw a verdict.
+# reviewed_count is 0 (a document has no per-file reviewed flag). Output adds "surface";
+# session_file is the marks path. A missing or unparseable marks file exits 2. `--surface local`
+# is the tuicr path.
 set -euo pipefail
+
+SURFACE="" MARKS="" MARKS_SET=""
+if [[ " $* " == *" --surface"* ]]; then
+  rest=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --surface) [ $# -ge 2 ] || { echo "error: --surface needs a value" >&2; exit 2; }; SURFACE=$2; shift 2 ;;
+      --surface=*) SURFACE=${1#--surface=}; shift ;;
+      --marks) [ $# -ge 2 ] || { echo "error: --marks needs a path" >&2; exit 2; }; MARKS=$2; MARKS_SET=1; shift 2 ;;
+      --marks=*) MARKS=${1#--marks=}; MARKS_SET=1; shift ;;
+      *) rest+=("$1"); shift ;;
+    esac
+  done
+  set -- ${rest[@]+"${rest[@]}"}
+fi
+
+case "$SURFACE" in
+  ""|local) ;;
+  claude-docs|google-docs|m365)
+    [ -n "$MARKS_SET" ] || { echo "error: --surface $SURFACE needs --marks <doc-marks.json>" >&2; exit 2; }
+    [ $# -eq 0 ] || { echo "error: --surface $SURFACE takes no tuicr arguments (got: $*)" >&2; exit 2; }
+    WORK_SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    SURFACE="$SURFACE" MARKS="$MARKS" WORK_SCRIPTS="$WORK_SCRIPTS" exec python3 - <<'PY'
+import json, os, sys
+from importlib.machinery import SourceFileLoader
+
+surface, marks_path = os.environ["SURFACE"], os.environ["MARKS"]
+try:
+    with open(marks_path) as f:
+        doc = json.load(f)
+except (OSError, ValueError) as e:
+    print(f"error: cannot read doc-marks JSON {marks_path}: {e}", file=sys.stderr)
+    sys.exit(2)
+marks = doc.get("marks") if isinstance(doc, dict) else None
+if not isinstance(marks, list) or not all(isinstance(m, dict) for m in marks):
+    print(f"error: {marks_path} is not doc-marks JSON (no `marks` list of objects)", file=sys.stderr)
+    sys.exit(2)
+
+_scripts = os.environ["WORK_SCRIPTS"]
+_rv = SourceFileLoader("review_verdict", os.path.join(_scripts, "review-verdict.py")).load_module()
+
+def vocab(text):
+    return bool(_rv.REJECT_RE.search(text) or _rv.APPROVE_RE.search(text))
+
+comments = []
+for m in marks:
+    text = m.get("text") or ""
+    if m.get("resolved") and not vocab(text):
+        continue
+    where = m.get("where") if isinstance(m.get("where"), dict) else {}
+    comments.append({
+        "path": where.get("heading"),
+        "line": where.get("page"),
+        "content": text,
+        "type": m.get("kind") or "comment",
+        "created_at": m.get("created") or "",
+        "id": m.get("id"),
+        "quoted": m.get("quoted"),
+        "resolved": m.get("resolved"),
+    })
+
+rejected = any(_rv.REJECT_RE.search(m.get("text") or "") for m in marks)
+verdict = _rv.verdict(comments, 0, changes_requested=rejected)
+
+print(json.dumps({
+    "verdict": verdict,
+    "surface": surface,
+    "slug": doc.get("file") or "",
+    "session_file": marks_path,
+    "reviewed_count": 0,
+    "comments": comments,
+}, indent=1))
+PY
+    ;;
+  *) echo "error: --surface must be local, claude-docs, google-docs or m365 (got: $SURFACE)" >&2; exit 2 ;;
+esac
 
 SKILLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 LAUNCHER="$SKILLS_DIR/tuicr/scripts/launch-tuicr.sh"

@@ -202,8 +202,7 @@ Main chat, in order:
    the **compiled** plan.
 
 The bench URL is recorded as a `Bench URL:` line in the body of
-`<proj>/.planning/ACTIVE_WORKFLOW.md` — the existing file, never a new one. `writing_receipt.py`
-rewrites that file, so re-append the line after the receipt shim runs.
+`<proj>/.planning/ACTIVE_WORKFLOW.md` — the existing file, never a new one.
 
 ### Path B — plan file
 

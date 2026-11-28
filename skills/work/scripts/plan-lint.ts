@@ -1313,6 +1313,18 @@ const runContext = (_argsPath: string, j: any): Partial<Plan> => {
  * readOnly plan has no table at all and read as "nothing to lint". A block that is present but
  * unreadable throws rather than falling back to the prose, which would grade something nobody runs.
  */
+/**
+ * The block's args with `lens`/`authorityExtra` presets expanded by the same expand-presets.py
+ * work-dispatch.sh runs, so a preset lens is graded on the text that will be dispatched.
+ */
+const expandPresets = (args: object): any => {
+  const { spawnSync } = require('node:child_process')
+  const r = spawnSync('python3', [require('node:path').join(import.meta.dir, 'expand-presets.py'), '--plugin-root', PLUGIN_ROOT],
+    { input: JSON.stringify(args), encoding: 'utf8', timeout: 30_000 })
+  if (r.status !== 0) throw new Error((r.stderr || '').trim() || `expand-presets.py exited ${r.status ?? r.signal}`)
+  return JSON.parse(r.stdout)
+}
+
 const parsePlanMarkdown = (md: string): Plan => {
   const m = /<!--\s*work:dispatch\s*([\s\S]*?)-->/.exec(md)
   if (!m) return parseMarkdown(md)
@@ -1325,7 +1337,7 @@ const parsePlanMarkdown = (md: string): Plan => {
   if (!block || typeof block.args !== 'object' || block.args === null || Array.isArray(block.args))
     throw new Error('work:dispatch block needs an args object')
   return {
-    ...parseArgs(block.args),
+    ...parseArgs(expandPresets(block.args)),
     runSizingText: sectionText(md, /Run sizing/i),
     planText: md,
     tableArity: parseMarkdown(md).tableArity,

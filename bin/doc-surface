@@ -1,0 +1,9 @@
+#!/bin/sh
+# Plan <-> review doc: render-plan|set-base|pull-plan|stamp in scripts/lib/doc_surface.py, push|pull|comments|probe
+# (the google-docs and m365 transports) in scripts/lib/doc_surface_remote.py. lxml is for the three-way merge.
+script_dir=$(CDPATH= cd -P "${0%/*}" && pwd)
+case "${1:-}" in
+  push|pull|comments|probe) impl=doc_surface_remote.py ;;
+  *) impl=doc_surface.py ;;
+esac
+exec uv run --no-project --quiet --with lxml python3 "$script_dir/../scripts/lib/$impl" "$@"
