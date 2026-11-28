@@ -11,5 +11,19 @@
       "name": "skill-creator",
       "marketplace": "claude-plugins-official"
     }
-  ]
+  ],
+  "userConfig": {
+    "surface": {
+      "type": "string",
+      "title": "Review surface",
+      "description": "Where plans and reviews are read in detail: local, claude-docs, google-docs or m365. A repo's .claude-workflows.json \"surface\" key overrides this.",
+      "default": "local"
+    },
+    "reviewPlan": {
+      "type": "string",
+      "title": "Offer plan review on the surface",
+      "description": "Whether a run offers to review its plan on the surface before approval: always, ask or never. A repo's .claude-workflows.json \"reviewPlan\" key overrides this.",
+      "default": "ask"
+    }
+  }
 }

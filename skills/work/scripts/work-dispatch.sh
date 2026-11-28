@@ -998,9 +998,9 @@ fi
 
 # Extract the block and build args.json. Fails loudly rather than inventing anything: a plan
 # whose block is malformed is a plan that was never really armed.
-run=$(python3 - "$plan" "$hash" "$SKILL" <<'PY'
-import json, re, sys
-plan, hash_, skill_root = sys.argv[1], sys.argv[2], sys.argv[3]
+run=$(python3 - "$plan" "$hash" "$SKILL" "$PLUGIN_ROOT" <<'PY'
+import json, os, re, subprocess, sys
+plan, hash_, skill_root, plugin_root = sys.argv[1:5]
 src = open(plan).read()
 m = re.search(r'<!--\s*work:dispatch\s*(.*?)-->', src, re.S)
 if not m:
@@ -1013,6 +1013,13 @@ run_id = block.get("runId")
 args = block.get("args")
 if not run_id or not isinstance(args, dict):
     sys.exit("work:dispatch block needs a runId and an args object: " + plan)
+# Presets (`lens: {preset}`, `authorityExtra: {preset}`) expand HERE, before plan-lint and args.json, so
+# both see the text that runs. The plan and its spec hash keep the preset form.
+x = subprocess.run([sys.executable, os.path.join(skill_root, "scripts", "expand-presets.py"), "--plugin-root", plugin_root],
+                   input=json.dumps(args), capture_output=True, text=True, check=False)
+if x.returncode != 0:
+    sys.exit((x.stderr.strip() or f"expand-presets.py exited {x.returncode}") + ": " + plan)
+args = json.loads(x.stdout)
 for k in ("planPath", "planHash", "specHash", "skillRoot"):
     args.pop(k, None)          # injected below; a stale one in the block would be a lie
 args["planPath"], args["specHash"] = plan, hash_

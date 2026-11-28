@@ -50,86 +50,62 @@ means climbing `../..` — that climb is the signal you wanted `${CLAUDE_PLUGIN_
 ## State Files
 
 **IRON LAW: NO NEW STATE FILE WITHOUT AUDITING THE EXISTING ONES FIRST — AND THE AUDIT MEANS
-`ls .planning/.state/` AND A GREP, NOT YOUR MEMORY OF THIS SECTION.**
+`ls .planning/ .planning/.state/ .work/` AND A GREP, NOT YOUR MEMORY OF THIS SECTION.**
 
-State files metastasize because each one is individually justified and nobody ever counts the total.
-Every addition arrives as "+1", measured against a baseline the author never checked. Adding one
-without the audit is not a small convenience — it is how the next person inherits a directory nobody
-can explain, and reasoning about a lifecycle spread over nine files is strictly harder than the
-feature was worth.
+State files metastasize because each one is individually justified and nobody counts the total:
+every addition arrives as "+1" against a baseline the author never checked (one proposal was
+reported that way three times, wrong each time). Two files that can disagree about one fact are a
+bug generator, and the tiebreak rule is the bug.
 
-### The canonical inventory — three files, and each boundary is load-bearing
+### What exists
 
-| file | holds | why it cannot merge |
+| state | where | written by |
 |---|---|---|
-| `.claude-workflows.json` (repo root, **committed**) | the governance opt-in | committed and permanent; everything else is gitignored and ephemeral. Merging means committing episode state |
-| `.planning/.state/review.json` | immutable approval identity | one sanctioned conversation-level Write behind nine conditions (`implementer-identity-gate.ts:419-456`), and a parse failure means `blocked`, which costs the user Bash. Mutable state must never share that failure domain |
-| `.planning/.state/episode.json` | ALL mutable episode state | — |
+| governance opt-in | `.claude-workflows.json`, repo root, **committed** | the user |
+| plan approval | the `ExitPlanMode` call in the session transcript — no file | the harness; `skills/work/scripts/plan-approved.py` reads it |
+| run binding | the `work:dispatch` spec hash, over the block's canonical JSON, so prose edits never move it | derived by `work-dispatch.sh --spec-hash`; never stored as an authority |
+| run record | `.work/<run-id>/`: `args.json`, `result.json` (earlier rounds `result-round<N>.json`), `run.log`, `plan-<hash12>.md` (the archived plan) | `work-dispatch.sh` |
+| plan and cursor | `<plansDirectory>/<slug>.md`; `.planning/ACTIVE_WORKFLOW.md` | plan mode; `work-dispatch.sh` (`workflow:`), `writing_receipt.py` (`style:`) |
+| human review | tuicr's session, or the doc's comments under `--surface` — no file | `human-review-gate.sh` prints the verdict |
+| writing compatibility shim | `.planning/.state/review.json` | `skills/writing/scripts/writing_receipt.py`, derived from `work`'s approvals for `writing_section_index.py` |
+| session-scoped | `${TMPDIR:-/tmp}`: `work-hold-<sid>.json`, `work-dispatch.log`, `doc-surface/<plan stem>/` | the hold, the dispatcher, `bin/doc-surface` |
 
-Anything session-scoped and high-frequency belongs in `gettempdir()`, not the project. The dispatch
-observation records live there, and they stay **one file per record on purpose**: the pre/post hooks
-bracket every dispatch, so a single shared JSON would mean read-modify-write races in the one place
-that must not lose data. Splitting for concurrency is not sprawl.
+Doc-surface snapshots (`meta.json`, `base.md`, `merged.md`) live in the temp dir because plan mode
+lets Claude write only the plan file, and a session's snapshot is not project state.
 
-### `.planning/*.md` is governed by the same law — and is where the growth actually went
-
-The inventory above disciplined `.state/`, and `.state/` held. The sprawl moved next door, into the
-markdown surface nobody counts. A workflow's `.planning/` is **one cursor, one receipt-selected
-generated plan, one human review** — `ACTIVE_WORKFLOW.md`, `<generated-slug>.md`, `HUMAN_REVIEW.md`
-(plus `AUTOMATED_REVIEW.md` on an audit-only run). Everything else is a phase's scratch that outlived
-its phase: fold it into the plan or the review surface, not a new noun.
-
-Dated variants are the worst form. `REVIEW-tasklist-2026-07-29.md` beside `REVIEW.md` is not a second
-document, it is a second *reader* — and nothing records which one the gate read.
+`.planning/` is one cursor plus, when `plansDirectory` points there, one plan. Anything else is a
+phase's scratch that outlived its phase: fold it into the plan, not a new noun. A dated variant
+beside its file is the worst form — a second *reader*, and nothing records which one the gate read.
 
 ### Rules
 
-1. **New state goes in `episode.json`.** Not a new file, and *never* a new per-workflow file.
-2. **Derive before you record.** If existing state already encodes it, read it. `review.json.status`
-   is the sole authority for approval status and `episode.json` never restates it — two files
-   disagreeing about whether a plan is approved is a bug generator, and the tiebreak rule is the bug.
+1. **New state goes where state already lives.** Run-scoped in `.work/<run-id>/`, session-scoped
+   and high-frequency in the temp dir; *never* a new per-workflow file.
+2. **Derive before you record.** If existing state already encodes it, read it: approval is the
+   transcript's `ExitPlanMode` call, the binding is the spec hash, a round count is the
+   `result-round<N>.json` files. A file restating any of them is a second copy that can disagree.
 3. **A new file requires retiring one**, or a written reason in `docs/DESIGN-*.md` for why the
    boundary is load-bearing rather than convenient.
-4. **Do not "consolidate" `review.json`.** The pressure this section creates points the wrong way if
-   you follow it blindly. See the table.
-5. **The audit covers both halves.** `ls .planning/ .planning/.state/` — every entry counts, `.md`
-   included. A rule enforced only over the directory someone thought to look in is a rule that
-   relocates the problem rather than solving it.
+4. **`review.json` is a shim, not an authority.** Only the writing workflow reads it; nothing new
+   writes it or gates on it.
+5. **The audit covers every location**, `.md` included. A rule enforced over the one directory
+   someone thought to look in relocates the problem rather than solving it.
 6. **Retiring a file means sweeping its residue.** Deleting the writer leaves the artifacts behind,
    still readable, indistinguishable from live state to the next reader.
-
-### Facts
-
-- Audited 2026-08-03: a governed project could carry **8 state files across 3 classes**. The
-  `<X>_CLARIFIED.json` sentinel family is **six filenames encoding one bit** — DS_, DEV_, WORK_,
-  WRITING_, WORKSHOP_, WC_.
-- That sentinel was **self-certified**: `skills/ds/SKILL.md:67` has the model `printf` its own
-  `{"status":"clarified"}`, and `clarify-before-recon-guard.ts:44` carries a regex permitting exactly
-  that Bash write. The proof that CLARIFY happened was the model asserting it happened. A
-  `PostToolUse` on `AskUserQuestion` is direct evidence and needs no file at all.
-- `.planning/.state/writing.json` was added as per-workflow episode state with **one consumer**
-  (`hooks/writing-suggest-verify.ts:59`). One consumer is not a reason for a file.
-- A proposal in that same session was reported as "+1 file" **three times** before anyone checked the
-  baseline. The count was wrong every time because the sentinel family was never in it.
-- Measured 2026-08-13, this repo: `.planning/.state/` holds **1** file and `.planning/` holds **20
-  `.md` files** — four of them dated duplicates of a sibling. The discipline worked exactly as far as
-  the directory it named.
-- `.planning/DEV_CLARIFIED.json` is still on disk in this repo. The sentinel family was retired and
-  its writers removed; nobody swept the files, so a retired mechanism still looks live to anyone
-  reading the directory.
 
 ### Red flags — STOP
 
 | About to | Why wrong | Do instead |
 |---|---|---|
-| Add `<workflow>.json` under `.planning/.state/` | That is exactly how `writing.json` happened | One file keyed by workflow, not one file per workflow |
-| Add a per-workflow sentinel | Six filenames for one bit | Record it in `episode.json`, or observe the tool call directly |
-| Write a state file the model itself populates and the gate then trusts | Self-certification is not evidence | Observe the tool call in a hook |
-| Report a state addition as "+1" | The baseline is probably not what you think | Run `ls .planning/.state/` and grep the sentinel family, then state the real total |
-| Merge anything into `review.json` | A mutable-state bug would cost the user Bash | Leave the receipt alone |
-| Add `SPEC.md`, `LEARNINGS.md`, `WORK.md` or another phase-scratch noun | It outlives its phase and the next reader cannot tell it from live state | A section in the plan or the review surface |
-| Save `REVIEW-<topic>-<date>.md` next to `REVIEW.md` | Two readers, no record of which one the gate read | Overwrite the one file; git holds the history |
-| Count only `.planning/.state/` when auditing | That is the half that already held | `ls .planning/ .planning/.state/`, count both |
+| Add a file under `.planning/.state/`, or a `<workflow>.json` anywhere | `.state/` survives only for the writing shim; per-workflow files multiply | `.work/<run-id>/` if run-scoped, the temp dir if session-scoped |
+| Write a sentinel or other file the model populates and a gate then trusts | Self-certification is not evidence | Observe the tool call in the transcript or a hook |
+| Record approval or the run binding in a file | The transcript and the spec hash already hold it; a copy can disagree | `plan-approved.py`; `work-dispatch.sh --spec-hash` |
+| Gate on `review.json` or extend it | It is the writing shim, derived from `work`'s approvals | Read the `ExitPlanMode` call |
+| Write a doc-surface snapshot inside the repo | Plan mode can write only the plan, and the snapshot is a new state file | `${TMPDIR:-/tmp}/doc-surface/<plan stem>/` |
+| Report a state addition as "+1" | The baseline is probably not what you think | Run the audit, then state the real total |
+| Add `SPEC.md`, `LEARNINGS.md`, `WORK.md` or another phase-scratch noun | It outlives its phase and the next reader cannot tell it from live state | A section in the plan |
+| Save `<NAME>-<date>.md` beside `<NAME>.md` | Two readers, no record of which one the gate read | Overwrite the one file; git holds the history |
+| Count only one directory when auditing | The sprawl moves to the one nobody counted | `ls .planning/ .planning/.state/ .work/`, count every entry |
 
 ## Worktrees
 

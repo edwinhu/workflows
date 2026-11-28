@@ -28,18 +28,93 @@
  * them. A parser that silently found nothing would fail those tests, so "the array is gone" and
  * "all four dimensions are asked for" cannot pass by accident.
  *
+ * The lens and authorityExtra text lives in skills/dev/presets.json and the fence names it by
+ * preset, so every contract on that text runs over the DISPATCH VIEW: SKILL.md with each preset line
+ * replaced by what expand-presets.py (the expander work-dispatch.sh and plan-lint.ts run) makes of
+ * it — the text agents receive. The dimension mutation edits a copy of presets.json, so a dimension
+ * dropped from the preset is caught through the whole fence → expander → parser chain. The fence
+ * repeats the lens `refs` for wc-probe P7, and the two copies are pinned equal.
+ *
  * skills/dev/SKILL.md is context-loaded on EVERY dev invocation, so every line is a recurring token
  * cost paid by every agent. The ceiling below is absolute rather than HEAD-relative for the same
  * reason: a budget measured against a moving baseline is not a budget.
  */
-import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { afterAll, describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseLenses } from '../../plugin-creator/scripts/pc-probe.ts'
 
 const REPO = join(import.meta.dir, '..', '..', '..')
 const SKILL = join(REPO, 'skills/dev/SKILL.md')
+const DEV_PRESETS = join(REPO, 'skills/dev/presets.json')
+const EXPAND = join(import.meta.dir, 'expand-presets.py')
 const now = readFileSync(SKILL, 'utf8')
+
+const scratch: string[] = []
+afterAll(() => scratch.forEach(d => rmSync(d, { recursive: true, force: true })))
+
+/** A one-line fence object (bare keys, as the template writes it) read as JSON. */
+const bareKeysToJson = (literal: string) =>
+  JSON.parse(literal.replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":'))
+
+/** An object as a fence literal with bare keys, so the fenced-code parser reads it as the template's own. */
+const jsLiteral = (o: Record<string, unknown>) =>
+  `{ ${Object.entries(o).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', ')} }`
+
+/** One field through the real expander, exactly as work-dispatch.sh hands it the block's args. */
+function expandField(field: string, spec: unknown, pluginRoot: string): any {
+  const r = spawnSync('python3', [EXPAND, '--plugin-root', pluginRoot],
+    { input: JSON.stringify({ [field]: spec }), encoding: 'utf8', timeout: 30_000 })
+  if (r.status !== 0) throw new Error(`expand-presets.py exited ${r.status ?? r.signal}: ${(r.stderr ?? '').trim()}`)
+  return JSON.parse(r.stdout)[field]
+}
+
+/** The fence's lens / authorityExtra object literals, which may span lines; each ends in `},` at end of line. */
+const FENCE_FIELD = /^  (lens|authorityExtra): (\{[\s\S]*?\}),$/gm
+
+/**
+ * A fence literal as a plan's block carries it: the harness substitutes ${CLAUDE_PLUGIN_ROOT} in
+ * SKILL.md before the orchestrator copies the fence, so the block holds the plugin root, not the token.
+ */
+const delivered = (literal: string) => bareKeysToJson(literal.split('${CLAUDE_PLUGIN_ROOT}').join(REPO))
+
+/**
+ * `md` as dispatch sees it: every lens / authorityExtra object in the args fence replaced by its
+ * expansion under `pluginRoot` — the lens as a one-line bare-key literal, authorityExtra as one JSON string.
+ */
+function dispatchView(md: string, pluginRoot = REPO): string {
+  return md.replace(FENCE_FIELD, (_line, field: string, literal: string) => {
+    const out = expandField(field, delivered(literal), pluginRoot)
+    return `  ${field}: ${field === 'lens' ? jsLiteral(out) : JSON.stringify(out)},`
+  })
+}
+
+/** The `refs` the fence's lens declares, as delivered — the copy wc-probe P7 resolves and an override keeps. */
+function fenceLensRefs(md: string): unknown {
+  const lens = [...md.matchAll(FENCE_FIELD)].filter(m => m[1] === 'lens')
+  expect(lens).toHaveLength(1)
+  return delivered(lens[0]![2]).refs
+}
+
+/** The `refs` of the lens preset in `presetsPath`, with the plugin root substituted as the expander does. */
+const presetLensRefs = (presetsPath: string): string[] =>
+  JSON.parse(readFileSync(presetsPath, 'utf8')).lens.refs.map((r: string) => r.split('${CLAUDE_PLUGIN_ROOT}').join(REPO))
+
+/** A plugin root holding only dev's presets.json with `mutate` applied — a preset edit, isolated. */
+function rootWithPresets(mutate: (presets: any) => void): string {
+  const root = mkdtempSync(join(tmpdir(), 'dev-lens-presets-'))
+  scratch.push(root)
+  const presets = JSON.parse(readFileSync(DEV_PRESETS, 'utf8'))
+  mutate(presets)
+  mkdirSync(join(root, 'skills', 'dev'), { recursive: true })
+  writeFileSync(join(root, 'skills', 'dev', 'presets.json'), JSON.stringify(presets))
+  return root
+}
+
+/** The template with its presets expanded: what every lens and authority contract below reads. */
+const view = dispatchView(now)
 
 const DOC = 'writing-good-tests.md'
 
@@ -77,17 +152,16 @@ function tasksBlock(md: string): string {
   return md.slice(start, end)
 }
 
+/** The authorityExtra text in a dispatch view's fence, where it is one JSON string. */
 function authorityExtra(md: string): string {
-  const start = md.indexOf('authorityExtra: [')
-  expect(start).toBeGreaterThan(-1)
-  const end = md.indexOf('].join(', start)
-  expect(end).toBeGreaterThan(start)
-  return md.slice(start, end)
+  const line = /^  authorityExtra: ("(?:\\.|[^"\\])*"),$/m.exec(md)
+  expect(line).not.toBeNull()
+  return JSON.parse(line![1])
 }
 
 /** The shipped template with the retired array spliced back in — the mutation these tests must detect. */
 function withReviewLensesArray(md: string): string {
-  const anchor = '  authorityExtra: ['
+  const anchor = '  authorityExtra: '
   expect(md).toContain(anchor)
   return md.replace(anchor,
     '  reviewLenses: [\n    { key: "security",\n      agentType: "Explore",\n      refs: [],\n' +
@@ -96,28 +170,30 @@ function withReviewLensesArray(md: string): string {
 
 describe('dev declares exactly ONE lens', () => {
   test('the shipped template carries exactly one `lens` object', () => {
-    expect(declaredLenses(now)).toHaveLength(1)
+    expect(declaredLenses(view)).toHaveLength(1)
   })
 
   test('MUTATION: a second lens is detected', () => {
-    const duplicate = now.replace('  authorityExtra: [',
-      '  lens: { agentType: "Explore", refs: [], prompt: "extra dimension" },\n\n  authorityExtra: [')
+    const duplicate = view.replace('  authorityExtra: ',
+      '  lens: { agentType: "Explore", refs: [], prompt: "extra dimension" },\n\n  authorityExtra: ')
     expect(declaredLenses(duplicate)).toHaveLength(2)
   })
 
   test('no `reviewLenses` array remains', () => {
-    expect(now).not.toContain('reviewLenses')
-    expect(retiredLensKeys(now)).toEqual([])
+    for (const md of [now, view]) {
+      expect(md).not.toContain('reviewLenses')
+      expect(retiredLensKeys(md)).toEqual([])
+    }
   })
 
   test('MUTATION: the same parser DOES report a reviewLenses array when one is present', () => {
     // Without this, `toEqual([])` would pass just as well against a parser that returned an empty
     // array for every input.
-    expect(retiredLensKeys(withReviewLensesArray(now))).toEqual(['security'])
+    expect(retiredLensKeys(withReviewLensesArray(view))).toEqual(['security'])
   })
 
   test('the lens carries the agentType, refs and prompt `work` needs', () => {
-    const lens = declaredLenses(now)[0]!
+    const lens = declaredLenses(view)[0]!
     expect(lens.agentType).toBe('Explore')
     expect(lens.refs).not.toBe('')
     expect(lens.prompt).toContain('Severity')
@@ -130,7 +206,7 @@ describe('dev declares exactly ONE lens', () => {
 })
 
 describe('the one prompt asks for all five checklist dimensions', () => {
-  const lens = declaredLenses(now)[0]!
+  const lens = declaredLenses(view)[0]!
 
   for (const dim of DIMENSIONS) {
     test(`the checklist names ${dim}`, () => {
@@ -140,16 +216,40 @@ describe('the one prompt asks for all five checklist dimensions', () => {
 
   test('MUTATION: dropping a dimension from the prompt is detectable', () => {
     for (const dim of DIMENSIONS) {
-      const mutated = now.replace(lens.prompt, lens.prompt.split(dim).join(''))
-      expect(declaredLenses(mutated)[0]?.prompt).not.toContain(dim)
+      const root = rootWithPresets(p => { p.lens.prompt = p.lens.prompt.split(dim).join('') })
+      const mutated = declaredLenses(dispatchView(now, root))
+      expect(mutated).toHaveLength(1)
+      expect(mutated[0]!.prompt).not.toContain(dim)
     }
-  })
+  }, 180_000)
 
   test('both per-dimension reference files are refs of the one lens', () => {
     for (const ref of ['lens-security.md', 'lens-performance.md']) {
-      expect(lens.refs).toContain(ref)
-      expect(readFileSync(join(REPO, 'skills/dev/references', ref), 'utf8').length).toBeGreaterThan(0)
+      const path = join(REPO, 'skills/dev/references', ref)
+      expect(lens.refs).toContain(JSON.stringify(path))
+      expect(readFileSync(path, 'utf8').length).toBeGreaterThan(0)
     }
+  })
+
+  test('every ref the expanded lens hands its agent is a file that exists', () => {
+    // wc-probe P7 resolves inline refs only; a preset's refs are resolved here.
+    const refs: string[] = JSON.parse(`[${lens.refs}]`)
+    expect(refs.length).toBeGreaterThan(0)
+    expect(refs.filter(r => !existsSync(r))).toEqual([])
+  })
+
+  test('the fence lens refs equal the preset refs, so a plan with or without them dispatches the same refs', () => {
+    // The fence repeats them for P7 and an override replaces the preset's, so a drifted copy would
+    // hand a plan copied from the fence different refs than a bare `preset: "dev"` gets.
+    const refs = fenceLensRefs(now)
+    expect(refs).toEqual(presetLensRefs(DEV_PRESETS))
+    expect((refs as string[]).length).toBeGreaterThan(0)
+  })
+
+  test('MUTATION: a fence ref that drifts from the preset is detected', () => {
+    const drifted = now.replace('/skills/dev/references/lens-performance.md', '/skills/dev/references/lens-other.md')
+    expect(drifted).not.toBe(now)
+    expect(fenceLensRefs(drifted)).not.toEqual(presetLensRefs(DEV_PRESETS))
   })
 
   test('both review modes state their outputs and carried-finding rulings', () => {
@@ -192,8 +292,8 @@ describe('the args fence is copy-runnable', () => {
   test('path containment is the scope leg; lens item 2 judges intent only', () => {
     expect(now).toContain('--plan ${planPath} --test-cmd')
     expect(now).toMatch(/`scope` leg.*scope-check\.sh/s)
-    expect(now).toMatch(/\(2\) SCOPE intent — path containment is check\.sh's scope leg/)
-    expect(now).not.toMatch(/accepted scope gate/)
+    expect(view).toMatch(/\(2\) SCOPE intent — path containment is check\.sh's scope leg/)
+    expect(view).not.toMatch(/accepted scope gate/)
   })
 })
 
@@ -205,7 +305,7 @@ describe('the vendored doc is read by the agents that write the tests', () => {
   })
 
   test('it is named in authorityExtra, which is the text no agent can decline to read', () => {
-    expect(authorityExtra(now)).toContain(DOC)
+    expect(authorityExtra(view)).toContain(join(REPO, 'skills/dev/references', DOC))
   })
 
   test('the ref points at a file that exists and carries the Warning Signs the rules do not mechanise', () => {

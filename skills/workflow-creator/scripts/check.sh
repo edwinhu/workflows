@@ -281,6 +281,9 @@ else
     # five dispatcher files 121s); the files are independent, so SHARDS run at once and the floor is
     # the longest single file. Scheduling only: a non-zero exit is rc=1 as it was serially.
     SHARDS="${CHECK_SHARDS:-4}"
+    # Every runner drops WORK_RUN_BASELINE (as legcount_cmd does): it binds check.sh's own legs to a
+    # work run, and a target suite that spawns checkers on temp projects must not inherit that run.
+    noenv=(env -u WORK_RUN_BASELINE)
     pids=(); pyp=()
     # Each runner's output lands in a file so its own summary can be counted after the wait.
     if ! tdir="$(mktemp -d)"; then
@@ -298,7 +301,7 @@ else
       bi=0
       for f in "${suite[@]}"; do
         while [ "$(jobs -rp | wc -l)" -ge "$SHARDS" ]; do wait -n 2>/dev/null; done
-        ( bun test --timeout "${CHECK_TEST_TIMEOUT_MS:-30000}" "$f" >"$tdir/bun$bi.out" 2>&1; echo $? >"$tdir/bun$bi.rc" ) &
+        ( "${noenv[@]}" bun test --timeout "${CHECK_TEST_TIMEOUT_MS:-30000}" "$f" >"$tdir/bun$bi.out" 2>&1; echo $? >"$tdir/bun$bi.rc" ) &
         bi=$(( bi + 1 ))
       done
       wait
@@ -317,10 +320,10 @@ else
         req=(); grep -q '^# /// script' "$pf" && req=(--with-requirements "$pf")
         if ! grep -qE '^[[:space:]]*(async )?def test_|^class Test' "$pf" && grep -qE '^if __name__ == .__main__.|^sys\.exit\(' "$pf"; then
           scriptpy+=("$pf")
-          uv run --quiet --script "$pf" >"$tdir/py$(basename "$pf").out" 2>&1 &
+          "${noenv[@]}" uv run --quiet --script "$pf" >"$tdir/py$(basename "$pf").out" 2>&1 &
           pids+=($!)
         else
-          uv run --quiet --with pytest --with pytest-xdist "${req[@]}" python3 -m pytest -q -p no:cacheprovider --basetemp "$tdir/bt$(basename "$pf")" "$pf" >"$tdir/py$(basename "$pf").out" 2>&1 &
+          "${noenv[@]}" uv run --quiet --with pytest --with pytest-xdist "${req[@]}" python3 -m pytest -q -p no:cacheprovider --basetemp "$tdir/bt$(basename "$pf")" "$pf" >"$tdir/py$(basename "$pf").out" 2>&1 &
           pids+=($!); pyp+=($!)
         fi
       done

@@ -211,6 +211,19 @@ def active_workflow_text(style: str) -> str:
     return f"---\nworkflow: writing\nstyle: {style}\n---\n\nThe writing run's cursor for the per-edit hooks — written by writing_receipt.py from `work`'s approved plan.\n"
 
 
+def _bench_url_lines(active_path: Path) -> list[str]:
+    """Body lines of the existing cursor that record the bench URL; the writing skill adds them after the first receipt write."""
+    try:
+        lines = active_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    body = lines
+    if lines and lines[0] == "---":
+        close = next((i for i in range(1, len(lines)) if lines[i] == "---"), None)
+        body = lines[close + 1:] if close is not None else []
+    return [line for line in body if line.startswith("Bench URL:")]
+
+
 def write_artifacts(project: Path, receipt: dict, style: str) -> tuple[Path, Path]:
     planning = project / ".planning"
     state = planning / ".state"
@@ -218,7 +231,9 @@ def write_artifacts(project: Path, receipt: dict, style: str) -> tuple[Path, Pat
     receipt_path = state / "review.json"
     receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     active_path = planning / "ACTIVE_WORKFLOW.md"
-    active_path.write_text(active_workflow_text(style), encoding="utf-8")
+    kept = _bench_url_lines(active_path)
+    text = active_workflow_text(style) + "".join(f"{line}\n" for line in kept)
+    active_path.write_text(text, encoding="utf-8")
     return receipt_path, active_path
 
 
