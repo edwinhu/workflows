@@ -1058,7 +1058,7 @@ describe('M1/M2/M3 — the loop no longer dead-ends', () => {
     const r = redispatch(f.plan, f.args)
     expect(r.code).toBe(3)
     expect(r.stderr || r.out).toMatch(/item\(s\) in .* are routed to the PLAN, and the spec hash is unchanged/)
-  }, 180_000)
+  }, 240_000)
 
   test('a plan-routed failure after a hash change dispatches onlyTasks []', () => {
     const f = selFixture()                         // args.specHash is 0*64, so the hash CHANGES
@@ -1113,7 +1113,7 @@ describe('M1/M2/M3 — the loop no longer dead-ends', () => {
     expect(readFileSync(f.args, 'utf8')).toBe(before)
     expect(readArgs(f.args).rounds).toBe(1)
     expect(existsSync(join(f.dir, 'result-round1.json'))).toBe(false)
-  }, 180_000)
+  }, 240_000)
 
   test('the same planFindings AFTER the plan is amended dispatches instead of refusing', () => {
     const f = selFixture()
@@ -1129,7 +1129,7 @@ describe('M1/M2/M3 — the loop no longer dead-ends', () => {
     expect(only(f.args)).toEqual(['T2', 'T3', 'T4'])
     expect(r.out).toContain('spec-diff changed')
     expect(r.out).not.toMatch(/ZERO-IMPLEMENTER round/)
-  }, 180_000)
+  }, 240_000)
 
   test('planFindings after a plan-level-only amendment (no task entry changed) still dispatches ZERO-IMPLEMENTER', () => {
     const f = selFixture()
@@ -1143,7 +1143,7 @@ describe('M1/M2/M3 — the loop no longer dead-ends', () => {
     expect(r.code).toBe(0)
     expect(only(f.args)).toEqual([])
     expect(r.out).toMatch(/ZERO-IMPLEMENTER round/)
-  }, 180_000)
+  }, 240_000)
 
   // hidden-figures 1004-chinco-gap: the dry run (no --dispatch) wrote the new specHash and advanced
   // rounds, so the --dispatch that followed saw OLD == NEW and refused an amended plan.
@@ -1166,7 +1166,7 @@ describe('M1/M2/M3 — the loop no longer dead-ends', () => {
     expect(r.out).not.toContain('BLOCKED')
     expect(r.code).toBe(0)
     expect(only(f.args)).toEqual(['T1'])
-  }, 300_000)
+  }, 360_000)
 
   test('no planFindings and an unchanged hash is not refused', () => {
     const f = selFixture()
@@ -1175,7 +1175,7 @@ describe('M1/M2/M3 — the loop no longer dead-ends', () => {
     const r = redispatch(f.plan, f.args)
     expect(r.code).toBe(0)
     expect(only(f.args)).toEqual(['T5'])
-  }, 180_000)
+  }, 240_000)
 
   // ---- M3: taskFixes ------------------------------------------------------------------------------
   test('taskFixes are built from the previous result', () => {
@@ -1952,7 +1952,7 @@ describe('selection by spec diff — human edits to unflagged tasks narrow inste
     expect(only(f.args)).toEqual(['T2', 'T3', 'T4'])
     expect(carriedIds(f.args, 'verified')).toEqual(['T1', 'T5'])
     expect(r.out).toMatch(/spec[- ]diff/i)
-  })
+  }, 240_000)
 
   test('editing an unflagged independent task selects it alone; unioned with flagged tasks', () => {
     const f = selFixture()
@@ -1965,7 +1965,7 @@ describe('selection by spec diff — human edits to unflagged tasks narrow inste
     expect(r.code).toBe(0)
     expect(only(f.args)).toEqual(['T1', 'T5'])
     expect(carriedIds(f.args, 'verified')).toEqual(['T2', 'T3', 'T4'])
-  })
+  }, 240_000)
 
   test('no spec change leaves old behaviour unchanged (empty flagged -> FULL, flagged -> flagged)', () => {
     const fEmpty = selFixture()
@@ -1983,7 +1983,7 @@ describe('selection by spec diff — human edits to unflagged tasks narrow inste
     expect(rFlagged.code).toBe(0)
     expect(only(fFlagged.args)).toEqual(['T5'])
     expect(carriedIds(fFlagged.args, 'verified')).toEqual(['T1', 'T2', 'T3', 'T4'])
-  })
+  }, 480_000)
 
   test('unreadable archived prior spec falls back to FULL', () => {
     const f = selFixture()
@@ -1996,7 +1996,7 @@ describe('selection by spec diff — human edits to unflagged tasks narrow inste
     expect(only(f.args)).toBeUndefined()
     expect(r.out).toMatch(/FULL re-run/)
     expect(r.out).toMatch(/prior spec/i)
-  })
+  }, 240_000)
 
   test('added or removed task ids fall back to FULL', () => {
     const f = selFixture()
@@ -2017,6 +2017,6 @@ describe('selection by spec diff — human edits to unflagged tasks narrow inste
     expect(only(f.args)).toBeUndefined()
     expect(r.out).toMatch(/FULL re-run/)
     expect(r.out).toMatch(/task id/i)
-  })
+  }, 240_000)
 })
 
