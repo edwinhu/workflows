@@ -21,7 +21,7 @@ function workflowRun() {
   const bin = join(tmp, 'bin'); mkdirSync(bin, { recursive: true })
   const out = join(tmp, 'result.json')
   writeFileSync(join(bin, 'claude-code'),
-    `#!/usr/bin/env bash\nprintf '{}\\n' > "${out}"\nprintf '{"type":"result","result":"ok"}\\n'\n`)
+    `#!/usr/bin/env bash\ncat > "${tmp}/stdin"\nprintf '{}\\n' > "${out}"\nprintf '{"type":"result","result":"ok"}\\n'\n`)
   chmodSync(join(bin, 'claude-code'), 0o755)
   const wf = join(tmp, 'wf.js'); writeFileSync(wf, 'export const meta = { name: "x", description: "x" }\n')
   const res = spawnSync('bash', [FARM, '--provider', 'claude', '--workflow', wf, '--out', out, '--cwd', tmp], { timeout: 120_000,
@@ -32,8 +32,9 @@ function workflowRun() {
   })
   const dir = join(tmp, 'farm-events')
   const lines = readdirSync(dir).flatMap((f) => readFileSync(join(dir, f), 'utf8').split('\n')).filter(Boolean)
+  const stdin = readFileSync(join(tmp, 'stdin'), 'utf8')
   rmSync(tmp, { recursive: true, force: true })
-  return { res, lines, out }
+  return { res, lines, out, stdin }
 }
 
 test('a --workflow dispatch emits a START line carrying out=<the --out path>', () => {
@@ -46,4 +47,21 @@ test('a --workflow dispatch emits a START line carrying out=<the --out path>', (
 test('a --workflow dispatch emits a DONE line', () => {
   const { lines } = workflowRun()
   expect(lines.some((l) => l.includes(' DONE '))).toBe(true)
+})
+
+test('the --workflow wrapper prompt uses a bounded foreground until-loop and forbids bg jobs / pkill', () => {
+  const { stdin } = workflowRun()
+  expect(stdin).not.toContain('TaskList')
+  expect(stdin).not.toContain('TaskGet')
+  expect(stdin).not.toContain('TaskOutput')
+  expect(stdin).not.toContain('sleep 120')
+  expect(stdin).toContain('until ')
+  expect(stdin).toContain('do sleep 20; done')
+  expect(stdin).toContain('590000')
+  expect(stdin).toContain('tasks/<ID>.output')
+  expect(stdin).toContain('${TMPDIR:-/tmp}')
+  expect(stdin).toContain('$(id -u)')
+  expect(stdin).toContain('$SECONDS')
+  expect(stdin).toContain('Start no background jobs')
+  expect(stdin).toContain('pkill/pgrep')
 })
