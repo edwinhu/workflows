@@ -47,9 +47,11 @@ test('a --workflow dispatch with a 300 KB args payload never puts it on argv', (
   const wf = join(root, 'wf.js'); writeFileSync(wf, 'export const meta = { name: "x", description: "x" }\n')
   const args = join(root, 'args.json')
   writeFileSync(args, JSON.stringify({ projectDir: '/x', marker: 'ARGS-SENTINEL', pad: 'y'.repeat(300_000) }))
-  // the stub delivers the artifact so the run is judged on transport alone
-  const stubbed = rig(`printf '{}\\n' > "${out}"
-r=\${0%/bin/claude-code}; cp -- "$(grep -o 'scriptPath [^ ]*' "$r/stdin" | head -1 | cut -d' ' -f2)" "$r/called.js"`)
+  // the stub delivers a workflow .output + task_notification so the run is judged on transport alone
+  const wfOut = join(root, 'wf.output')
+  const stubbed = rig(`printf '{"summary":"ok","result":{}}\\n' > "${wfOut}"
+r=\${0%/bin/claude-code}; cp -- "$(grep -o 'scriptPath [^ ]*' "$r/stdin" | head -1 | cut -d' ' -f2)" "$r/called.js"`,
+    `printf '{"type":"system","subtype":"task_notification","task_id":"wargv1","status":"completed","output_file":"%s"}\\n' "${wfOut}"`)
   const res = spawnSync('bash', [FARM, '--provider', 'claude', '--no-cron', '--workflow', wf, '--args', args,
     '--out', out, '--cwd', stubbed.cwd], { encoding: 'utf8', env: stubbed.env, timeout: 120_000 })
   expect(res.stdout + res.stderr).not.toContain('Argument list too long')
