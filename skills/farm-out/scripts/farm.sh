@@ -558,6 +558,214 @@ Never call any model API (no requests to ANTHROPIC_BASE_URL or any /v1/ endpoint
       mkdir -p -- "$(dirname -- "$target")" && printf '%s\n' "$so" >"$target"
     fi
   fi
+  # --workflow return path: farm.sh extracts .result directly from the harness's tasks/<id>.output
+  # file so the wrapper model never transcribes the return value. Locate via task_notification
+  # <output-file>/output_file in $log, else glob by the Workflow tool_result's Task ID.
+  if [ -n "${WORKFLOW:-}" ] && [ -n "${OUT:-}" ]; then
+    local wf_extract_err=""
+    if ! wf_extract_err=$(python3 - "$log" "$OUT" 2>&1 <<'PY'
+import datetime, glob, hashlib, json, os, re, sys
+
+log_path, out_path = sys.argv[1], sys.argv[2]
+wf_tool_use_ids = set()
+wf_task_ids = []
+notifications = []  # (task_id, tool_use_id, output_file)
+
+TAG_RE = {
+    k: re.compile(rf"<{k}>\s*(.*?)\s*</{k}>", re.S)
+    for k in ("task-id", "tool-use-id", "output-file")
+}
+NOTIF_RE = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
+WF_TID_STRICT = re.compile(r"Workflow launched in background\.\s*Task ID:\s*([A-Za-z0-9_-]+)")
+WF_TID_LOOSE = re.compile(r"Task ID:\s*([A-Za-z0-9_-]+)")
+
+def tag(name, text):
+    m = TAG_RE[name].search(text)
+    return m.group(1).strip() if m else ""
+
+def scan_text(text):
+    if not isinstance(text, str) or "<task-notification>" not in text:
+        return
+    for block in NOTIF_RE.findall(text):
+        of = tag("output-file", block)
+        if of:
+            notifications.append((tag("task-id", block), tag("tool-use-id", block), of))
+
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for b in content:
+            if isinstance(b, dict):
+                for k in ("text", "content"):
+                    if isinstance(b.get(k), str):
+                        parts.append(b[k])
+        return "\n".join(parts)
+    return ""
+
+try:
+    fh = open(log_path, encoding="utf-8", errors="replace")
+except OSError as exc:
+    sys.stderr.write(f"workflow output not found: cannot read log ({exc})\n")
+    sys.exit(1)
+
+with fh:
+    for line in fh:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        t, st = e.get("type"), e.get("subtype")
+        if t == "assistant":
+            for c in (e.get("message") or {}).get("content") or []:
+                if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "Workflow" and c.get("id"):
+                    wf_tool_use_ids.add(c["id"])
+        elif t == "user":
+            content = (e.get("message") or {}).get("content")
+            if isinstance(content, str):
+                scan_text(content)
+            elif isinstance(content, list):
+                for b in content:
+                    if not isinstance(b, dict):
+                        continue
+                    bt = b.get("type")
+                    if bt == "tool_result":
+                        txt = text_of(b.get("content"))
+                        scan_text(txt)
+                        tuid = b.get("tool_use_id")
+                        m = WF_TID_LOOSE.search(txt) if (tuid and tuid in wf_tool_use_ids) else WF_TID_STRICT.search(txt)
+                        if m and m.group(1) not in wf_task_ids:
+                            wf_task_ids.append(m.group(1))
+                    elif isinstance(b.get("text"), str):
+                        scan_text(b["text"])
+        elif t == "system" and st == "task_started":
+            if e.get("tool_use_id") in wf_tool_use_ids and e.get("task_id"):
+                if e["task_id"] not in wf_task_ids:
+                    wf_task_ids.append(e["task_id"])
+        elif t == "system" and st == "task_notification":
+            of = e.get("output_file") or e.get("outputFile") or ""
+            if isinstance(of, str) and of.strip():
+                notifications.append((
+                    str(e.get("task_id") or e.get("taskId") or "").strip(),
+                    str(e.get("tool_use_id") or e.get("toolUseId") or "").strip(),
+                    of.strip(),
+                ))
+        elif t == "queue-operation":
+            scan_text(e.get("content"))
+        elif t == "attachment":
+            scan_text((e.get("attachment") or {}).get("prompt"))
+
+output_file = ""
+matched_task_id = ""
+if wf_task_ids or wf_tool_use_ids:
+    for tid, tuid, of in reversed(notifications):
+        if (tid and tid in wf_task_ids) or (tuid and tuid in wf_tool_use_ids):
+            output_file = of
+            matched_task_id = tid or (wf_task_ids[-1] if wf_task_ids else "")
+            break
+elif notifications:
+    matched_task_id = notifications[-1][0]
+    output_file = notifications[-1][2]
+
+if (not output_file or not os.path.isfile(output_file)) and wf_task_ids:
+    uid = os.getuid()
+    bases = []
+    td = os.environ.get("TMPDIR") or "/tmp"
+    bases.append(td)
+    if os.path.normpath(td) != "/tmp":
+        bases.append("/tmp")
+    for tid in reversed(wf_task_ids):
+        hits = []
+        for base in bases:
+            hits.extend(glob.glob(os.path.join(base, f"claude-{uid}", "*", "*", "tasks", f"{tid}.output")))
+        hits = [h for h in hits if os.path.isfile(h)]
+        if hits:
+            hits.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+            output_file = hits[0]
+            matched_task_id = tid
+            break
+
+if not output_file or not os.path.isfile(output_file):
+    detail = f" (path: {output_file})" if output_file else (f" (taskId: {wf_task_ids[-1]})" if wf_task_ids else "")
+    sys.stderr.write(f"workflow output not found{detail}\n")
+    sys.exit(1)
+
+try:
+    with open(output_file, "rb") as f:
+        raw_bytes = f.read()
+    raw = raw_bytes.decode("utf-8", errors="replace")
+except OSError as exc:
+    sys.stderr.write(f"workflow output not found: cannot read {output_file} ({exc})\n")
+    sys.exit(1)
+
+def write_out(obj, record_provenance=False):
+    parent = os.path.dirname(os.path.abspath(out_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    out_bytes = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+    out_sha = hashlib.sha256(out_bytes).hexdigest()
+    if record_provenance:
+        args_sibling = os.path.join(parent, "args.json")
+        if os.path.isfile(args_sibling):
+            try:
+                with open(args_sibling, encoding="utf-8") as af:
+                    args_obj = json.load(af)
+                if isinstance(args_obj, dict):
+                    out_real = os.path.join(os.path.realpath(parent), os.path.basename(os.path.abspath(out_path)))
+                    args_obj["resultProvenance"] = {
+                        "kind": "farm-extract",
+                        "outFile": out_real,
+                        "outSha256": out_sha,
+                        "sourceOutputFile": os.path.realpath(output_file),
+                        "sourceSha256": hashlib.sha256(raw_bytes).hexdigest(),
+                        "taskId": matched_task_id,
+                        "extractedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    }
+                    tmp_args = f"{args_sibling}.tmp.{os.getpid()}"
+                    with open(tmp_args, "w", encoding="utf-8") as af:
+                        json.dump(args_obj, af, indent=2, ensure_ascii=False)
+                        af.write("\n")
+                    os.replace(tmp_args, args_sibling)
+            except (OSError, ValueError):
+                pass
+    tmp_out = f"{out_path}.tmp.{os.getpid()}"
+    with open(tmp_out, "wb") as f:
+        f.write(out_bytes)
+    os.replace(tmp_out, out_path)
+    return out_sha
+
+try:
+    env = json.loads(raw)
+except ValueError:
+    write_out({"error": f"non-JSON workflow output: {raw[:500]}"})
+    sys.exit(0)
+
+if not isinstance(env, dict):
+    write_out({"error": f"workflow output is not a JSON object: {raw[:500]}"})
+    sys.exit(0)
+
+err = env.get("error")
+if err:
+    err_str = err if isinstance(err, str) else json.dumps(err, ensure_ascii=False)
+    write_out({"error": err_str})
+    sys.exit(0)
+
+if "result" not in env or env["result"] is None:
+    msg = env.get("summary") or env.get("message") or env.get("status") or "workflow envelope had no .result"
+    if not isinstance(msg, str):
+        msg = json.dumps(msg, ensure_ascii=False)
+    write_out({"error": msg})
+    sys.exit(0)
+
+write_out(env["result"], record_provenance=True)
+PY
+    ); then
+      failure="${failure:+$failure; }${wf_extract_err:-workflow output not found}"
+    fi
+  fi
   # Output gate: a row must leave work that passes its workflow's checks -- every constraint and every
   # Jev rule under checks/<wf>/ and its parents', run by bin/workflow-check over what the row touched.
   # The workflow is the row's (row_workflow: its field, else its persona's; "none" and a read-only persona
@@ -918,9 +1126,11 @@ CRONMSG
   out=$(run_one workflow "Call the Workflow tool with scriptPath $wf_script and no args. Do not write your own script and do not pass any args.
 
 CRITICAL — Workflow returns IMMEDIATELY with a task id and then keeps running in the background. If you end your turn at that point the session exits and the entire run is destroyed. You MUST NOT end your turn until the workflow has actually returned. It may take 20-60 minutes.
-After calling Workflow, stay alive by polling: run \`sleep 120\` via Bash, then check whether it finished (ToolSearch for \"select:TaskList,TaskGet,TaskOutput\" and use those, or read the workflow transcript directory named in the Workflow result). Repeat for as long as it takes. Never emit a final text message while the workflow is still running.
+After calling Workflow, take the Task ID (<ID>) from its result and wait in the FOREGROUND with this single Bash call (timeout 590000, run_in_background false):
+  end=\$((SECONDS+540)); until f=\$(echo \"\${TMPDIR:-/tmp}\"/claude-\"\$(id -u)\"/*/*/tasks/<ID>.output); [ -s \"\$f\" ] || [ \"\$SECONDS\" -ge \"\$end\" ]; do sleep 20; done; [ -s \"\$f\" ] && echo \"DONE \$f\" || echo \"RUNNING\"
+Repeat that exact foreground Bash call until it prints DONE (or a <task-notification> arrives). Start no background jobs, do not use Monitor or bare sleep, and never use pkill/pgrep. Never emit a final text message while the workflow is still running.
 
-When it returns, write the SCRIPT'S OWN RETURN VALUE to $OUT as a single JSON document using the Write tool — verbatim, no commentary, no summarising. The Workflow tool wraps it: the tool result is an envelope {summary, agentCount, logs, totalTokens, result, …} and the script's return value is the object under its \`result\` key. Write THAT object, unwrapped, as the whole document. Do not write the envelope, and do not add a \`result\` key of your own. If Workflow throws, write {\"error\": \"<exact error text>\"} to that same path. Do not retry with invented arguments." "" "" "$BUDGET" "${FARM_MAX_TURNS:-250}" "$PROVIDER" "" "" "" "${EXPECT[@]:-}" "$OUT")
+When it finishes, do not write any file and do not summarize or transcribe the workflow output — the runner extracts it directly. Do not retry with invented arguments. End your turn with one line." "" "" "$BUDGET" "${FARM_MAX_TURNS:-250}" "$PROVIDER" "" "" "" "${EXPECT[@]:-}")
   [ -z "$wf_wrapper" ] || rm -f -- "$wf_wrapper"
   # Non-empty is not structured: a child that wrote its summary would pass the artifact
   # check and hand prose to the caller as the workflow's return value.

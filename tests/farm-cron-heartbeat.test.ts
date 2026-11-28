@@ -23,8 +23,9 @@ function run(args: string[], env: Record<string, string> = {}, beacon?: { sid: s
   const bin = join(tmp, 'bin'); mkdirSync(bin, { recursive: true })
   const out = join(tmp, 'runs', 'run-7f3a'); mkdirSync(out, { recursive: true })
   const outFile = join(out, 'result.json')
+  const wfOut = join(tmp, 'wf.output')
   writeFileSync(join(bin, 'claude-code'),
-    `#!/usr/bin/env bash\nprintf '{}\\n' > "${outFile}"\nprintf '{"type":"result","result":"ok"}\\n'\n`)
+    `#!/usr/bin/env bash\nprintf '{"summary":"ok","result":{}}\\n' > "${wfOut}"\nprintf '{"type":"system","subtype":"task_notification","task_id":"wcron1","status":"completed","output_file":"%s"}\\n' "${wfOut}"\nprintf '{"type":"result","result":"ok"}\\n'\n`)
   chmodSync(join(bin, 'claude-code'), 0o755)
   const wf = join(tmp, 'wf.js'); writeFileSync(wf, 'export const meta = { name: "x", description: "x" }\n')
   const tasks = join(tmp, 'tasks.json')

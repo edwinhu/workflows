@@ -39,12 +39,13 @@ function world() {
 type W = ReturnType<typeof world>
 
 /** A transcript line pair exactly as Claude Code writes an ExitPlanMode call and its result. */
-function exitPlanMode(plan: string, approved: boolean, id = 'toolu_01'): string {
-  const use = { type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'ExitPlanMode', input: { plan: '# p', planFilePath: plan } }] } }
+function exitPlanMode(plan: string, approved: boolean, id = 'toolu_01', timestamp?: string): string {
+  const ts = timestamp ? { timestamp } : {}
+  const use = { ...ts, type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'ExitPlanMode', input: { plan: '# p', planFilePath: plan } }] } }
   const result = approved
-    ? { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: `User has approved your plan. You can now start coding.\n\nYour plan has been saved to: ${plan}` }] },
+    ? { ...ts, type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: `User has approved your plan. You can now start coding.\n\nYour plan has been saved to: ${plan}` }] },
         toolUseResult: { plan: '# p', isAgent: false, filePath: plan } }
-    : { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: "The user doesn't want to proceed with this tool use." }] },
+    : { ...ts, type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: "The user doesn't want to proceed with this tool use." }] },
         toolUseResult: 'User rejected tool use' }
   return JSON.stringify(use) + '\n' + JSON.stringify(result) + '\n'
 }
@@ -147,5 +148,67 @@ describe('--abandon keeps its state out of the project tree', () => {
     expect(existsSync(join(w.root, '.craft'))).toBe(false)
     expect(readFileSync(join(w.tmp, 'work-dispatch.log'), 'utf8')).toMatch(/\tabandoned\t/)
     expect(pending(w, t)).toBe('')
+  })
+})
+
+describe('live farm row suppresses the undispatched nudge', () => {
+  // 2026-11-28T17:37:05.395Z -> 1795887425.395
+  const APPROVED_ISO = '2026-11-28T17:37:05.395Z'
+  const AFTER_T = 1795887430
+  const BEFORE_T = 1795887400
+
+  function writeEvent(w: W, sid: string, pid: number, body: string) {
+    const dir = join(w.tmp, 'farm-events', sid)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `${pid}.ndjson`), body)
+  }
+
+  test('live farm row for this project started after approval suppresses pending', () => {
+    const w = world()
+    const t = transcript(w, 'sid-live', exitPlanMode(w.plan, true, 'toolu_01', APPROVED_ISO))
+    writeEvent(w, 'sid-live', process.pid, `farm: START stage0 cwd=${encodeURIComponent(w.root)} out= expect=1 t=${AFTER_T}\n`)
+    expect(pending(w, ['--transcript', t], { CLAUDE_CODE_SESSION_ID: 'sid-live' })).toBe('')
+  })
+
+  test('live farm row is found via transcript stem when CLAUDE_CODE_SESSION_ID is unset', () => {
+    const w = world()
+    const t = transcript(w, 'sid-stem', exitPlanMode(w.plan, true, 'toolu_01', APPROVED_ISO))
+    writeEvent(w, 'sid-stem', process.pid, `farm: START stage0 cwd=${encodeURIComponent(w.root)} out= expect=1 t=${AFTER_T}\n`)
+    expect(pending(w, ['--transcript', t])).toBe('')
+  })
+
+  test('finished (DONE) farm row does not suppress pending', () => {
+    const w = world()
+    const t = transcript(w, 'sid-done', exitPlanMode(w.plan, true, 'toolu_01', APPROVED_ISO))
+    writeEvent(
+      w, 'sid-done', process.pid,
+      `farm: START stage0 cwd=${encodeURIComponent(w.root)} out= expect=1 t=${AFTER_T}\n` +
+      `farm: DONE stage0 ok toolCalls=3 W=1200\n`,
+    )
+    expect(pending(w, ['--transcript', t], { CLAUDE_CODE_SESSION_ID: 'sid-done' })).toBe(w.plan)
+  })
+
+  test('dead-PID (GONE) farm row with no DONE does not suppress pending', () => {
+    const w = world()
+    const t = transcript(w, 'sid-gone', exitPlanMode(w.plan, true, 'toolu_01', APPROVED_ISO))
+    const deadPid = spawnSync('true', { timeout: 5_000 }).pid!
+    writeEvent(w, 'sid-gone', deadPid, `farm: START stage0 cwd=${encodeURIComponent(w.root)} out= expect=1 t=${AFTER_T}\n`)
+    expect(pending(w, ['--transcript', t], { CLAUDE_CODE_SESSION_ID: 'sid-gone' })).toBe(w.plan)
+  })
+
+  test('live farm row started before plan approval does not suppress pending', () => {
+    const w = world()
+    const t = transcript(w, 'sid-before', exitPlanMode(w.plan, true, 'toolu_01', APPROVED_ISO))
+    writeEvent(w, 'sid-before', process.pid, `farm: START recon cwd=${encodeURIComponent(w.root)} out= expect=1 t=${BEFORE_T}\n`)
+    expect(pending(w, ['--transcript', t], { CLAUDE_CODE_SESSION_ID: 'sid-before' })).toBe(w.plan)
+  })
+
+  test('live farm row for a different project does not suppress pending', () => {
+    const w = world()
+    const other = join(w.dir, 'other-repo')
+    mkdirSync(other, { recursive: true })
+    const t = transcript(w, 'sid-other', exitPlanMode(w.plan, true, 'toolu_01', APPROVED_ISO))
+    writeEvent(w, 'sid-other', process.pid, `farm: START stage0 cwd=${encodeURIComponent(other)} out= expect=1 t=${AFTER_T}\n`)
+    expect(pending(w, ['--transcript', t], { CLAUDE_CODE_SESSION_ID: 'sid-other' })).toBe(w.plan)
   })
 })
