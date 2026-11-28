@@ -442,3 +442,105 @@ test('a spawned session\'s report does not wake the parent again after a reload'
   await clock.advance(15_000)
   expect(seen.submits).toEqual([])
 })
+
+const scheduled = (text: string) => ({ text, isMeta: true as const, wait: false, origin: { kind: 'scheduled-trigger' as const } })
+
+test('heartbeat: suppresses scheduled work-run cron while run is in flight, no result.json, and watcher beacon fresh', async ($, on) => {
+  const tree = liveWorkTree()
+  const { seen, clock } = world(on, tree, { alive: [600] })
+  await start($)
+  await clock.settle()
+  const res = await $.prompt.submit(scheduled('and? (work run 1002-y)'))
+  expect('drop' in res && typeof res.drop === 'string').toBe(true)
+  expect(seen.submits).toEqual([])
+})
+
+test('heartbeat: suppresses scheduled work-loop cron while loop is in flight, no result.json, and watcher beacon fresh', async ($, on) => {
+  const R = '/w/.work/runs/1003-z'
+  const tree: Tree = {
+    [`${dir(SID)}/610.ndjson`]: `farm: START work-loop cwd=/w out=${R}/loop.exit expect=1 t=${T0 + 37 * 60}\n`,
+  }
+  const { seen, clock } = world(on, tree, { alive: [610] })
+  await start($)
+  await clock.settle()
+  const res = await $.prompt.submit(scheduled('and? (work run 1003-z)'))
+  expect('drop' in res && typeof res.drop === 'string').toBe(true)
+  expect(seen.submits).toEqual([])
+})
+
+test('heartbeat: passes through when result.json exists in the run dir even if process is still alive', async ($, on) => {
+  const tree = liveWorkTree()
+  tree['/w/.work/runs/1002-y/result.json'] = '{"overallPass":true}'
+  const { seen, clock } = world(on, tree, { alive: [600] })
+  await start($)
+  await clock.settle()
+  const res = await $.prompt.submit(scheduled('and? (work run 1002-y)'))
+  expect('drop' in res).toBe(false)
+  expect(seen.submits).toEqual(['and? (work run 1002-y)'])
+})
+
+test('heartbeat: passes through when watcher beacon is stale or missing', async ($, on) => {
+  const tree = liveWorkTree()
+  const { seen, clock } = world(on, tree, { alive: [600] })
+  await start($)
+  await clock.settle()
+  const beaconPath = `${dir(SID)}/watcher.alive`
+  // Stale beacon: 120s in the past (> BEACON_FRESH_MS = 60s).
+  tree[beaconPath] = String(Math.floor(NOW / 1000) - 120)
+  const staleRes = await $.prompt.submit(scheduled('and? (work run 1002-y)'))
+  expect('drop' in staleRes).toBe(false)
+  // Missing beacon.
+  delete tree[beaconPath]
+  const missingRes = await $.prompt.submit(scheduled('and? (work run 1002-y)'))
+  expect('drop' in missingRes).toBe(false)
+  expect(seen.submits).toEqual(['and? (work run 1002-y)', 'and? (work run 1002-y)'])
+})
+
+test('heartbeat: passes through when the run process is dead', async ($, on) => {
+  const tree = liveWorkTree()
+  const { seen, clock } = world(on, tree, { alive: [] })
+  await start($)
+  await clock.settle()
+  seen.submits.length = 0
+  const res = await $.prompt.submit(scheduled('and? (work run 1002-y)'))
+  expect('drop' in res).toBe(false)
+  expect(seen.submits).toEqual(['and? (work run 1002-y)'])
+})
+
+test('heartbeat: passes through for unrelated scheduled prompts, wrong run ids, and human-typed prompts', async ($, on) => {
+  const tree = liveWorkTree()
+  const { seen, clock } = world(on, tree, { alive: [600] })
+  await start($)
+  await clock.settle()
+  for (const text of ['and? (afk: keep going)', 'check CI status', 'and? (work run 9999-other)']) {
+    const res = await $.prompt.submit(scheduled(text))
+    expect('drop' in res).toBe(false)
+  }
+  const typed = await $.prompt.submit({ text: 'and? (work run 1002-y)', wait: false, origin: { kind: 'composer' } })
+  expect('drop' in typed).toBe(false)
+  expect(seen.submits).toEqual([
+    'and? (afk: keep going)',
+    'check CI status',
+    'and? (work run 9999-other)',
+    'and? (work run 1002-y)',
+  ])
+})
+
+test('heartbeat: suppresses scheduled farm cron while farm run is in flight, passes through once artifact lands', async ($, on) => {
+  const tree: Tree = {
+    [`${dir(SID)}/100.ndjson`]:
+      `farm: START alpha cwd=/w out= expect=1 t=${T0}\nfarm: CLAIM alpha path=/w/alpha.md \n`,
+  }
+  const { seen, clock } = world(on, tree, { alive: [100] })
+  await start($)
+  await clock.settle()
+  const r1 = await $.prompt.submit(scheduled('and? (farm alpha)'))
+  expect('drop' in r1 && typeof r1.drop === 'string').toBe(true)
+  expect(seen.submits).toEqual([])
+  // Artifact lands -> pass through even before DONE line arrives.
+  tree['/w/alpha.md'] = '# alpha report'
+  const r2 = await $.prompt.submit(scheduled('and? (farm alpha)'))
+  expect('drop' in r2).toBe(false)
+  expect(seen.submits).toEqual(['and? (farm alpha)'])
+})
+
