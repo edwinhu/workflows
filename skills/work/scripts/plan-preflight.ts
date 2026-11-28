@@ -48,7 +48,7 @@ type Defect = {
 const DANGEROUS =
   /\b(systemctl|launchctl|reboot|shutdown|rm\s+-rf|git\s+(push|commit|reset\s+--hard)|sendmail|swaks|mail\s+-s)\b|:1143\b|--port\s+1143/
 
-const run = (cmd: string, cwd: string, timeoutSec: number): { status: number | null; ms: number } => {
+const run = (cmd: string, cwd: string, timeoutSec: number): { status: number | null; ms: number; output: string } => {
   const t0 = Date.now()
   const r = spawnSync('bash', ['-c', cmd], {
     cwd,
@@ -56,7 +56,26 @@ const run = (cmd: string, cwd: string, timeoutSec: number): { status: number | n
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  return { status: r.status, ms: Date.now() - t0 }
+  const output = [r.stdout ?? '', r.stderr ?? ''].filter(Boolean).join('\n')
+  return { status: r.status, ms: Date.now() - t0, output }
+}
+
+/** leg_counts.py emits two COULD-NOT-CHECK forms: a leg that printed no count line (cannot run) and
+ * a leg that examined 0 items ("<verb> 0 — vacuous"). At baseline, an empty/uncreated artifact
+ * legitimately examines 0 items; only a leg that cannot run (no count line, or a bare exit 2 with no
+ * COULD-NOT-CHECK line at all) is a critical preflight defect. */
+const VACUOUS_ZERO = /\b(?:read|checked|examined|scanned)\s+0\s+(?:—|--|-)\s+vacuous\b/
+const NO_COUNT_LINE = /\bprinted no count line\b/
+
+const couldNotCheckLines = (output: string): string[] =>
+  output
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => l.includes('COULD-NOT-CHECK'))
+
+const clipReason = (lines: string[]): string => {
+  const picked = lines.join(' | ')
+  return picked.length > 500 ? `${picked.slice(0, 497)}...` : picked
 }
 
 /** A span whose first token is a plausible executable name. `commandsIn` only admits runners it
@@ -95,11 +114,11 @@ const preflight = (
     evidence: string,
   ) => defects.push({ rule, severity, where, message, evidence })
 
-  const exec = (kind: Probe['kind'], key: string, cmd: string): Probe => {
+  const exec = (kind: Probe['kind'], key: string, cmd: string): { pr: Probe; output: string } => {
     if (opts.skip.has(key)) {
       const pr: Probe = { kind, key, cmd, status: null, skipped: 'named in --skip', ms: 0 }
       probes.push(pr)
-      return pr
+      return { pr, output: '' }
     }
     if (DANGEROUS.test(cmd) && !opts.unsafe) {
       const pr: Probe = {
@@ -111,19 +130,19 @@ const preflight = (
         ms: 0,
       }
       probes.push(pr)
-      return pr
+      return { pr, output: '' }
     }
-    const { status, ms } = run(cmd, opts.cwd, opts.timeout)
+    const { status, ms, output } = run(cmd, opts.cwd, opts.timeout)
     const pr: Probe = { kind, key, cmd, status, ms }
     probes.push(pr)
-    return pr
+    return { pr, output }
   }
 
   const kind = (k: Probe['kind']) => opts.only == null || opts.only === k
 
   for (const t of kind('redCommand') ? p.tasks : []) {
     if (!t.redCommand) continue
-    const pr = exec('redCommand', t.id, t.redCommand)
+    const { pr } = exec('redCommand', t.id, t.redCommand)
     if (pr.skipped != null) continue
 
     if (pr.status === 127)
@@ -154,7 +173,7 @@ const preflight = (
 
   for (const m of kind('mechanical') ? p.mechanicalChecks : []) {
     if (!m.cmd) continue
-    const pr = exec('mechanical', m.name, m.cmd)
+    const { pr, output } = exec('mechanical', m.name, m.cmd)
     if (pr.skipped != null) continue
 
     if (pr.status === 127)
@@ -173,6 +192,25 @@ const preflight = (
         `check did not finish within ${opts.timeout}s at baseline`,
         m.cmd,
       )
+    else {
+      const cnc = couldNotCheckLines(output)
+      const fatalCnc = cnc.filter(l => NO_COUNT_LINE.test(l) || !VACUOUS_ZERO.test(l))
+      if (fatalCnc.length > 0 || (pr.status === 2 && cnc.length === 0)) {
+        const tail = output
+          .split(/\r?\n/)
+          .map(l => l.trim())
+          .filter(Boolean)
+          .slice(-3)
+        const reason = clipReason(fatalCnc.length ? fatalCnc : tail)
+        add(
+          'gate-could-not-check',
+          'critical',
+          `mechanical ${m.name}`,
+          `check cannot judge at baseline (exit ${pr.status})${reason ? `: ${reason}` : ''} — a dead gate leg cannot verify the round`,
+          `${m.cmd} -> ${pr.status}${reason ? ` | ${reason}` : ''}`,
+        )
+      }
+    }
   }
 
   for (const t of kind('acceptance') ? p.tasks : []) {
@@ -180,7 +218,7 @@ const preflight = (
     if (!cmds.length) continue
     const ran: Probe[] = []
     for (const cmd of cmds) {
-      const pr = exec('acceptance', t.id, cmd)
+      const { pr } = exec('acceptance', t.id, cmd)
       if (pr.skipped != null) continue
       ran.push(pr)
       if (pr.status === 127)

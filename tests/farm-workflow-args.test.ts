@@ -21,11 +21,13 @@ function dispatch(argsText: string) {
   const bin = join(root, 'bin'); mkdirSync(bin, { recursive: true })
   const tmp = join(root, 'tmp'); mkdirSync(tmp, { recursive: true })
   const out = join(root, 'result.json')
+  const wfOut = join(root, 'wf.output')
   writeFileSync(join(bin, 'claude-code'), `#!/usr/bin/env bash
 cat > "${root}/stdin"
 sp=$(grep -o 'scriptPath [^ ]*' "${root}/stdin" | head -1 | cut -d' ' -f2)
 cp -- "$sp" "${root}/called.js"
-printf '{}\\n' > "${out}"
+printf '{"summary":"ok","result":{}}\\n' > "${wfOut}"
+printf '{"type":"system","subtype":"task_notification","task_id":"wargs1","status":"completed","output_file":"%s"}\\n' "${wfOut}"
 printf '%s\\n' '{"type":"result","result":"ok"}'
 `)
   chmodSync(join(bin, 'claude-code'), 0o755)

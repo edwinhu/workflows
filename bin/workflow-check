@@ -134,11 +134,58 @@ def kept(found) -> list[Path]:
 
 
 def walk(d: Path) -> set[Path]:
+    """All files under `d`, honouring `.gitignore` when inside a git tree and never descending into
+    a nested git worktree/repo (a subdirectory containing a `.git` file or directory)."""
+    r = subprocess.run(
+        ["git", "-C", str(d), "rev-parse", "--is-inside-work-tree"],
+        capture_output=True, text=True, check=False,
+    )
+    if r.returncode == 0 and r.stdout.strip() == "true":
+        ls = subprocess.run(
+            ["git", "-C", str(d), "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            capture_output=True, text=True, check=False,
+        )
+        if ls.returncode == 0:
+            found = set()
+            for rel in ls.stdout.split("\0"):
+                if not rel or rel.endswith("/"):
+                    continue
+                if SKIP_PARTS & set(Path(rel).parts):
+                    continue
+                p = d / rel
+                if p.is_file():
+                    found.add(p)
+            return found
     found = set()
-    for r, ds, fs in os.walk(d):
-        ds[:] = [x for x in ds if x not in SKIP_PARTS]
-        found |= {Path(r) / f for f in fs}
+    for cur, ds, fs in os.walk(d):
+        cp = Path(cur)
+        ds[:] = [x for x in ds if x not in SKIP_PARTS and not (cp / x / ".git").exists()]
+        found |= {cp / f for f in fs}
     return found
+
+
+def git_root(path: Path) -> Path | None:
+    """Nearest enclosing directory holding a `.git` file (worktree/submodule) or directory, or None."""
+    cur = path if path.is_dir() else path.parent
+    for d in (cur, *cur.parents):
+        if (d / ".git").exists():
+            return d
+    return None
+
+
+def group_by_project(project: Path, files: list[Path]) -> list[tuple[Path, list[Path]]]:
+    """Partition `files` by owning git worktree: files inside a nested git worktree/repo under
+    `project` are grouped under that worktree root so diff-based checks judge them against its HEAD
+    rather than as untracked/ignored lines of the outer tree."""
+    if not files:
+        return [(project, [])]
+    outer = git_root(project)
+    groups: dict[Path, list[Path]] = {}
+    for f in files:
+        r = git_root(f.resolve())
+        owner = r if (r is not None and r != outer and r.is_relative_to(project)) else project
+        groups.setdefault(owner, []).append(f)
+    return list(groups.items())
 
 
 def touched(cwd: Path, stamp: Path, log: Path, expects: list[str]) -> list[Path]:
@@ -187,12 +234,13 @@ def interpreter(path: Path) -> list[str]:
     return shlex.split(m.group(1)) if m and shutil.which("uv") else [sys.executable]
 
 
-def run_constraint(path: Path, project: Path, plan: Path | None, files: list[Path]) -> dict:
+def run_constraint(path: Path, project: Path, plan: Path | None, files: list[Path], clear_baseline: bool = False) -> dict:
     name = path.stem
     cmd = [*interpreter(path), str(path), "--project-dir", str(project), *(["--plan", str(plan)] if plan else []),
            "--files", *map(str, files)]
+    env = {k: v for k, v in os.environ.items() if k != "WORK_RUN_BASELINE"} if clear_baseline else None
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, cwd=project, check=False)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, cwd=project, env=env, check=False)
     except subprocess.TimeoutExpired:
         return {"name": name, "rc": 2, "n": 0, "out": f"COULD-NOT-CHECK: {name} timed out after {TIMEOUT}s"}
     except OSError as e:
@@ -215,6 +263,19 @@ def run_constraint(path: Path, project: Path, plan: Path | None, files: list[Pat
         return {"name": name, "rc": 2, "n": n, "head": head, "out": f"COULD-NOT-CHECK: {name} {why}\n{full}"}
     return {"name": name, "rc": r.returncode, "n": n, "head": head, "out": full,
             "warnings": [ln for ln in rest.splitlines() if ln.startswith("warning: ")]}
+
+
+def run_constraint_groups(path: Path, groups: list[tuple[Path, list[Path]]], outer: Path, plan: Path | None) -> dict:
+    if len(groups) == 1:
+        gp, gf = groups[0]
+        return run_constraint(path, gp, plan, gf, clear_baseline=(gp != outer))
+    sub = [run_constraint(path, gp, plan, gf, clear_baseline=(gp != outer)) for gp, gf in groups]
+    rc = max(min(r["rc"], 2) for r in sub)
+    n = sum(r["n"] for r in sub if r["rc"] != 2)
+    heads = [r["head"] for r in sub if r.get("head")]
+    out = "\n".join(r["out"] for r in sub if r["rc"] != 0) if rc != 0 else "\n".join(r["out"] for r in sub)
+    warnings = [w for r in sub for w in r.get("warnings", [])]
+    return {"name": path.stem, "rc": rc, "n": n, "head": "\n".join(heads), "out": out, "warnings": warnings}
 
 
 def score_rules(wf: str, files: list[Path], project: Path, plan: Path | None, by_git: bool, since: str | None = None) -> dict:
@@ -296,6 +357,10 @@ def main() -> int:
         files = named(a.files)
         if len(files) < len(a.files) and any(not Path(f).exists() for f in a.files):
             notes.append(f"{sum(not Path(f).exists() for f in a.files)} named path(s) do not exist")
+    groups = group_by_project(project, files)
+    nested = [gp for gp, _ in groups if gp != project]
+    if nested:
+        notes.append(f"{len(nested)} nested worktree(s) judged as own project")
     plan = Path(a.plan).resolve() if a.plan else None
     wf, leg = a.workflow, a.workflow.replace("/", "-") + "-gate"
     scope = f"{len(files)} file(s)"
@@ -305,7 +370,7 @@ def main() -> int:
         cs = [Path(c) for c in lay["constraints"]]
         if cs:
             with ThreadPoolExecutor(min(32, len(cs))) as ex:
-                results = list(ex.map(lambda c: run_constraint(c, project, plan, files), cs))
+                results = list(ex.map(lambda c: run_constraint_groups(c, groups, project, plan), cs))
             bad = sum(1 for r in results if r["rc"] == 2)
             hit = sum(1 for r in results if r["n"] > 0 and r["rc"] != 2)
             notes.append(f"{len(cs)} constraint(s) on {scope}: {hit} examined something, {len(cs) - hit - bad} nothing in scope"

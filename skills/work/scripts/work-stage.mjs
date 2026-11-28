@@ -10,9 +10,10 @@
 //
 // The workflow body is compiled the way workflow-harness.mjs compiles it (top-level await, hooks
 // as free variables), so the gate arithmetic that runs here is the file under test, not a copy.
-import { readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readFileSync, writeFileSync, existsSync, realpathSync, renameSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 export const WORKFLOW = new URL('../workflow.js', import.meta.url).pathname
@@ -214,8 +215,27 @@ async function main() {
     const lens = readJsonOrNull(f.lens)
     const { result, logs } = await runStage(args, { ...round, lens })
     if (!result || result.stage) throw new Error('work-stage: gate stage did not return a result')
+    // Record provenance in args.json BEFORE exposing f.out via rename, so a loop polling `-s f.out`
+    // always sees resultProvenance when it immediately calls work-result.sh.
+    const outText = JSON.stringify(result, null, 2) + '\n'
+    const sha256 = buf => createHash('sha256').update(buf).digest('hex')
+    const outReal = join(realpathSync(dirname(f.out)), basename(f.out))
+    const updatedArgs = {
+      ...args,
+      resultProvenance: {
+        kind: 'work-checks',
+        outFile: outReal,
+        outSha256: sha256(Buffer.from(outText, 'utf8')),
+        checksFile: realpathSync(f.checks),
+        checksSha256: sha256(readFileSync(f.checks)),
+        assembledAt: new Date().toISOString(),
+      },
+    }
+    const argsTmp = `${f.args}.tmp.${process.pid}`
+    writeFileSync(argsTmp, JSON.stringify(updatedArgs, null, 2) + '\n')
+    renameSync(argsTmp, f.args)
     // tmp + rename: the loop polls f.out with `-s`, so a truncate-then-write is a half-written verdict
-    writeFileSync(f.out + '.tmp', JSON.stringify(result, null, 2) + '\n')
+    writeFileSync(f.out + '.tmp', outText)
     renameSync(f.out + '.tmp', f.out)
     for (const l of logs) process.stdout.write(l + '\n')
   } else {

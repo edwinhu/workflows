@@ -420,6 +420,21 @@ describe('work-result.sh verdicts on an assembled round are unchanged', () => {
     expect(r.result.lensesThatFlagged.length).toBeGreaterThan(0)
     expect(r.verdict!.status).toBe(1)
   })
+
+  test('assembled result carries work-checks provenance in args.json and work-result.sh skips re-running mechanical checks', () => {
+    const dir = repo({ 'scripts/red.sh': 'echo "1 passed"; exit 0', 'src/a.ts': 'a' })
+    const counter = join(dir, 'mech.runs')
+    const r = round(roundArgs(dir, {
+      mechanicalChecks: [{ name: 'tests', cmd: `echo run >> "${counter}"; echo "1 passed"; exit 0` }],
+    }))
+    expect(r.verdict!.status).toBe(0)
+    const args = json(join(r.runDir, 'args.json'))
+    expect(args.resultProvenance?.kind).toBe('work-checks')
+    // work-checks.sh ran it once; work-result.sh verified provenance and skipped the re-run.
+    const runs = readFileSync(counter, 'utf8').trim().split('\n').filter(Boolean)
+    expect(runs).toHaveLength(1)
+    expect(r.verdict!.stderr).toMatch(/trusted via work-checks provenance/)
+  })
 })
 
 describe('the lens returns schema-validated structured output; farm.sh writes lens.json from it', () => {

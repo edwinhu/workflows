@@ -17,7 +17,7 @@
 // waking itself about its own runs would loop.
 import type { EngineInterface, On } from 'claude-code'
 import {
-  BEACON, dirname, table, TICK_MS, pastHorizon, wakeable, wakeText, waitText, type Outcome, type View,
+  BEACON, beaconFresh, dirname, parseHeartbeat, pastHorizon, quietHeartbeatRun, table, TICK_MS, wakeable, wakeText, waitText, type Outcome, type View,
 } from './runs.ts'
 import { buildViews, psArgv, psPids, type Caches, type SnapshotIO } from './snapshot.ts'
 import { setForecastCache } from '../jev/forecast-mod.ts'
@@ -158,5 +158,41 @@ export function registerWatcher(on: On) {
   on('command.run', { command: 'farm' }, async ($) => {
     const { views, nowMs } = await snapshot($)
     return { text: table(views, nowMs) }
+  })
+
+  // Quiet heartbeat backstop: drop a scheduled `and? (work run <id>)` or `and? (farm <label>)` fire
+  // before it starts a model turn when the named run is still in flight (no result.json / artifact)
+  // and this session's watcher beacon is fresh. Any other prompt, or any error, passes through.
+  on('prompt.submit', async ($, e, next) => {
+    if (e.origin?.kind !== 'scheduled-trigger') return next(e)
+    const hb = parseHeartbeat(e.text)
+    if (!hb) return next(e)
+    try {
+      const nowMs = await $.clock.now()
+      const sid = await $.session.id()
+      if (!sid) return next(e)
+      let fresh = false
+      for (const root of [...new Set([await tmpRoot($), '/tmp'])]) {
+        if (beaconFresh(await readText($, `${root}/farm-events/${sid}/${BEACON}`), nowMs)) {
+          fresh = true
+          break
+        }
+      }
+      if (!fresh) return next(e)
+      const { views } = await snapshot($)
+      const live = quietHeartbeatRun(hb, views, nowMs)
+      if (!live) return next(e)
+      if (hb.kind === 'work' && live.runDir) {
+        try {
+          await $.fs.stat(`${live.runDir}/result.json`)
+          return next(e)
+        } catch {
+          /* absent: run has not written result.json yet */
+        }
+      }
+      return { drop: `heartbeat quiet: ${hb.kind === 'work' ? `work run ${hb.target}` : `farm ${hb.target}`} still in flight and watcher active` }
+    } catch {
+      return next(e)
+    }
   })
 }
