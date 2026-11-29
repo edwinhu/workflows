@@ -496,7 +496,7 @@ PY
 elif [ "$DISPATCH" = "--dispatch" ] && [ "$HASH_CHANGED" = 1 ] \
    && [ -n "$PREV_RESULT" ] && [ -f "$PREV_RESULT" ]; then
   PLAN_ADDRESSED=$(python3 - "$PREV_RESULT" "$STAGE" "$ARGS_ABS" "$OLD_HASH" "$RUN_DIR" <<'PY'
-import fnmatch, json, os, re, sys
+import json, os, re, sys
 
 prev_path, stage_path, prior_args_path, old_hash, run_dir = sys.argv[1:6]
 try:
@@ -543,24 +543,109 @@ prior_tasks = {t["id"]: t for t in (prior_spec.get("tasks") or []) if isinstance
 curr_tasks = {t["id"]: t for t in (curr_spec.get("tasks") or []) if isinstance(t, dict) and isinstance(t.get("id"), str)}
 prior_mechs = [m for m in (prior_spec.get("mechanicalChecks") or []) if isinstance(m, dict)]
 curr_mechs = [m for m in (curr_spec.get("mechanicalChecks") or []) if isinstance(m, dict)]
+project_dir = str(curr_spec.get("projectDir") or prior_spec.get("projectDir") or "").strip()
 
+try:
+    prev_mtime = os.path.getmtime(prev_path)
+except OSError:
+    prev_mtime = None
+
+# Mirrors work-checks.sh / work-stage.mjs `covers`: exact, directory prefix, or glob (* / **).
 def norm_path(p):
-    p = p.strip()
-    while p.startswith("./"):
-        p = p[2:]
-    return p
+    return re.sub(r"/+$", "", re.sub(r"^\./", "", str(p or "").strip()))
 
-def path_covered(path, writable):
-    np = norm_path(path)
+def glob_re(g):
+    parts = ["[^/]*".join(re.escape(x) for x in seg.split("*")) for seg in norm_path(g).split("**")]
+    return re.compile("^" + ".*".join(parts) + "(/.*)?$")
+
+def covers(writable, f):
+    nf = norm_path(f)
+    if not nf:
+        return False
     for w in (writable or []):
         if not isinstance(w, str):
             continue
-        nw = norm_path(w).rstrip("/")
+        nw = norm_path(w)
         if not nw:
             continue
-        if np == nw or np.startswith(nw + "/") or fnmatch.fnmatch(np, nw):
+        if "*" in nw:
+            if glob_re(nw).match(nf):
+                return True
+        elif nf == nw or nf.startswith(nw + "/"):
             return True
     return False
+
+def resolve_file(p):
+    if os.path.isabs(p):
+        return p
+    return os.path.join(project_dir, p) if project_dir else ""
+
+def to_repo_rel(p):
+    if os.path.isabs(p) and project_dir:
+        try:
+            rel = os.path.relpath(p, project_dir)
+            if not rel.startswith(".."):
+                return norm_path(rel)
+        except ValueError:
+            pass
+    return norm_path(p)
+
+PATH_SLASH_RE = re.compile(r"^[A-Za-z0-9_.*@~/-]+/[A-Za-z0-9_.*@~/-]+$")
+PATH_EXT_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z][A-Za-z0-9]{0,9}$")
+
+def extract_paths(text, skip_dirs=False):
+    out, seen = [], set()
+    for raw_tok in re.split(r"[\s()\[\]\"'`,;]+", str(text or "")):
+        tok = raw_tok.strip("()[]\"'`,;").rstrip(".:")
+        if not tok:
+            continue
+        if tok.startswith("suite:"):
+            tok = tok[len("suite:"):]
+        tok = re.sub(r":\d+(?::\d+)?$", "", tok)
+        if not tok or tok.startswith("-") or "://" in tok or ":" in tok:
+            continue
+        nt = norm_path(tok)
+        if not nt or nt in (".", ".."):
+            continue
+        if not (PATH_SLASH_RE.match(nt) or PATH_EXT_RE.match(nt)):
+            continue
+        if skip_dirs:
+            full = resolve_file(nt)
+            if full and os.path.isdir(full):
+                continue
+        if nt not in seen:
+            seen.add(nt)
+            out.append(nt)
+    return out
+
+changed_or_added_tasks = [
+    t for tid, t in curr_tasks.items()
+    if tid not in prior_tasks or canon(prior_tasks[tid]) != canon(t)
+]
+
+def spec_cmd_paths(tokens):
+    cmds = []
+    for kind, target, _ in tokens:
+        if kind == "red":
+            t = curr_tasks.get(target) or prior_tasks.get(target) or {}
+            if t.get("redCommand"):
+                cmds.append(str(t["redCommand"]))
+        elif kind == "acceptance":
+            t = curr_tasks.get(target) or prior_tasks.get(target) or {}
+            if t.get("acceptanceCmd"):
+                cmds.append(str(t["acceptanceCmd"]))
+        elif kind == "mechanical":
+            ms = [m for m in curr_mechs if m.get("name") == target] or [m for m in prior_mechs if m.get("name") == target]
+            for m in ms:
+                if m.get("cmd"):
+                    cmds.append(str(m["cmd"]))
+    out, seen = [], set()
+    for cmd in cmds:
+        for p in extract_paths(cmd, skip_dirs=True):
+            if p not in seen:
+                seen.add(p)
+                out.append(p)
+    return out
 
 TOKEN_RE = re.compile(
     r"^(?:(plan:)?mechanical:([^\s(),;:`—–]+)"
@@ -629,7 +714,7 @@ def is_addressed(kind, target, raw_text):
             for t in (prior_tasks.get(tid), curr_tasks.get(tid)):
                 if not t:
                     continue
-                if path_covered(target, t.get("writablePaths")):
+                if covers(t.get("writablePaths"), target):
                     owners.add(tid)
                 rc = str(t.get("redCommand") or "")
                 if np in rc or target in rc:
@@ -643,6 +728,7 @@ def is_addressed(kind, target, raw_text):
 unaddressed = []
 seen_unaddressed = set()
 not_checked = []
+prev_label = os.path.basename(prev_path)
 
 for x in items:
     if isinstance(x, dict):
@@ -658,12 +744,41 @@ for x in items:
     results = [(kind, target, disp, *is_addressed(kind, target, raw)) for kind, target, disp in tokens]
     if any(ok for _, _, _, ok, _ in results):
         continue
+    cited_paths = extract_paths(raw)
+    if isinstance(x, dict) and isinstance(x.get("file"), str) and x["file"].strip():
+        fp = norm_path(re.sub(r":\d+(?::\d+)?$", "", x["file"].strip()))
+        if fp and fp not in cited_paths:
+            cited_paths.append(fp)
+    if any(covers(t.get("writablePaths"), to_repo_rel(p)) for p in cited_paths for t in changed_or_added_tasks):
+        continue
+    cmd_paths = spec_cmd_paths(tokens)
+    mtime_paths = list(dict.fromkeys(cited_paths + cmd_paths))
+    if prev_mtime is not None:
+        edited = False
+        for p in mtime_paths:
+            full = resolve_file(p)
+            if full and os.path.isfile(full):
+                try:
+                    if os.path.getmtime(full) > prev_mtime:
+                        edited = True
+                        break
+                except OSError:
+                    pass
+        if edited:
+            continue
     kind, target, disp, _, field = results[0]
     key = (kind, target)
     if key in seen_unaddressed:
         continue
     seen_unaddressed.add(key)
-    unaddressed.append(f"  - {disp}: the plan changed but {field} did not — amend that field or route the item elsewhere")
+    cited_str = ", ".join(cited_paths) if cited_paths else "(none)"
+    paths_str = ", ".join(mtime_paths) if mtime_paths else "(none)"
+    unaddressed.append(
+        f"  - {disp}: the plan changed but {field} did not, "
+        f"no task covering {cited_str} was added or changed, "
+        f"and none of {paths_str} changed since {prev_label} "
+        f"— amend one of them or route the item elsewhere"
+    )
 
 if unaddressed:
     print("refuse")
@@ -688,7 +803,7 @@ PY
         printf 'Nothing dispatched; the run stays armed. Nothing was spent: args.json is unchanged, the\n'
         printf 'counters above were NOT written, result.json is unrotated.\n'
         printf '%s\n' "$(printf '%s\n' "$PLAN_ADDRESSED" | tail -n +3)"
-        printf 'Amend the named field(s) or route each item elsewhere, then run this command again.\n'
+        printf 'Amend the named field(s), add/update a task covering a cited path, edit a cited/command file, or route each item elsewhere, then run this command again.\n'
       } >&2
       exit 3 ;;
   esac
