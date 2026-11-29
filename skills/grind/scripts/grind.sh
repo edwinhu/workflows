@@ -758,7 +758,7 @@ run_loop() {
 
     local wd_tokens=$(printf '%s' "$wd_out" | jq -r '.tokensW // 0')
     if [ "$runner" = "gemini-code" ] || [ "$runner" = "codex-code" ]; then
-      cp_fail=$(python3 "$ROOT/skills/farm-out/scripts/cross-provider-scan.py" "$PWD" "$log.stamp" "$cp_start_head" 2>/dev/null || true)
+      cp_fail=$(python3 "$ROOT/skills/farm-out/scripts/cross-provider-scan.py" "$PWD" "$log.stamp" "$cp_start_head" "$log" 2>/dev/null || true)
       if [ -n "$cp_fail" ]; then
         warn "$cp_fail"
         rc=1

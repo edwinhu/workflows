@@ -189,26 +189,73 @@ def group_by_project(project: Path, files: list[Path]) -> list[tuple[Path, list[
     return list(groups.items())
 
 
-def nested_baseline(nested: Path, outer: Path | None) -> tuple[str, str] | None:
-    """(merge-base commit sha, its tree sha) of `nested`'s HEAD with `outer`'s HEAD, or None when
-    `outer` is not a git repo, either HEAD is unborn, or `nested` is an unrelated repo."""
+def git_out(d: Path, *a: str) -> str | None:
+    try:
+        r = subprocess.run(["git", "-C", str(d), *a], capture_output=True, text=True, timeout=30, check=False)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+
+def read_log_text(log: Path) -> str:
+    try:
+        return log.read_text(errors="replace").replace("\\/", "/")
+    except OSError:
+        return ""
+
+
+def log_names_worktree(log_text: str, wt: Path, project: Path) -> bool:
+    """True if `log_text` mentions `wt` (project-relative or real path) at path boundaries."""
+    if not log_text:
+        return False
+    wt_real = wt.resolve()
+    proj_real = project.resolve()
+    try:
+        rel = wt_real.relative_to(proj_real).as_posix()
+    except ValueError:
+        rel = ""
+    for cand in (rel, str(wt_real)):
+        if cand and cand != ".":
+            if re.search(r"(?<![A-Za-z0-9._-])" + re.escape(cand) + r"(?![A-Za-z0-9._-])", log_text):
+                return True
+    return False
+
+
+def worktree_creation_commit(wt: Path) -> str | None:
+    """Oldest reflog commit of `wt`'s branch (or HEAD when detached), for a linked worktree."""
+    if not (wt / ".git").is_file():
+        return None
+    sym = git_out(wt, "symbolic-ref", "-q", "HEAD")
+    ref = sym if (sym and sym.startswith("refs/heads/")) else "HEAD"
+    out = git_out(wt, "reflog", "show", "--format=%H %gs", ref)
+    if not out:
+        return None
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    if not lines:
+        return None
+    sha = lines[-1].split()[0]
+    return git_out(wt, "rev-parse", "--verify", "-q", f"{sha}^{{commit}}")
+
+
+def nested_baseline(nested: Path, outer: Path | None) -> tuple[str, str, str] | None:
+    """(commit sha, its tree sha, source) for `nested`: creation commit from reflog for a linked
+    worktree, falling back to merge-base with `outer`'s HEAD, or None (own HEAD)."""
+    commit = worktree_creation_commit(nested)
+    if commit:
+        tree = git_out(nested, "rev-parse", "--verify", "-q", f"{commit}^{{tree}}")
+        if tree:
+            return (commit, tree, "creation")
     if outer is None:
         return None
-    def git(d: Path, *a: str) -> str | None:
-        try:
-            r = subprocess.run(["git", "-C", str(d), *a], capture_output=True, text=True, timeout=30, check=False)
-        except (subprocess.TimeoutExpired, OSError):
-            return None
-        return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
-    oh = git(outer, "rev-parse", "--verify", "-q", "HEAD")
-    nh = git(nested, "rev-parse", "--verify", "-q", "HEAD")
+    oh = git_out(outer, "rev-parse", "--verify", "-q", "HEAD")
+    nh = git_out(nested, "rev-parse", "--verify", "-q", "HEAD")
     if not oh or not nh:
         return None
-    commit = git(nested, "merge-base", nh, oh)
+    commit = git_out(nested, "merge-base", nh, oh)
     if not commit:
         return None
-    tree = git(nested, "rev-parse", "--verify", "-q", f"{commit}^{{tree}}")
-    return (commit, tree) if tree else None
+    tree = git_out(nested, "rev-parse", "--verify", "-q", f"{commit}^{{tree}}")
+    return (commit, tree, "merge-base") if tree else None
 
 
 def touched(cwd: Path, stamp: Path, log: Path, expects: list[str]) -> list[Path]:
@@ -421,6 +468,14 @@ def main() -> int:
         if len(files) < len(a.files) and any(not Path(f).exists() for f in a.files):
             notes.append(f"{sum(not Path(f).exists() for f in a.files)} named path(s) do not exist")
     groups = group_by_project(project, files)
+    if a.log:
+        log_text = read_log_text(Path(a.log))
+        kept_groups = [
+            (gp, gf) for gp, gf in groups
+            if gp == project or log_names_worktree(log_text, gp, project)
+        ]
+        groups = kept_groups or [(project, [])]
+        files = [f for _, gf in groups for f in gf]
     outer_git = git_root(project)
     nested = [gp for gp, _ in groups if gp != project]
     nested_baselines: dict[Path, str] = {}
@@ -429,9 +484,10 @@ def main() -> int:
         for gp in nested:
             mb = nested_baseline(gp, outer_git)
             if mb:
-                commit, tree = mb
+                commit, tree, source = mb
                 nested_baselines[gp] = tree
-                notes.append(f"nested worktree {gp.name} judged against merge-base {commit[:8]}")
+                label = "creation commit" if source == "creation" else "merge-base"
+                notes.append(f"nested worktree {gp.name} judged against {label} {commit[:8]}")
             else:
                 notes.append(f"nested worktree {gp.name} judged against own HEAD")
     plan = Path(a.plan).resolve() if a.plan else None
