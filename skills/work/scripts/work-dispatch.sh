@@ -407,6 +407,58 @@ for f in sorted(suite):
     except OSError:
         pass
 
+
+# Same containment as work-checks.sh / work-stage.mjs `covers` (exact path, directory prefix, glob).
+def _rel_norm(p):
+    s = str(p or "").strip()
+    if os.path.isabs(s):
+        s = os.path.relpath(s, cwd)
+    s = re.sub(r"^\./+", "", s)
+    s = re.sub(r"/+$", "", s)
+    return s
+
+
+def _glob_re(g):
+    parts = ["[^/]*".join(re.escape(x) for x in seg.split("*")) for seg in _rel_norm(g).split("**")]
+    return re.compile("^" + ".*".join(parts) + "(/.*)?$")
+
+
+def _covers(paths, f):
+    nf = _rel_norm(f)
+    for w in paths or []:
+        if not isinstance(w, str) or not w.strip():
+            continue
+        nw = _rel_norm(w)
+        if "*" in nw:
+            if _glob_re(nw).match(nf):
+                return True
+        elif nw in ("", "."):
+            if not nf.startswith(".."):
+                return True
+        elif nf == nw or nf.startswith(nw + "/"):
+            return True
+    return False
+
+
+suite_overlaps = [
+    (f, t.get("id", "(unnamed)"))
+    for f in sorted(hashes)
+    for t in tasks
+    if _covers(t.get("writablePaths"), f)
+]
+if suite_overlaps and not record_only:
+    w = sys.stderr
+    print(f"\nBLOCKED: {len(suite_overlaps)} red-suite file(s) fall inside a task's writablePaths. "
+          "Nothing dispatched; the run stays armed.", file=w)
+    for path, tid in suite_overlaps:
+        print(f"  red suite file {path} is writable by {tid}: the gate pins its hash, "
+              "so that task cannot edit it — drop it from the red suite (redCommand/redSuite) "
+              "or make the task verify-only", file=w)
+    print("\nwork-checks.sh would fail CRITICAL [Red suite modified] after the round runs. "
+          "Fix the plan and re-hash.", file=w)
+    print("Override (records the before-run, refuses nothing): --no-red-probe, or --no-lint to drop both gates.", file=w)
+    raise SystemExit(3)
+
 try:
     timeout = float(os.environ.get("WORK_RED_PROBE_TIMEOUT", "300"))
 except ValueError:
