@@ -28,14 +28,14 @@ The launcher resolves tuicr via `command -v tuicr`, so once it's on PATH nothing
 
 ## The launcher
 
-`scripts/launch-tuicr.sh <tuicr args…>` opens tuicr in **a new herdr tab**, blocks until you quit,
+`scripts/launch-tuicr.sh <tuicr args…>` opens tuicr in **a terminal beside the caller via `hc`** (herdr-core; inherits the caller's space), blocks until you quit,
 and prints `TUICR_RC=<exit code>`.
 
 Why a launcher at all: tuicr is a full-screen TUI that needs a real controlling TTY. Running it
 inline from a tool call — or via the `!` prefix — fails with `No such device or address
 (os error 6)`. A herdr pane is a real PTY, so it gives tuicr the terminal it needs.
 
-### How the herdr path works
+### How the herdr path works (second choice: old `herdr` CLI, a different server from `hc`)
 
 ```bash
 herdr tab create --cwd "$PWD" --label tuicr --no-focus  # → .result.root_pane.pane_id
@@ -74,12 +74,12 @@ Reminder so this isn't re-litigated:
 
 ### ghostty fallback
 
-If no herdr server is reachable (`herdr tab list` fails) or `jq` is missing, the launcher falls back
+If neither `hc server status` nor `herdr tab list` succeeds or `jq` is missing, the launcher falls back
 to `ghostty -e` in its own window. On Hyprland it finds that window (by diffing the ghostty window
 set before/after — `--class` doesn't stick and the `sh -c` wrapper makes the title "sh") and runs
 `movetoworkspacesilent special:scratchpad`, then reveals the scratchpad (**Super+S**).
 
-Launcher exit codes: `1` = tuicr not on PATH, `2` = no herdr server *and* no ghostty.
+Launcher exit codes: `1` = tuicr not on PATH, `2` = no herdr server *and* no ghostty (no hc or herdr server).
 
 `scripts/resolve-session.sh [PR# | --all]` prints the slug of the newest matching persisted session
 so the agent can read/write it after the window closes.
