@@ -334,3 +334,34 @@ describe('cross-provider guard uses the shared scanner', () => {
     ])
   })
 })
+
+describe('iteration exit code recording', () => {
+  test('iter_end records the stub runner non-zero exit code instead of 0', () => {
+    const d = workdir('grind-exit-code')
+    const bin = join(d, 'bin')
+    const journal = join(d, 'journal.jsonl')
+    mkdirSync(bin, { recursive: true })
+
+    const check = script(d, 'check.sh', 'exit 1')
+    writeFileSync(join(d, 'prompt.txt'), 'work')
+    const runner = script(bin, 'stub-runner.sh', 'exit 7')
+
+    const r = spawnSync(
+      'bash',
+      [
+        GRIND, 'run',
+        '--journal', journal,
+        '--check', check,
+        '--runner', runner,
+        '--prompt-file', join(d, 'prompt.txt'),
+        '--max-iters', '1',
+        '--sleep', '0',
+        '--stall-after', '0',
+      ],
+      { cwd: d, encoding: 'utf8', timeout: 60_000, env: grindEnv() },
+    )
+    expect(r.status).toBe(4)
+    const ends = records(journal).filter(x => x.kind === 'iter_end')
+    expect(ends.map(x => [x.i, x.exit])).toEqual([[1, 7]])
+  })
+})

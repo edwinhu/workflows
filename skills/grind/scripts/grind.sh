@@ -752,7 +752,8 @@ run_loop() {
 
     ROOT=$(dirname "$(dirname "$(dirname "$(dirname "$SELF")")")")
     wd_out=$(python3 "$ROOT/skills/farm-out/scripts/watchdog.py" "$child_pid" "$log" "${FARM_TASK_BUDGET:-4000000}" "${FARM_MAX_TURNS:-250}")
-    wait "$child_pid" 2>/dev/null || true
+    # Not `|| true`: that sets $? to true's 0, so every iteration recorded exit 0 however the child died.
+    wait "$child_pid" 2>/dev/null
     rc=$?
 
     local wd_tokens=$(printf '%s' "$wd_out" | jq -r '.tokensW // 0')
