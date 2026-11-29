@@ -226,15 +226,42 @@ describe('the redCommand probe runs at dispatch, not a round later', () => {
     expect(Object.keys(a.redSuiteHashes)).toEqual(['scripts/check.sh'])
   })
 
-  // red-not-red moved from a dispatch refusal to the gate: the before-run is RECORDED in
-  // args.redBefore and scored red-not-red by the gate, so the round launches but cannot pass red.
-  test('exit 0 is reported as red-not-red and recorded in args.redBefore — the gate scores it', () => {
+  // First dispatch refuses red-not-red (exit 3, nothing dispatched, args untouched); a redispatch
+  // (prior results present) reports it and records args.redBefore for the gate to score.
+  test('exit 0 on a first dispatch refuses as red-not-red (exit 3, nothing dispatched, args untouched)', () => {
     const f = fixture({ redCommand: 'bash scripts/green.sh' })
+    script(f.dir, 'green.sh', 'echo "3 passed"\nexit 0')
+    const r = dispatch(f)
+    expect(r.code).toBe(3)
+    expect(r.out).toMatch(/BLOCKED:.*redCommand probe\(s\) refused at dispatch/)
+    expect(r.out).toMatch(/T1: red-not-red \(exit 0\)/)
+    expect(r.out).toMatch(/command: bash scripts\/green\.sh/)
+    expect(r.out).toMatch(/output:\s+3 passed/)
+    expect(r.out).toMatch(/already passes before the work — if the work is genuinely done, give the task redDisposition/)
+    expect(existsSync(f.argsPath)).toBe(false)
+  })
+
+  test('exit 0 on a redispatch (priorResults present, no proven pair) still reports red-not-red and dispatches', () => {
+    const f = fixture({
+      redCommand: 'bash scripts/green.sh',
+      extraArgs: { priorResults: { implemented: [{ id: 'T1', done: true }] } },
+    })
     script(f.dir, 'green.sh', 'echo "3 passed"\nexit 0')
     const r = dispatch(f)
     expect(r.code).toBe(0)
     expect(r.out).toMatch(/red-not-red/)
     expect(r.out).toMatch(/REPORTED, not refused/)
+    const a = JSON.parse(readFileSync(f.argsPath, 'utf8'))
+    expect(a.redBefore.T1.exitCode).toBe(0)
+    expect(a.redBefore.T1.output).toMatch(/3 passed/)
+  })
+
+  test('--no-red-probe on a first dispatch with exit 0 still records redBefore and does not refuse', () => {
+    const f = fixture({ redCommand: 'bash scripts/green.sh' })
+    script(f.dir, 'green.sh', 'echo "3 passed"\nexit 0')
+    const r = dispatch(f, '--no-red-probe')
+    expect(r.code).toBe(0)
+    expect(r.out).toMatch(/red-not-red/)
     const a = JSON.parse(readFileSync(f.argsPath, 'utf8'))
     expect(a.redBefore.T1.exitCode).toBe(0)
     expect(a.redBefore.T1.output).toMatch(/3 passed/)
@@ -457,7 +484,7 @@ describe('a probe refusal is atomic — the run is left exactly as it was', () =
     const argsBefore = readFileSync(f.argsPath, 'utf8')
     const resultBefore = readFileSync(join(f.runDir, 'result.json'), 'utf8')
 
-    // could-not-run is the refusal that survives at dispatch (red-not-red is now recorded, not refused)
+    // could-not-run refuses even on a redispatch (when result.json / rounds > 1 are present)
     script(f.dir, 'check.sh', 'exit 1')   // non-zero with no test output: could-not-run
     expect(dispatch(f).code).toBe(3)
 
@@ -1065,13 +1092,14 @@ describe('the red probe skips a task carrying a proven red adjudication', () => 
     expect(r.out).toMatch(/red-before=1\b/)
   })
 
-  test('the same fixture WITHOUT the carried adjudication is recorded as red-not-red', () => {
+  test('the same fixture WITHOUT the carried adjudication is refused as red-not-red on a first dispatch', () => {
     const f = fixture({ redCommand: 'bash scripts/check.sh' })
     script(f.dir, 'check.sh', 'echo "1 passed"\nexit 0')
     const r = dispatch(f)
-    expect(r.code).toBe(0)
+    expect(r.code).toBe(3)
+    expect(r.out).toMatch(/BLOCKED:/)
     expect(r.out).toMatch(/red-not-red/)
-    expect(JSON.parse(readFileSync(f.argsPath, 'utf8')).redBefore.T1.exitCode).toBe(0)
+    expect(existsSync(f.argsPath)).toBe(false)
   })
 
   // Only a PROVEN pair skips. A carried failure verdict is not evidence of anything.
