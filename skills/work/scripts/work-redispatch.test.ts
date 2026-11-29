@@ -959,7 +959,7 @@ describe('M1/M2/M3 — the loop no longer dead-ends', () => {
     expect(existsSync(join(f.dir, 'reprobed-T1'))).toBe(true)
   })
 
-  // red-not-red is recorded in args.redBefore for the gate to score, no longer refused at dispatch.
+  // On a redispatch, red-not-red is reported and recorded in args.redBefore for the gate to score (first dispatch refuses it).
   test('without a carried proven red the same FULL re-run records T1 as red-not-red', () => {
     const f = selFixture()
     // No `red` records at all: the previous verdict settles nothing to carry.
@@ -1271,7 +1271,7 @@ describe('the dispatch-time redCommand probe on the re-dispatch path', () => {
   test('a probe refusal spends nothing: rounds, args.json and result.json are untouched', () => {
     const f = selFixture()
     selResult(f.dir, ['T5'])
-    rmSync(join(f.dir, 'scripts', 'red5.sh'))   // could-not-run: the refusal that survives at dispatch
+    rmSync(join(f.dir, 'scripts', 'red5.sh'))   // could-not-run: refuses on redispatch too
     const argsBefore = readFileSync(f.args, 'utf8')
     const resultBefore = readFileSync(f.result, 'utf8')
 
