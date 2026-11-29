@@ -5,14 +5,15 @@
                       [--out PATH] [--root ~/.claude/projects] [--outcomes PATH]
 
 No model calls — pure deterministic extraction and clustering:
-  1. Tool errors (is_error tool_result, excluding guard refusals and test-runner/canary/calibration output),
-     grouped by normalized message.
+  1. Tool errors (is_error tool_result, excluding guard refusals, user permission denials, and
+     test-runner/canary/calibration output), grouped by normalized message.
   2. Guard refusals (farmOutOnly read-allowlist, working-tree git refusals, look-at image guard,
      other PreToolUse hook errors).
   3. Wasted work rounds and failed farm wakes (watcher wake lines joined to run loop.log and
      farm-outcomes.jsonl, naming failing runs and rows).
   4. Farm rows labelled wrong (last verdict per rowId wins; corrected verdicts are excluded).
   5. Farm false-fails (failed farm wakes whose row's last verdict is correct, counted in turns).
+  6. User permission denials (user-rejected tool_result, grouped by tool name, counted in turns).
 
 Exit 0 normally (including when no friction is found); exit 2 only if --root is unreadable.
 """
@@ -81,6 +82,7 @@ DUR_PART_RE = re.compile(r"(\d+)([hms])")
 AUTO_WHY_PREFIX_RE = re.compile(r"^auto\s+\[[^\]]+\]:\s*")
 JUDGEMENT_FAIL_RE = re.compile(r"^\[judgement[^\]]*\]\s*failed:\s*(.+)$", re.IGNORECASE)
 TOOL_ERR_TAG_RE = re.compile(r"</?tool_use_error>")
+USER_DENIED_PREFIX = "The user doesn't want to proceed with this tool use"
 
 # Ordered classification markers for loop.log.
 LOOP_MARKERS = (
@@ -95,7 +97,7 @@ LOOP_MARKERS = (
 @dataclass
 class Cluster:
     key: str
-    category: str  # tool_error | guard | wasted_round | farm_wrong | false_fail
+    category: str  # tool_error | guard | user_denied | wasted_round | farm_wrong | false_fail
     label: str
     count: int = 0
     sessions: set[str] = field(default_factory=set)
@@ -300,6 +302,12 @@ def is_command_word(token: str) -> bool:
     if ENV_VAR_NAME_RE.match(token):
         return False
     return bool(CMD_WORD_RE.match(token))
+
+
+def is_user_denied(txt: str) -> bool:
+    """Return True if a tool_result error is a user permission denial rather than a tool failure."""
+    cleaned = TOOL_ERR_TAG_RE.sub("", txt).lstrip()
+    return cleaned.startswith(USER_DENIED_PREFIX)
 
 
 def is_test_runner_output(tool_name: str, txt: str) -> bool:
@@ -528,8 +536,15 @@ def scan_transcript(
                     if not txt.strip():
                         continue
                     tname, tinp = tool_uses.get(str(block.get("tool_use_id") or ""), ("?", None))
-                    guard = classify_guard(txt, tname, tinp)
-                    if guard is not None:
+                    if is_user_denied(txt):
+                        cleaned = TOOL_ERR_TAG_RE.sub("", txt).lstrip()
+                        c = get_cluster(
+                            f"user_denied:{tname}",
+                            "user_denied",
+                            f"user denied a tool call — {tname}",
+                        )
+                        c.add(session_key, citation, detail=f"[{tname}] {cleaned.splitlines()[0][:120]}")
+                    elif (guard := classify_guard(txt, tname, tinp)) is not None:
                         gkey, glabel = guard
                         c = get_cluster(gkey, "guard", glabel)
                         c.add(session_key, citation, detail=f"[{tname}] {txt.splitlines()[0][:120]}")

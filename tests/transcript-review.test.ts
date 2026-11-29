@@ -699,3 +699,40 @@ test('strips leading harness provenance marker lines and uses JSON detail first 
   expect(stdoutLines.some((l) => l.includes('tool error: rate_limited'))).toBe(true)
 })
 
+test('clusters user permission denials as user_denied with tool name, not tool_error, leaving ordinary errors unchanged', () => {
+  const dir = mkTmp('trv-user-denied-')
+  const root = join(dir, 'projects')
+  const proj = join(root, 'proj-denied')
+  mkdirSync(proj, { recursive: true })
+
+  const deniedPlain =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+  const deniedWithReason =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected.\nThe user provided the following reason: don't run that command"
+  const ordinaryErr = 'File does not exist: /tmp/missing-99999.txt'
+
+  writeJsonl(join(proj, 'deadbeef-0000-0000-0000-000000000000.jsonl'), [
+    toolUseRec(T_IN_1, 'u1', 'Bash', { command: 'rm -rf /tmp/foo' }),
+    toolErrorRec(T_IN_1, 'u1', deniedPlain),
+    toolUseRec(T_IN_2, 'u2', 'Bash', { command: 'git reset --hard' }),
+    toolErrorRec(T_IN_2, 'u2', deniedWithReason),
+    toolUseRec(T_IN_3, 'u3', 'Read', { file_path: '/tmp/missing-99999.txt' }),
+    toolErrorRec(T_IN_3, 'u3', ordinaryErr),
+  ])
+
+  const outPath = join(dir, 'report.md')
+  const res = runReview(['--root', root, '--since', SINCE, '--until', UNTIL, '--top', '5', '--out', outPath])
+  expect(res.status).toBe(0)
+
+  const report = readFileSync(outPath, 'utf8')
+  expect(report).toMatch(/\| \d+ \| user_denied \| 2 turns \| 2 \| 1 \| user denied a tool call — Bash \|/)
+  expect(report).toMatch(/\| \d+ \| tool_error \| 1 turn \| 1 \| 1 \| tool error: File does not exist: _ \|/)
+  expect(report).not.toContain("tool error: The user doesn't want to proceed")
+
+  const stdoutLines = res.stdout.trim().split('\n')
+  expect(stdoutLines[0]).toBe('2 turns · 2x · user denied a tool call — Bash (1 session)')
+  expect(stdoutLines[1]).toBe('1 turn · 1x · tool error: File does not exist: _ (1 session)')
+  expect(stdoutLines[2]).toBe(`report: ${outPath}`)
+})
+
+
