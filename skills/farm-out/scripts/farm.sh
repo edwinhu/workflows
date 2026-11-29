@@ -488,12 +488,9 @@ Never call any model API (no requests to ANTHROPIC_BASE_URL or any /v1/ endpoint
   # existing caller gets, since no row carried one until now.
   [ -n "$model" ] && cmd+=(--model "$model")
   [ -n "$schema" ] && cmd+=(--json-schema "$schema")
-  local cp_git_top="" cp_start_head=""
+  local cp_start_head=""
   if [ "$provider" = "gemini" ] || [ "$provider" = "codex" ]; then
-    cp_git_top=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || true)
-    if [ -n "$cp_git_top" ]; then
-      cp_start_head=$(git -C "$CWD" rev-parse --verify HEAD 2>/dev/null || true)
-    fi
+    cp_start_head=$(git -C "$CWD" rev-parse --verify HEAD 2>/dev/null || true)
   fi
   touch "$log.stamp"
   
@@ -526,67 +523,10 @@ Never call any model API (no requests to ANTHROPIC_BASE_URL or any /v1/ endpoint
   local wd_turns=$(printf '%s' "$wd_out" | jq -r '.turns // 0')
   local wd_exceeded=$(printf '%s' "$wd_out" | jq -r '.budgetExceeded // false')
   
-  # Flag only pattern occurrences introduced during this row (vs start-HEAD in git repos),
-  # pruning .git, node_modules, and nested git worktrees/repos.
+  # Flag only pattern occurrences added during this row (including worktrees created this row).
   local cross_provider=false cp_fail=""
   if [ "$provider" = "gemini" ] || [ "$provider" = "codex" ]; then
-    cp_fail=$(python3 - "$CWD" "$log.stamp" "$cp_git_top" "$cp_start_head" 2>/dev/null <<'PY'
-import collections, os, re, stat, subprocess, sys
-
-cwd, stamp_path, git_top, start_head = sys.argv[1:5]
-cwd_real = os.path.realpath(cwd)
-git_real = os.path.realpath(git_top) if git_top else ""
-try:
-    stamp_ns = os.stat(stamp_path).st_mtime_ns
-except OSError:
-    sys.exit(0)
-
-PAT = re.compile(rb"v1/messages|ANTHROPIC_AUTH_TOKEN")
-TOKENS = (b"v1/messages", b"ANTHROPIC_AUTH_TOKEN")
-
-hits = []
-for dirpath, dirnames, filenames in os.walk(cwd_real, topdown=True, followlinks=False):
-    dirnames[:] = sorted(
-        d for d in dirnames
-        if d not in (".git", "node_modules")
-        and not os.path.exists(os.path.join(dirpath, d, ".git"))
-    )
-    for fn in sorted(filenames):
-        fpath = os.path.join(dirpath, fn)
-        try:
-            st = os.lstat(fpath)
-        except OSError:
-            continue
-        if not stat.S_ISREG(st.st_mode) or st.st_mtime_ns < stamp_ns:
-            continue
-        try:
-            with open(fpath, "rb") as fh:
-                cur = fh.read()
-        except OSError:
-            continue
-        now_c = collections.Counter(PAT.findall(cur))
-        if not now_c:
-            continue
-        prev_c = collections.Counter()
-        if git_real and start_head:
-            rel_git = os.path.relpath(fpath, git_real).replace(os.sep, "/")
-            if not rel_git.startswith("../"):
-                r = subprocess.run(
-                    ["git", "-C", git_real, "show", f"{start_head}:{rel_git}"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                )
-                if r.returncode == 0:
-                    prev_c = collections.Counter(PAT.findall(r.stdout))
-        added = [t.decode() for t in TOKENS if now_c[t] > prev_c[t]]
-        if added:
-            rel_cwd = os.path.relpath(fpath, cwd_real).replace(os.sep, "/")
-            hits.append(f"{rel_cwd} added {', '.join(added)}")
-
-if hits:
-    sys.stdout.write("cross-provider: " + "; ".join(hits))
-PY
-    )
+    cp_fail=$(python3 "$PLUGIN_ROOT/skills/farm-out/scripts/cross-provider-scan.py" "$CWD" "$log.stamp" "$cp_start_head" 2>/dev/null || true)
     if [ -n "$cp_fail" ]; then
       cross_provider=true
       rc=1
