@@ -119,4 +119,5 @@ prose_leg() { uv run python3 "$HERE/writing_prose_gate.py" --project "$PROJ" --s
 legcount_run prose prose_leg
 report prose "$LEG_STATUS"
 
+legcount_recap
 exit "$RC"

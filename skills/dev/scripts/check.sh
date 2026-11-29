@@ -77,6 +77,8 @@ fi
 # A run with no tests leg examined no suite, and must not read as a clean gate.
 if [ -z "$TESTCMD" ]; then
   echo "check.sh: --test-cmd is required — no tests leg ran, which is not a pass" >&2
+  legcount_recap
   exit 2
 fi
+legcount_recap
 exit "$RC"

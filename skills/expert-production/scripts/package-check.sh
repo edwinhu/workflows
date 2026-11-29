@@ -65,4 +65,5 @@ report leak "$LEG_STATUS"
 legcount_run rerun "${PC[@]}" rerun "${A[@]}"
 report rerun "$LEG_STATUS"
 
+legcount_recap
 exit "$RC"

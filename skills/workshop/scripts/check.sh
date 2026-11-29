@@ -51,4 +51,5 @@ legcount_run probe-tests legcount_cmd probe-tests "$HERE" \
 report probe-tests "$LEG_STATUS"
 fi
 
+legcount_recap
 exit "$RC"
