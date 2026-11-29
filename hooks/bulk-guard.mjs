@@ -29,6 +29,8 @@ export const OFF_MESSAGE =
   "bulk-guard: BULK_GUARD_OFF is the user's override, set in their environment before the session starts; a command may not set it.";
 
 const DOC_EXT = /\.(txt|htm|html|xml|sgml|pdf|nc)$/i;
+const DATA_EXT =
+  /\.(json|jsonl|ndjson|csv|tsv|parquet|feather|arrow|pkl|pickle|npy|npz|py|ts|js|mjs|cjs|sh|md|yaml|yml|toml|log|db|sqlite|duckdb)$/i;
 const DOC_DIR = /(^|[\/_.-])(filings|archives|edgar|raw|prospect)/i;
 const READ_VERB = /^(cat|head|tail|less|more|pdftotext|strings|bat|zcat)$/;
 const SCRIPT_VERB = /^(python3?|awk|gawk|mawk|perl)$/;
@@ -181,22 +183,157 @@ export function readerCandidates(cmd) {
 }
 
 /** A path is a document candidate by its name; size is checked separately. */
-export const looksLikeDocument = (p) => DOC_EXT.test(p) || DOC_DIR.test(p);
+// A directory name alone never makes a data/code file (.json, .parquet, .py, ...) a document.
+export const looksLikeDocument = (p) => DOC_EXT.test(p) || (DOC_DIR.test(p) && !DATA_EXT.test(p));
 
-const AGENT_CALL =
-  /(^|[\s;&|(`"'])((\S*\/)?claude\s+([^\n;|&]*\s)?(-p|--print)\b|(\S*\/)?codex\s+exec\b|(\S*\/)?gemini(\s|$|["'])|(\S*\/)?agy\s+([^\n;|&]*\s)?-p\b|(\S*\/)?(farm|farm-team|work-dispatch)\.sh\b)/;
+// Non-dispatching work-dispatch modes inspect or clean up plans without starting agents.
+const WORK_DISPATCH_READONLY =
+  /^--(print|abandon|loops|spec-hash|scaffold|stray|covers|red-summary|scored-fingerprints)$/;
+const XARGS_ARG_FLAG = /^(-[InPLdEsa]|--(max-args|max-procs|max-lines|max-chars|delimiter|eof|arg-file))$/;
+const PARALLEL_ARG_FLAG = /^(-[jPNnLICS]|--(jobs|max-args|max-procs|colsep|tagstring|results|joblog|delay|timeout|retries))$/;
+const shQuote = (w) => (/[\s"'\\;|&()`]/.test(w) ? `'${w.replace(/'/g, "'\\''")}'` : w);
+
+// Skip shell keywords, env assignments, and wrapper prefixes so only command-position words match.
+function skipPrefixes(seg, start = 0) {
+  let i = start;
+  while (i < seg.length) {
+    const w = seg[i];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || /^(sudo|env|nice|time|command|exec|do|then|else|nohup)$/.test(w)) {
+      i++;
+      continue;
+    }
+    if (w === "timeout") {
+      i++;
+      while (i < seg.length && seg[i].startsWith("-")) {
+        if (/^-[ks]$/.test(seg[i])) i++;
+        i++;
+      }
+      if (i < seg.length && /^\d/.test(seg[i])) i++;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+// Skip xargs/parallel option flags to reach the command word they invoke per item.
+function skipDriverFlags(seg, i, driver) {
+  const takesArg = driver === "xargs" ? XARGS_ARG_FLAG : PARALLEL_ARG_FLAG;
+  while (i < seg.length && seg[i].startsWith("-")) {
+    const f = seg[i++];
+    if (f === "--") break;
+    if (takesArg.test(f) && i < seg.length) i++;
+  }
+  return i;
+}
+
+// Match an agent CLI or fan-out script only when it is the command being invoked, not an argument.
+function isAgentCommand(cmdWord, args) {
+  const base = cmdWord.replace(/^.*\//, "");
+  if (base === "claude") return args.some((a) => /^(-p|--print)(=|$)/.test(a));
+  if (base === "codex") return args[0] === "exec";
+  if (base === "gemini") return true;
+  if (base === "agy") return args.some((a) => a === "-p");
+  if (base === "farm.sh") return !args.includes("--verdict");
+  if (base === "farm-team.sh") return true;
+  if (base === "work-dispatch.sh") return !args.some((a) => WORK_DISPATCH_READONLY.test(a));
+  return false;
+}
+
+// Check whether a parsed shell segment invokes an agent in command position (or via sh -c / bash script).
+function segmentHasAgentCall(seg) {
+  const i = skipPrefixes(seg);
+  if (i >= seg.length) return false;
+  const base = seg[i].replace(/^.*\//, "");
+  if (base === "xargs" || base === "parallel") {
+    const j = skipDriverFlags(seg, i + 1, base);
+    if (j >= seg.length) return false;
+    if (base === "parallel" && /\s/.test(seg[j])) return hasAgentCall(seg[j]);
+    return segmentHasAgentCall(seg.slice(j));
+  }
+  if (/^(ba|z|da|k|a)?sh$/.test(base)) {
+    let j = i + 1;
+    let isC = false;
+    while (j < seg.length && seg[j].startsWith("-")) {
+      const f = seg[j++];
+      if (f === "--") break;
+      if (/^-[a-zA-Z]*c$/.test(f)) {
+        isC = true;
+        break;
+      }
+      if (f === "-o" || f === "+o") j++;
+    }
+    if (j >= seg.length) return false;
+    return isC ? hasAgentCall(seg[j]) : isAgentCommand(seg[j], seg.slice(j + 1));
+  }
+  return isAgentCommand(seg[i], seg.slice(i + 1));
+}
+
+const hasAgentCall = (body) => shellSegments(body).some(segmentHasAgentCall);
+
+// Heredoc bodies written via cat or tee are literal text data, not executable shell loops.
+function stripDataHeredocs(cmd) {
+  const lines = cmd.split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    out.push(line);
+    const m = line.match(/(^|[^<])<<(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z0-9_.-]+))/);
+    if (!m) continue;
+    const stripTabs = m[2] === "-";
+    const delim = m[3] ?? m[4] ?? m[5];
+    const before = line.slice(0, m.index + m[1].length);
+    const after = line.slice(m.index + m[0].length);
+    const segs = shellSegments(before);
+    const cw = segs.length ? commandWord(segs[segs.length - 1]) : null;
+    const isDataWrite =
+      cw &&
+      (cw.word === "cat" || cw.word === "tee") &&
+      !/\|\s*(?:env\s+)?(?:\S*\/)?(?:(?:ba|z|da|k|a)?sh|python\d*)\b/.test(after);
+    const body = [];
+    let closed = false;
+    while (i + 1 < lines.length) {
+      i++;
+      const l = lines[i];
+      if ((stripTabs ? l.replace(/^\t+/, "") : l) === delim) {
+        closed = true;
+        out.push(l);
+        break;
+      }
+      body.push(l);
+    }
+    if (!isDataWrite || !closed) {
+      if (closed) {
+        const end = out.pop();
+        out.push(...body, end);
+      } else {
+        out.push(...body);
+      }
+    }
+  }
+  return out.join("\n");
+}
 
 /** Loop bodies of a shell command: for/while/until … do … done, xargs/parallel args, find -exec. */
 export function shellLoopBodies(cmd) {
   const bodies = [];
   for (const m of cmd.matchAll(/\b(for|while|until)\b[\s\S]*?\bdo\b([\s\S]*?)\bdone\b/g)) bodies.push(m[2]);
-  for (const m of cmd.matchAll(/\b(xargs|parallel)\b([^|;\n]*)/g)) bodies.push(" " + m[2]);
+  // Count xargs/parallel only in command position so quoted text or hyphenated tokens never trigger.
+  for (const seg of shellSegments(cmd)) {
+    const i = skipPrefixes(seg);
+    if (i >= seg.length) continue;
+    const base = seg[i].replace(/^.*\//, "");
+    if (base !== "xargs" && base !== "parallel") continue;
+    const j = skipDriverFlags(seg, i + 1, base);
+    if (j >= seg.length) continue;
+    bodies.push(base === "parallel" && /\s/.test(seg[j]) ? seg[j] : seg.slice(j).map(shQuote).join(" "));
+  }
   for (const m of cmd.matchAll(/\s-exec(dir)?\s([^;\n]*?)(\\;|\+)/g)) bodies.push(" " + m[2]);
   return bodies;
 }
 
 /** Rule 2b: a loop that starts a model agent once per item. */
-export const agentLoop = (cmd) => shellLoopBodies(cmd).some((b) => AGENT_CALL.test(b));
+export const agentLoop = (cmd) => shellLoopBodies(stripDataHeredocs(cmd)).some(hasAgentCall);
 
 // ── rule 3: model API inside a loop ─────────────────────────────────────────────────────────
 const PROVIDER =

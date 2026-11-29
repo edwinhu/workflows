@@ -27,12 +27,14 @@ ROW_COUNT_PATTERN = re.compile(
     r"""
     (?:
         (?:approximately|approx\.?|about|~|>=?|>|\bover\b)?\s*
+        (?<![\w./-])
         (\d{1,3}(?:[,_]\d{3})*|\d+(?:\.\d+)?)\s*
         ([kKmMbB])\s*
         (?:rows?|records?|trades?|observations?|obs\b|filings?|events?|entries)
     )
     |
     (?:
+        (?<![\w./-])
         (\d{1,3}(?:[,_]\d{3})*|\d+(?:\.\d+)?)\s*
         (?:million|billion|thousand)\s*
         (?:rows?|records?|trades?|observations?|obs\b|filings?|events?|entries)
@@ -44,8 +46,9 @@ ROW_COUNT_PATTERN = re.compile(
 # Size-in-bytes trigger (≥500 MB)
 SIZE_PATTERN = re.compile(
     r"""
+    (?<![\w./-])
     (\d+(?:\.\d+)?)\s*
-    (KB|MB|GB|TB)
+    (KB|MB|GB|TB)\b
     """,
     re.IGNORECASE | re.VERBOSE,
 )

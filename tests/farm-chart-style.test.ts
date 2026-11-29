@@ -79,7 +79,7 @@ function farm(rows: Record<string, unknown>[], copyFixture?: string, env: Record
   const cwd = join(root, 'cwd'); const bin = join(root, 'bin')
   mkdirSync(cwd, { recursive: true }); mkdirSync(bin, { recursive: true })
   const ran = join(root, 'ran')
-  writeFileSync(join(bin, 'claude-code'), `#!/usr/bin/env bash\n: > "${ran}"\n${copyFixture ? `mkdir -p figs && cp ${copyFixture}/* figs/\n` : ''}printf '{"type":"result","result":"done"}\\n'\n`)
+  writeFileSync(join(bin, 'claude-code'), `#!/usr/bin/env bash\n: > "${ran}"\n${copyFixture ? `mkdir -p figs && cp ${copyFixture}/* figs/\n` : ''}printf '{"type":"result","result":"${copyFixture ? 'wrote figs/' : 'done'}"}\\n'\n`)
   chmodSync(join(bin, 'claude-code'), 0o755)
   const tasks = join(root, 'tasks.json')
   writeFileSync(tasks, JSON.stringify(rows))

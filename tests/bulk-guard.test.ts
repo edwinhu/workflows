@@ -3,7 +3,7 @@ import { dirname, join } from "path";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, statSync, readdirSync, rmSync, lstatSync } from "fs";
 import { tmpdir } from "os";
 // @ts-ignore — plain ES module
-import { register, _reset, DENY_MESSAGE } from "../hooks/bulk-guard.mjs";
+import { register, _reset, DENY_MESSAGE, looksLikeDocument, agentLoop } from "../hooks/bulk-guard.mjs";
 
 setDefaultTimeout(120_000)
 
@@ -122,6 +122,22 @@ test("a path under edgar/ counts whatever its extension", async () => {
   expect((await h.call({ tool: "Read", file_path: docs[9] })).deny).toBe(DENY_MESSAGE);
 });
 
+test("a data or code file under edgar/ is not counted", async () => {
+  const h = harness();
+  const data = filings(12, 50_000, "json", "edgar");
+  for (const p of data) expect((await h.call({ tool: "Read", file_path: p })).deny).toBeUndefined();
+});
+
+test("looksLikeDocument: DOC_DIR exempts only DATA_EXT", () => {
+  expect(looksLikeDocument(".work/1124-slc-edgar-fill/raw.json")).toBe(false);
+  expect(looksLikeDocument("data/raw/panel.parquet")).toBe(false);
+  expect(looksLikeDocument("edgar/0000950123-24-001234")).toBe(true);
+  expect(looksLikeDocument("edgar/0000950123-24-001234.dat")).toBe(true);
+  expect(looksLikeDocument("filings/x.txt")).toBe(true);
+  expect(looksLikeDocument("sec_filings/*")).toBe(true);
+  expect(looksLikeDocument("notes/raw.htm")).toBe(true);
+});
+
 test("cat, sed -n, head, pdftotext and python one-liners count; relative paths resolve", async () => {
   const h = harness();
   const d = filings(12);
@@ -227,6 +243,86 @@ test("per-item agent loops are denied; single agent calls are not", async () => 
     `for s in a b; do echo gemini-vertex $s; done`,
   ])
     expect((await h.call({ tool: "Bash", command: c })).deny).toBeUndefined();
+});
+
+test("agentLoop: non-dispatching farm/work-dispatch modes and cat/tee heredoc prose are allowed", () => {
+  // (a) farm.sh --verdict only records a label, never dispatches an agent
+  expect(
+    agentLoop(
+      `for i in 0 1 2 3; do bash ~/.claude/skills/workflows/skills/farm-out/scripts/farm.sh --verdict 20261122T020140Z-3324121-1ba2bedb-$i correct "rows complete" 2>&1 | tail -1; done`,
+    ),
+  ).toBe(false);
+  expect(
+    agentLoop(
+      `grep -o 'ROW x [^ ]*' log | awk '{print $3}' | xargs -I{} bash ~/.claude/skills/workflows/skills/farm-out/scripts/farm.sh --verdict {} correct "ok"`,
+    ),
+  ).toBe(false);
+  // work-dispatch.sh non-dispatching / read-only modes
+  for (const flag of [
+    "--print",
+    "--abandon",
+    "--loops",
+    "--spec-hash",
+    "--scaffold",
+    "--stray",
+    "--covers",
+    "--red-summary",
+    "--scored-fingerprints",
+  ]) {
+    expect(agentLoop(`for p in a.md b.md; do bash work-dispatch.sh ${flag} "$p"; done`)).toBe(false);
+  }
+  // (b) cat/tee heredoc bodies are literal text, not shell loops
+  expect(
+    agentLoop(
+      `cat > ~/.claude/projects/x/memory/delegate-parallel-jobs.md <<'EOF'\nRemember: for each job do X then done, and gemini is default.\nEOF`,
+    ),
+  ).toBe(false);
+  expect(
+    agentLoop(
+      `cat > scratchpad/e20.prompt.txt <<'EOF'\nExample loop:\nfor f in filings/*.txt; do claude -p "extract $f"; done\nEOF`,
+    ),
+  ).toBe(false);
+  expect(
+    agentLoop(
+      `tee notes.md <<'EOF'\nfor f in filings/*.txt; do claude -p "extract $f"; done\nEOF`,
+    ),
+  ).toBe(false);
+
+  // Real per-item agent loops stay denied
+  expect(agentLoop(`for f in filings/*.txt; do claude -p "extract $f"; done`)).toBe(true);
+  expect(agentLoop(`ls | xargs -I{} bash farm.sh --tasks {}.json`)).toBe(true);
+  expect(
+    agentLoop(`bash <<'EOF'\nfor f in filings/*.txt; do claude -p "extract $f"; done\nEOF`),
+  ).toBe(true);
+  expect(agentLoop(`for r in a b; do bash work-dispatch.sh --dispatch $r; done`)).toBe(true);
+});
+
+test("agentLoop: xargs/parallel and agent words count only in command position", () => {
+  // (c) "parallel" inside a quoted echo and hyphenated token is not a loop driver
+  expect(
+    agentLoop(
+      `grep -q delegate-parallel-jobs ~/.claude/x/MEMORY.md || echo "- [Delegate parallel jobs](delegate-parallel-jobs.md) — no-browser jobs go to farm.sh rows or spawned sessions in parallel, not serially here" >> ~/.claude/x/MEMORY.md`,
+    ),
+  ).toBe(false);
+  // (d) directory argument ending in /gemini is not an agent call
+  expect(
+    agentLoop(
+      `cd /home/eh/projects/nevada/data; for t in tx nv2611; do echo "== $t"; ls raw/events_$t | head -20; ls interim/events_$t/gemini 2>&1 | head; done`,
+    ),
+  ).toBe(false);
+  // agent words as arguments to other commands inside a loop are not agent calls
+  expect(agentLoop(`for f in a b; do grep -n claude $f; done`)).toBe(false);
+  expect(agentLoop(`for f in a b; do cat farm.sh; done`)).toBe(false);
+  expect(agentLoop(`for f in a b; do grep claude -p "$f"; done`)).toBe(false);
+
+  // Real agent calls in command position (and xargs/parallel/find -exec/bash -c) stay denied
+  expect(agentLoop(`for f in a b; do claude -p "x $f"; done`)).toBe(true);
+  expect(agentLoop(`ls *.json | xargs -I{} bash farm.sh --tasks {}`)).toBe(true);
+  expect(agentLoop(`ls | parallel gemini -p {}`)).toBe(true);
+  expect(agentLoop(`for f in a b; do timeout 60 claude -p x; done`)).toBe(true);
+  expect(agentLoop(`for f in a b; do FOO=1 /usr/local/bin/gemini -p x; done`)).toBe(true);
+  expect(agentLoop(`find . -name '*.md' -exec claude -p {} \\;`)).toBe(true);
+  expect(agentLoop(`for f in a b; do bash -c "claude -p $f"; done`)).toBe(true);
 });
 
 const LOOP_PY = `import anthropic, glob

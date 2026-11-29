@@ -24,8 +24,9 @@
 # mechanical checks always judge the whole deliverable.
 #
 # Proven red survives FULL round >= 2 only for the same command: fixed code cannot reproduce RED.
-# Unchanged spec + planFindings refuses with exit 3 unless a failure is routed to a task; then the
-# plan items are reported and carried as carriedFindings and the round proceeds. All-plan routing after an amendment permits
+# Unchanged spec + planFindings refuses with exit 3 unless a failure is routed to a task and no
+# plan-routed item is a mechanical check; then the plan items are reported and carried as carriedFindings
+# and the round proceeds. All-plan routing after an amendment permits
 # onlyTasks: [] only when every task is carried. taskFixes delivers routed items to their implementers.
 #
 # From round 2, carriedFindings holds the previous verdict's blocking survivors, with evidenced
@@ -420,13 +421,15 @@ if [ "$OLD_HASH" = "$NEW_HASH" ]; then
 fi
 
 # Plan-owned findings cannot close under the same spec, but they block only a round with nothing else
-# to do. A failure the lens routed to a TASK closes by re-running that task, so plan-routed items beside
-# it are reported and carried — they gate the next verdict and reach human review through
-# carriedFindings — never a reason to withhold the task's fix. Otherwise refused before any mutation.
+# to do — except mechanical checks routed to the plan, which fail every round until the plan changes
+# them (refused even alongside task-routed failures unless --no-lint). A failure the lens routed to a
+# TASK closes by re-running that task, so non-mechanical plan-routed items beside it are reported and
+# carried — they gate the next verdict and reach human review through carriedFindings — never a reason
+# to withhold the task's fix. Otherwise refused before any mutation.
 if [ "$DISPATCH" = "--dispatch" ] && [ "$HASH_CHANGED" = 0 ] \
    && [ -n "$PREV_RESULT" ] && [ -f "$PREV_RESULT" ]; then
-  PLAN_ROUTED=$(python3 - "$PREV_RESULT" "$STAGE" <<'PY'
-import hashlib, json, sys
+  PLAN_ROUTED=$(python3 - "$PREV_RESULT" "$STAGE" "$LINT" <<'PY'
+import hashlib, json, re, sys
 try:
     with open(sys.argv[1]) as fh: r = json.load(fh)
 except (OSError, json.JSONDecodeError):
@@ -434,6 +437,7 @@ except (OSError, json.JSONDecodeError):
 items = r.get("planFindings")
 if not isinstance(items, list) or not items:
     raise SystemExit(0)
+lint_enabled = sys.argv[3] == "1"
 with open(sys.argv[2]) as fh:
     stage = json.load(fh)
 task_ids = {t.get("id") for t in stage.get("tasks") or [] if isinstance(t, dict)}
@@ -441,17 +445,34 @@ def owner(x):
     return x["ownerTask"].strip() if isinstance(x, dict) and isinstance(x.get("ownerTask"), str) else ""
 blocking = [f for f in r.get("findings") or [] if isinstance(f, dict) and f.get("severity") in ("critical", "major")]
 to_task = [x for x in list(r.get("routes") or []) + blocking if owner(x) in task_ids]
+MECH_RE = re.compile(r"^(plan:)?mechanical:([^\s(),;:`—–]+)")
+mech_items = []
 paths, lines = [], []
 for x in items:
     if not isinstance(x, dict):
+        raw = str(x)
         lines.append(f"  - {x}")
-        continue
-    what = x.get("title") or x.get("failure") or x.get("id") or "(unlabelled item)"
-    where = x.get("file") or ""
-    if where:
-        paths.append(str(where))
-    lines.append(f"  - {what}" + (f" [{where}]" if where else " (names no file)"))
+    else:
+        raw = str(x.get("failure") or x.get("title") or x.get("id") or "")
+        what = x.get("title") or x.get("failure") or x.get("id") or "(unlabelled item)"
+        where = x.get("file") or ""
+        if where:
+            paths.append(str(where))
+        lines.append(f"  - {what}" + (f" [{where}]" if where else " (names no file)"))
+    for part in re.split(r"\s+/\s+", raw.strip()):
+        m = MECH_RE.match(part.strip())
+        if m:
+            prefix = "plan:mechanical" if m.group(1) else "mechanical"
+            disp = f"{prefix}:{m.group(2)}"
+            if disp not in mech_items:
+                mech_items.append(disp)
 if to_task:
+    if lint_enabled and mech_items:
+        print("refuse_mech")
+        print(len(mech_items))
+        for disp in mech_items:
+            print(f"  - {disp}: a mechanical check routed to the plan fails every round until the plan changes it — amend the check (or route it to a task) and re-hash")
+        raise SystemExit(0)
     # Route-shaped items ({failure, cause, fix}) become carried claims. A blocking finding the plan
     # owns is already in the carry derived from `findings` above.
     carried = list(stage.get("carriedFindings") or [])
@@ -494,6 +515,18 @@ PY
 ) || die "cannot read the previous verdict's plan-routed items"
   case "${PLAN_ROUTED%%$'\n'*}" in
     report) printf '%s\n' "$PLAN_ROUTED" | tail -n +2 ;;
+    refuse_mech)
+      rm -f "$STAGE"
+      {
+        printf '\nBLOCKED: %s mechanical item(s) in %s are routed to the PLAN, and the spec hash is unchanged.\n' \
+          "$(printf '%s\n' "$PLAN_ROUTED" | sed -n 2p)" "$PREV_RESULT"
+        printf 'Nothing dispatched; the run stays armed. Nothing was spent: args.json is unchanged, the\n'
+        printf 'counters above were NOT written, result.json is unrotated.\n'
+        printf '%s\n' "$(printf '%s\n' "$PLAN_ROUTED" | tail -n +3)"
+        printf 'Override (records nothing, gates nothing): work-redispatch.sh %s %s --dispatch --no-lint\n' \
+          "$PLAN_ABS" "$ARGS_ABS"
+      } >&2
+      exit 3 ;;
     refuse)
       rm -f "$STAGE"
       {
@@ -504,6 +537,322 @@ PY
         printf '%s\n' "$(printf '%s\n' "$PLAN_ROUTED" | tail -n +3)"
         printf 'No task can close these: re-dispatching the same brief re-derives the same gap, and FULL\n'
         printf 'would re-probe red commands the last round already fixed. Amend, then run this command again.\n'
+      } >&2
+      exit 3 ;;
+  esac
+elif [ "$DISPATCH" = "--dispatch" ] && [ "$HASH_CHANGED" = 1 ] && [ "$LINT" = 1 ] \
+   && [ -n "$PREV_RESULT" ] && [ -f "$PREV_RESULT" ]; then
+  PLAN_ADDRESSED=$(python3 - "$PREV_RESULT" "$STAGE" "$ARGS_ABS" "$OLD_HASH" "$RUN_DIR" <<'PY'
+import json, os, re, sys
+
+prev_path, stage_path, prior_args_path, old_hash, run_dir = sys.argv[1:6]
+try:
+    with open(prev_path) as fh:
+        r = json.load(fh)
+except (OSError, json.JSONDecodeError):
+    raise SystemExit(0)
+if not isinstance(r, dict):
+    raise SystemExit(0)
+items = r.get("planFindings")
+if not isinstance(items, list) or not items:
+    raise SystemExit(0)
+
+# Reuse the same prior-spec lookup as spec-diff selection: archived plan-<oldhash12>.md
+# work:dispatch block first, else prior args.json. Unreadable prior spec skips this check.
+prior_spec = None
+archived = os.path.join(run_dir, f"plan-{old_hash[:12]}.md") if old_hash and old_hash != "(absent)" else ""
+if archived and os.path.exists(archived):
+    try:
+        m = re.search(r"<!--\s*work:dispatch\s*(.*?)-->", open(archived).read(), re.S)
+        if not m:
+            raise ValueError("missing work:dispatch block")
+        blk = json.loads(m.group(1))
+        prior_spec = blk["args"] if isinstance(blk, dict) and isinstance(blk.get("args"), dict) else blk
+    except (OSError, ValueError):
+        raise SystemExit(0)
+else:
+    try:
+        with open(prior_args_path) as fh:
+            prior_spec = json.load(fh)
+    except (OSError, ValueError):
+        raise SystemExit(0)
+
+if not isinstance(prior_spec, dict):
+    raise SystemExit(0)
+
+with open(stage_path) as fh:
+    curr_spec = json.load(fh)
+
+def canon(v):
+    return json.dumps(v, sort_keys=True, separators=(",", ":"))
+
+prior_tasks = {t["id"]: t for t in (prior_spec.get("tasks") or []) if isinstance(t, dict) and isinstance(t.get("id"), str)}
+curr_tasks = {t["id"]: t for t in (curr_spec.get("tasks") or []) if isinstance(t, dict) and isinstance(t.get("id"), str)}
+prior_mechs = [m for m in (prior_spec.get("mechanicalChecks") or []) if isinstance(m, dict)]
+curr_mechs = [m for m in (curr_spec.get("mechanicalChecks") or []) if isinstance(m, dict)]
+project_dir = str(curr_spec.get("projectDir") or prior_spec.get("projectDir") or "").strip()
+
+try:
+    prev_mtime = os.path.getmtime(prev_path)
+except OSError:
+    prev_mtime = None
+
+# Mirrors work-checks.sh / work-stage.mjs `covers`: exact, directory prefix, or glob (* / **).
+def norm_path(p):
+    return re.sub(r"/+$", "", re.sub(r"^\./", "", str(p or "").strip()))
+
+def glob_re(g):
+    parts = ["[^/]*".join(re.escape(x) for x in seg.split("*")) for seg in norm_path(g).split("**")]
+    return re.compile("^" + ".*".join(parts) + "(/.*)?$")
+
+def covers(writable, f):
+    nf = norm_path(f)
+    if not nf:
+        return False
+    for w in (writable or []):
+        if not isinstance(w, str):
+            continue
+        nw = norm_path(w)
+        if not nw:
+            continue
+        if "*" in nw:
+            if glob_re(nw).match(nf):
+                return True
+        elif nf == nw or nf.startswith(nw + "/"):
+            return True
+    return False
+
+def resolve_file(p):
+    if os.path.isabs(p):
+        return p
+    return os.path.join(project_dir, p) if project_dir else ""
+
+def to_repo_rel(p):
+    if os.path.isabs(p) and project_dir:
+        try:
+            rel = os.path.relpath(p, project_dir)
+            if not rel.startswith(".."):
+                return norm_path(rel)
+        except ValueError:
+            pass
+    return norm_path(p)
+
+PATH_SLASH_RE = re.compile(r"^[A-Za-z0-9_.*@~/-]+/[A-Za-z0-9_.*@~/-]+$")
+PATH_EXT_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z][A-Za-z0-9]{0,9}$")
+
+def extract_paths(text, skip_dirs=False):
+    out, seen = [], set()
+    for raw_tok in re.split(r"[\s()\[\]\"'`,;]+", str(text or "")):
+        tok = raw_tok.strip("()[]\"'`,;").rstrip(".:")
+        if not tok:
+            continue
+        if tok.startswith("suite:"):
+            tok = tok[len("suite:"):]
+        tok = re.sub(r":\d+(?::\d+)?$", "", tok)
+        if not tok or tok.startswith("-") or "://" in tok or ":" in tok:
+            continue
+        nt = norm_path(tok)
+        if not nt or nt in (".", ".."):
+            continue
+        if not (PATH_SLASH_RE.match(nt) or PATH_EXT_RE.match(nt)):
+            continue
+        if skip_dirs:
+            full = resolve_file(nt)
+            if full and os.path.isdir(full):
+                continue
+        if nt not in seen:
+            seen.add(nt)
+            out.append(nt)
+    return out
+
+changed_or_added_tasks = [
+    t for tid, t in curr_tasks.items()
+    if tid not in prior_tasks or canon(prior_tasks[tid]) != canon(t)
+]
+
+def spec_cmd_paths(tokens):
+    cmds = []
+    for kind, target, _ in tokens:
+        if kind == "red":
+            t = curr_tasks.get(target) or prior_tasks.get(target) or {}
+            if t.get("redCommand"):
+                cmds.append(str(t["redCommand"]))
+        elif kind == "acceptance":
+            t = curr_tasks.get(target) or prior_tasks.get(target) or {}
+            if t.get("acceptanceCmd"):
+                cmds.append(str(t["acceptanceCmd"]))
+        elif kind == "mechanical":
+            ms = [m for m in curr_mechs if m.get("name") == target] or [m for m in prior_mechs if m.get("name") == target]
+            for m in ms:
+                if m.get("cmd"):
+                    cmds.append(str(m["cmd"]))
+    out, seen = [], set()
+    for cmd in cmds:
+        for p in extract_paths(cmd, skip_dirs=True):
+            if p not in seen:
+                seen.add(p)
+                out.append(p)
+    return out
+
+TOKEN_RE = re.compile(
+    r"^(?:(plan:)?mechanical:([^\s(),;:`—–]+)"
+    r"|(red|acceptance|implement|verify|task):([^\s(),;:`—–/]+)"
+    r"|(suite):([^\s(),;:`—–]+))"
+)
+
+def parse_tokens(raw_text):
+    tokens = []
+    for i, part in enumerate(re.split(r"\s+/\s+", raw_text.strip())):
+        m = TOKEN_RE.match(part.strip())
+        if not m:
+            if i == 0:
+                break
+            continue
+        if m.group(2) is not None:
+            prefix = "plan:mechanical" if m.group(1) else "mechanical"
+            tokens.append(("mechanical", m.group(2), f"{prefix}:{m.group(2)}"))
+        elif m.group(3) is not None:
+            tokens.append((m.group(3), m.group(4), f"{m.group(3)}:{m.group(4)}"))
+        elif m.group(5) is not None:
+            tokens.append(("suite", m.group(6), f"suite:{m.group(6)}"))
+    return tokens
+
+def is_addressed(kind, target, raw_text):
+    if kind == "mechanical":
+        p = [m for m in prior_mechs if m.get("name") == target]
+        c = [m for m in curr_mechs if m.get("name") == target]
+        return canon(p) != canon(c), f"mechanicalChecks[{target}]"
+    if kind == "red":
+        pt, ct = prior_tasks.get(target), curr_tasks.get(target)
+        if (pt is None) != (ct is None):
+            return True, f"{target}.redCommand/redDisposition"
+        if pt is None:
+            return False, f"{target}.redCommand/redDisposition"
+        changed = (canon(pt.get("redCommand")) != canon(ct.get("redCommand"))
+                   or canon(pt.get("redDisposition")) != canon(ct.get("redDisposition")))
+        return changed, f"{target}.redCommand/redDisposition"
+    if kind == "acceptance":
+        pt, ct = prior_tasks.get(target), curr_tasks.get(target)
+        if (pt is None) != (ct is None):
+            return True, f"{target}.acceptance/acceptanceCmd"
+        if pt is None:
+            return False, f"{target}.acceptance/acceptanceCmd"
+        changed = (canon(pt.get("acceptance")) != canon(ct.get("acceptance"))
+                   or canon(pt.get("acceptanceCmd")) != canon(ct.get("acceptanceCmd")))
+        return changed, f"{target}.acceptance/acceptanceCmd"
+    if kind in ("implement", "verify", "task"):
+        pt, ct = prior_tasks.get(target), curr_tasks.get(target)
+        return canon(pt) != canon(ct), f"tasks[{target}]"
+    if kind == "suite":
+        np = norm_path(target)
+        if canon(prior_spec.get("redSuite")) != canon(curr_spec.get("redSuite")):
+            return True, f"redSuite/redCommand/owning task for {target}"
+        all_ids = set(prior_tasks) | set(curr_tasks)
+        for tid in all_ids:
+            pr = str((prior_tasks.get(tid) or {}).get("redCommand") or "")
+            cr = str((curr_tasks.get(tid) or {}).get("redCommand") or "")
+            if (np in pr or np in cr or target in pr or target in cr) and pr != cr:
+                return True, f"redSuite/redCommand/owning task for {target}"
+        owners = set()
+        om = re.search(r"\bowner\s+([A-Za-z0-9_.-]+)", raw_text)
+        if om and om.group(1) in all_ids:
+            owners.add(om.group(1))
+        for tid in all_ids:
+            for t in (prior_tasks.get(tid), curr_tasks.get(tid)):
+                if not t:
+                    continue
+                if covers(t.get("writablePaths"), target):
+                    owners.add(tid)
+                rc = str(t.get("redCommand") or "")
+                if np in rc or target in rc:
+                    owners.add(tid)
+        for tid in owners:
+            if canon(prior_tasks.get(tid)) != canon(curr_tasks.get(tid)):
+                return True, f"redSuite/redCommand/owning task for {target}"
+        return False, f"redSuite/redCommand/owning task for {target}"
+    return True, ""
+
+unaddressed = []
+seen_unaddressed = set()
+not_checked = []
+prev_label = os.path.basename(prev_path)
+
+for x in items:
+    if isinstance(x, dict):
+        raw = str(x.get("failure") or x.get("title") or x.get("id") or "")
+    else:
+        raw = str(x)
+    tokens = parse_tokens(raw)
+    if not tokens:
+        label = raw.strip() or "(unlabelled item)"
+        if label not in not_checked:
+            not_checked.append(label)
+        continue
+    results = [(kind, target, disp, *is_addressed(kind, target, raw)) for kind, target, disp in tokens]
+    if any(ok for _, _, _, ok, _ in results):
+        continue
+    cited_paths = extract_paths(raw)
+    if isinstance(x, dict) and isinstance(x.get("file"), str) and x["file"].strip():
+        fp = norm_path(re.sub(r":\d+(?::\d+)?$", "", x["file"].strip()))
+        if fp and fp not in cited_paths:
+            cited_paths.append(fp)
+    if any(covers(t.get("writablePaths"), to_repo_rel(p)) for p in cited_paths for t in changed_or_added_tasks):
+        continue
+    cmd_paths = spec_cmd_paths(tokens)
+    mtime_paths = list(dict.fromkeys(cited_paths + cmd_paths))
+    if prev_mtime is not None:
+        edited = False
+        for p in mtime_paths:
+            full = resolve_file(p)
+            if full and os.path.isfile(full):
+                try:
+                    if os.path.getmtime(full) > prev_mtime:
+                        edited = True
+                        break
+                except OSError:
+                    pass
+        if edited:
+            continue
+    kind, target, disp, _, field = results[0]
+    key = (kind, target)
+    if key in seen_unaddressed:
+        continue
+    seen_unaddressed.add(key)
+    cited_str = ", ".join(cited_paths) if cited_paths else "(none)"
+    paths_str = ", ".join(mtime_paths) if mtime_paths else "(none)"
+    unaddressed.append(
+        f"  - {disp}: the plan changed but {field} did not, "
+        f"no task covering {cited_str} was added or changed, "
+        f"and none of {paths_str} changed since {prev_label} "
+        f"— amend one of them or route the item elsewhere"
+    )
+
+if unaddressed:
+    print("refuse")
+    print(len(unaddressed))
+    print("\n".join(unaddressed))
+    if not_checked:
+        print("  not checked (unmapped item kind): " + "; ".join(not_checked))
+    raise SystemExit(0)
+
+if not_checked:
+    print("note")
+    print("plan:     not checked (unmapped item kind): " + "; ".join(not_checked))
+PY
+) || die "cannot check whether the amended plan addressed plan-routed items"
+  case "${PLAN_ADDRESSED%%$'\n'*}" in
+    note) printf '%s\n' "$PLAN_ADDRESSED" | tail -n +2 ;;
+    refuse)
+      rm -f "$STAGE"
+      {
+        printf '\nBLOCKED: %s item(s) in %s are routed to the PLAN, and the amended plan did not address them.\n' \
+          "$(printf '%s\n' "$PLAN_ADDRESSED" | sed -n 2p)" "$PREV_RESULT"
+        printf 'Nothing dispatched; the run stays armed. Nothing was spent: args.json is unchanged, the\n'
+        printf 'counters above were NOT written, result.json is unrotated.\n'
+        printf '%s\n' "$(printf '%s\n' "$PLAN_ADDRESSED" | tail -n +3)"
+        printf 'Amend the named field(s), add/update a task covering a cited path, edit a cited/command file, or route each item elsewhere, then run this command again.\n'
+        printf 'Override (records nothing, gates nothing): work-redispatch.sh %s %s --dispatch --no-lint\n' \
+          "$PLAN_ABS" "$ARGS_ABS"
       } >&2
       exit 3 ;;
   esac
