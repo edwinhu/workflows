@@ -54,6 +54,20 @@ group- or world-writable, because a planted `base.md` would flow into the plan.
 | `local` | none: the plan is reviewed in the terminal |
 | `claude-docs` | the main thread's Claude Docs connector. It creates the doc from `render-plan`'s output and exports markdown right after creation (`set-base`) and again for `pull-plan`. Comments go through `doc-marks --claude-docs`. No script can reach it, so `doc_surface_remote.py --surface claude-docs` exits 2 |
 | `google-docs` | `doc-surface push/pull/comments`: `gws` with the token from `ortie -a google token show`. It uploads markdown converted to a Google Doc, exports `text/markdown`, and takes the first version from the revision list |
-| `m365` | `doc-surface push/pull/comments` over Microsoft Graph with the `ortie -a msgraph` token. pandoc turns md into docx, which is uploaded to `/me/drive/root:/Claude Reviews/<title>.docx`, and an edit link comes from `createLink`. It downloads `/content` or the oldest `/versions` entry and turns docx back into markdown. `probe` checks the Files scope first |
+| `m365` | `doc-surface push/pull/comments` over Microsoft Graph with the `ortie -a msgraph` token. pandoc turns md into docx, which is uploaded to `/me/drive/root:/Claude Reviews/<title>.docx`; push returns the item's own `webUrl` unless `--share organization` asks `createLink` for an org edit link. It downloads `/content` or the oldest `/versions` entry and turns docx back into markdown. `probe` checks the Files scope first |
 
 Exit codes: 0 done, 1 refused (the plan untouched), 2 usage (including a plan with no dispatch block).
+
+## Secrets, sharing and verdicts
+
+- **Token on stdin.** Every curl call reads its `Authorization: Bearer` header from stdin (`-H @-`),
+  never argv, where `ps` shows it to any process on the machine; an upload is `-T <file>`, so stdin
+  stays free.
+- **Owner-only sharing.** m365 `push` creates no link and returns the item's own `webUrl`, which only
+  the owner opens; `--share organization` opts in to an org-wide edit link.
+- **Owner-only verdicts.** `human-review-gate.sh --surface` counts APPROVE/REJECT only from a mark with
+  `authorMe: true` or an author named with `--reviewer`; anyone else's is an ordinary comment. Claude's
+  own Claude Docs comments read as self too, which holds because Claude never writes a verdict.
+- **Token-safe unescaping.** `pull-plan` drops a `\X` escape from a carried line only when the
+  unescaped whitespace-delimited word already appears in the rendered prose, so `HEAD\_FILES` becomes
+  the plan's `HEAD_FILES` and a reviewer's new `\*x\*` stays escaped.

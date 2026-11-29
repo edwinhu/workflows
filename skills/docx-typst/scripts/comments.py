@@ -15,9 +15,12 @@ backend will drift, so both are normalized to ONE schema and the tests assert th
 key sets are equal:
 
     {"source", "file", "comments": [
-        {"id", "author", "created", "modified", "text", "quoted", "resolved",
-         "replies": [{"id", "author", "created", "modified", "text"}]}
+        {"id", "author", "me", "created", "modified", "text", "quoted", "resolved",
+         "replies": [{"id", "author", "me", "created", "modified", "text"}]}
     ]}
+
+`me` is Drive's `author.me`: true when the account reading the comments wrote it. A docx
+`w:author` is only a display name, so there `me` is null (unknown), never a guess.
 
 `quoted` is the load-bearing field: a comment without the text it points at cannot be
 acted on. In a docx that text is not stored with the comment — it is delimited in
@@ -57,8 +60,8 @@ W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 W15 = "http://schemas.microsoft.com/office/word/2012/wordml"
 
-COMMENT_KEYS = ["id", "author", "created", "modified", "text", "quoted", "resolved", "replies"]
-REPLY_KEYS = ["id", "author", "created", "modified", "text"]
+COMMENT_KEYS = ["id", "author", "me", "created", "modified", "text", "quoted", "resolved", "replies"]
+REPLY_KEYS = ["id", "author", "me", "created", "modified", "text"]
 TOP_KEYS = ["source", "file", "comments"]
 
 
@@ -138,6 +141,7 @@ def from_docx(path: Path) -> dict:
         by_id[cid] = {
             "id": cid,
             "author": c.get(f"{{{W}}}author") or "",
+            "me": None,
             "created": c.get(f"{{{W}}}date"),
             "modified": None,
             "text": _para_text(c),
@@ -177,10 +181,17 @@ def from_docx(path: Path) -> dict:
     return {"source": "docx", "file": str(path), "comments": top}
 
 
+def _drive_me(item: dict):
+    """Drive's `author.me`; anything but a boolean is unknown (None), never read as true."""
+    me = (item.get("author") or {}).get("me")
+    return me if isinstance(me, bool) else None
+
+
 def _drive_comment(c: dict) -> dict:
     return {
         "id": c.get("id") or "",
         "author": (c.get("author") or {}).get("displayName") or "",
+        "me": _drive_me(c),
         "created": c.get("createdTime"),
         "modified": c.get("modifiedTime"),
         "text": c.get("content") or "",
@@ -190,6 +201,7 @@ def _drive_comment(c: dict) -> dict:
             {
                 "id": r.get("id") or "",
                 "author": (r.get("author") or {}).get("displayName") or "",
+                "me": _drive_me(r),
                 "created": r.get("createdTime"),
                 "modified": r.get("modifiedTime"),
                 "text": r.get("content") or "",

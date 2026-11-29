@@ -34,7 +34,7 @@ An invalid value exits 2 naming the file and the key: fix it there, never guess 
 | prints / exit | meaning | next |
 |---|---|---|
 | `unchanged`, 0 | the doc equals its first export | nothing to apply |
-| `applied`, 0 | only the reviewer's edits reached the plan, merged three-way when the plan moved too; a line nobody edited stays byte-identical, whatever the exporter did to it | read the plan's diff before ExitPlanMode; an edited line arrives as the exporter wrote it (`HEAD\_FILES`), so tidy it in the plan |
+| `applied`, 0 | only the reviewer's edits reached the plan, merged three-way when the plan moved too; a line nobody edited stays byte-identical, whatever the exporter did to it | read the plan's diff before ExitPlanMode; an exporter escape on a token the plan already has (`HEAD\_FILES`) comes back unescaped, one the reviewer typed stays |
 | 1, the Tasks section differs | the reviewer edited the generated task table | undo it in the doc and pull again; a task changes in the dispatch block |
 | 1, conflict(s) | the plan and the doc changed the same lines | stop; show the user `merged.md` from the work dir; resolve in the plan, then pull again |
 | 1, would change the frontmatter or the block | the doc's prose reaches into them | edit the plan by hand |
@@ -84,8 +84,11 @@ doc-surface probe --surface m365    # 0: the msgraph grant reads /me/drive; 4: i
 
 Exit 4 stops the step before anything is pushed: show the user the message, which names the consent to
 grant. On 0, run the google-docs block with `--surface m365`. `push` needs `pandoc`: it uploads
-`Claude Reviews/<title>.docx` to the user's OneDrive and prints an organization edit link; `pull`
-turns a version of that docx back into markdown, and `comments` reads the latest docx's comments.
+`Claude Reviews/<title>.docx` to the user's OneDrive and prints the file's own `webUrl`, which only
+its owner can open. Nothing is shared by default; `--share organization` opts in to an organization
+edit link, for a reviewer other than the user. `pull` turns a version of that docx back into
+markdown, and `comments` reads the latest docx's comments, setting each mark's `authorMe` by
+comparing its author with Graph `/me`'s `displayName`.
 
 ## Phase 5 — a doc review verdict
 
@@ -99,10 +102,15 @@ M=$(mktemp "${TMPDIR:-/tmp}/doc-marks.XXXXXX")
 doc-surface comments --surface <google-docs|m365> --doc <docId> > "$M"
 doc-marks --claude-docs <export>.json > "$M"     # claude-docs; exit 1 (NO MARKS) still writes the JSON
 bash ${CLAUDE_PLUGIN_ROOT}/skills/work/scripts/human-review-gate.sh --surface <surface> --marks "$M"
+#   add --reviewer "<author name>" (repeatable) only for someone else whose verdict should count
 ```
 
-The gate launches no TUI. It reads every unresolved mark plus every mark whose text carries a verdict
-word, resolved or not: `REJECT` is rejected; `APPROVE`, `APPROVED` or `LGTM` is approved; any other
-open mark is findings; nothing open is unreviewed. The words are whole upper-case tokens, so tell the
-reviewer to type one. A missing or malformed marks file exits 2. Code diffs never come here: they stay
-on tuicr.
+The gate launches no TUI. A mark votes only when it has `authorMe: true` (Drive's `author.me`,
+Claude Docs' `actor.self`, m365's match with `/me`) or its `author` is named with `--reviewer`; a
+mark whose `authorMe` is null votes only through `--reviewer`. The gate reads every unresolved mark
+plus every voting mark whose text carries a verdict word, resolved or not: `REJECT` is rejected;
+`APPROVE`, `APPROVED` or `LGTM` is approved; any other open mark, including anyone else's verdict
+word, is findings; nothing open is unreviewed. The words are whole upper-case tokens, so tell the
+reviewer to type one. On Claude Docs a comment Claude posts through the connector also reads as the
+user's, so Claude never writes a verdict word. A missing or malformed marks file exits 2. Code diffs
+never come here: they stay on tuicr.

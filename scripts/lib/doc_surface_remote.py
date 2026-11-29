@@ -2,20 +2,24 @@
 """Remote transports for doc surfaces: push a plan's markdown to a reviewable doc, pull a version of it
 back as markdown, read its comments as doc-marks JSON.
 
-    doc_surface_remote.py push --surface google-docs|m365 --title T [FILE|-]   -> {"docId", "url"}
+    doc_surface_remote.py push --surface google-docs|m365 --title T [--share none|organization] [FILE|-]
+                                                                              -> {"docId", "url"}
     doc_surface_remote.py pull --surface S --doc ID [--version first|latest]  -> markdown on stdout
     doc_surface_remote.py comments --surface S --doc ID                       -> doc-marks JSON
     doc_surface_remote.py probe --surface m365                                -> exit 0, or 4 without Files consent
 
 google-docs: the `gws` CLI, its token brokered by `ortie -a google token show` into
 GOOGLE_WORKSPACE_CLI_TOKEN. The markdown is uploaded converting to a Google Doc; a version is the doc
-exported as text/markdown (`first` = the oldest revision's markdown export link).
+exported as text/markdown (`first` = the oldest revision's markdown export link). --share is ignored.
 m365: Microsoft Graph through curl with `ortie -a msgraph token show`. pandoc turns the markdown into a
-docx uploaded to /me/drive/root:/Claude Reviews/<title>.docx:/content and shared with an organization
-edit link; a version is that docx (`latest` = /content, `first` = the oldest of /versions) through pandoc
-back to markdown.
+docx uploaded to /me/drive/root:/Claude Reviews/<title>.docx:/content. By default nothing is shared and the
+url is the item's own webUrl, which only its owner opens; `--share organization` adds an organization edit
+link and returns that. A version is that docx (`latest` = /content, `first` = the oldest of /versions)
+through pandoc back to markdown.
+Every curl call gets its bearer token on stdin (`-H @-`), never argv, where `ps` would show it.
 Comments come from doc_marks.py's readers over skills/docx-typst/scripts/comments.py: Drive comments for
-google-docs, the downloaded docx for m365.
+google-docs, the downloaded docx for m365, whose `authorMe` compares each w:author with Graph /me's
+displayName.
 claude-docs has no transport here: the main thread's Claude Docs connector is it (exit 2).
 
 Every external program runs through call(), so tests replace gws, ortie, curl and pandoc with PATH stubs.
@@ -53,11 +57,11 @@ class Fail(Exception):
         self.code = code
 
 
-def call(argv: list[str]) -> subprocess.CompletedProcess:
-    """The one place an external program runs."""
+def call(argv: list[str], input: str | None = None) -> subprocess.CompletedProcess:
+    """The one place an external program runs. A secret goes in `input` (stdin), never argv, which `ps` shows."""
     try:
-        return subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              check=False)
+        return subprocess.run(argv, input=input, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", check=False)
     except FileNotFoundError:
         raise Fail(f"{argv[0]} is not on PATH") from None
 
@@ -135,15 +139,16 @@ def google_pull(doc: str, version: str, tmp: Path) -> str:
 
 def fetch(tok: str, url: str, out: Path, *, method: str = "GET", upload: Path | None = None,
           body: dict | None = None) -> int:
-    """One HTTP request through curl; the response body lands in `out`, the status is returned."""
-    argv = ["curl", "-sS", "-H", f"Authorization: Bearer {tok}", "-o", str(out), "-w", "%{http_code}"]
+    """One HTTP request through curl; the response body lands in `out`, the status is returned.
+    `-H @-` reads the Authorization header from stdin; an upload is `-T <file>`, so stdin is free for it."""
+    argv = ["curl", "-sS", "-H", "@-", "-o", str(out), "-w", "%{http_code}"]
     if upload is not None:
         argv += ["-T", str(upload), "-H", f"Content-Type: {DOCX_MIME}"]
     elif body is not None:
         argv += ["-X", method, "-H", "Content-Type: application/json", "--data-binary", json.dumps(body)]
     else:
         argv.append("-L")  # /content answers with a redirect to a pre-authenticated download URL
-    p = call([*argv, url])
+    p = call([*argv, url], input=f"Authorization: Bearer {tok}\n")
     m = re.search(r"(\d{3})\s*$", p.stdout)
     if p.returncode != 0 or not m:
         raise Fail(f"curl {url} failed (exit {p.returncode}): {p.stderr.strip()}")
@@ -189,7 +194,9 @@ def docx_name(title: str) -> str:
     return name + ".docx"
 
 
-def m365_push(title: str, md: str, tmp: Path) -> dict:
+def m365_push(title: str, md: str, tmp: Path, share: str = "none") -> dict:
+    """Upload the plan as a docx. `share` none returns the item's own webUrl, which only its owner opens;
+    organization creates an org-wide edit link and returns that."""
     src, docx = tmp / "plan.md", tmp / "plan.docx"
     src.write_text(md, encoding="utf-8")
     tok = token("msgraph")
@@ -198,6 +205,10 @@ def m365_push(title: str, md: str, tmp: Path) -> dict:
     up = graph_json(tok, path, tmp, "item.json", upload=docx)
     if not up.get("id"):
         raise Fail(f"upload to {path} returned no item id")
+    if share == "none":
+        if not up.get("webUrl"):
+            raise Fail(f"upload to {path} returned no webUrl")
+        return {"docId": up["id"], "url": up["webUrl"]}
     link = graph_json(tok, f"{item(up['id'])}/createLink", tmp, "link.json", method="POST",
                       body={"type": "edit", "scope": "organization"})
     url = (link.get("link") or {}).get("webUrl")
@@ -251,7 +262,11 @@ def comments(surface: str, doc: str, tmp: Path) -> dict:
         if surface == "google-docs":
             google_login()
             return doc_marks.drive_marks(doc, None)
-        res = doc_marks.docx_marks(m365_download(token("msgraph"), doc, "latest", tmp))
+        tok = token("msgraph")
+        # A docx w:author is a display name, so "me" is the signed-in user's Graph displayName.
+        name = graph_json(tok, "/me?$select=displayName", tmp, "me.json").get("displayName")
+        me_name = name if isinstance(name, str) and name.strip() else None  # unknown -> authorMe null
+        res = doc_marks.docx_marks(m365_download(tok, doc, "latest", tmp), me_name)
     except doc_marks.CouldNotRun as e:
         raise Fail(str(e)) from None
     res["file"] = doc  # not the temp download, which is gone when this returns
@@ -265,6 +280,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("push")
     p.add_argument("--surface", required=True, choices=surfaces)
     p.add_argument("--title", required=True)
+    p.add_argument("--share", choices=["none", "organization"], default="none",
+                   help="m365 only: none (default) keeps the doc owner-only; organization adds an org edit link")
     p.add_argument("file", nargs="?", default="-")
     p = sub.add_parser("pull")
     p.add_argument("--surface", required=True, choices=surfaces)
@@ -288,7 +305,8 @@ def main(argv: list[str] | None = None) -> int:
                 return m365_probe(tmp)
             if a.cmd == "push":
                 md = read_markdown(a.file)
-                res = (google_push if a.surface == "google-docs" else m365_push)(a.title, md, tmp)
+                res = (google_push(a.title, md, tmp) if a.surface == "google-docs"
+                       else m365_push(a.title, md, tmp, a.share))
                 print(json.dumps(res))
             elif a.cmd == "pull":
                 sys.stdout.write((google_pull if a.surface == "google-docs" else m365_pull)(a.doc, a.version, tmp))

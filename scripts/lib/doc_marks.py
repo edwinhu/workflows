@@ -10,9 +10,12 @@ selections, molabel annotations, GitHub pull request reviews and Claude Docs com
 Launched by bin/doc-marks, which supplies pymupdf and lxml. Every backend emits
 
     {"source": "pdf"|"docx"|"drive"|"lens"|"molabel"|"github-pr"|"claude-docs", "file", "mtime",
-     "marks": [{"id", "kind", "author", "created", "text", "quoted", "resolved", "replies",
+     "marks": [{"id", "kind", "author", "authorMe", "created", "text", "quoted", "resolved", "replies",
                 "where": {"page", "heading", "heading_source", "rect"}, "strokes", "png"}]}
 
+`authorMe` says whether the person reading the marks wrote the mark: Drive's `author.me`, a Claude Docs row's
+`actor.self`, or for a docx `w:author` equal to the `me_name` the caller gives. With none of those it is null
+(unknown), never a guess.
 `text` is the note the author typed, verbatim ("" when none) and authoritative; `quoted` is the text
 under (PDF) or anchored by (docx, Drive) the mark. A field a backend cannot know is null, never
 omitted; the PDF and docx key sets are asserted equal. An agent's reading of an untyped mark is NOT a
@@ -67,7 +70,7 @@ HEADING_STYLE = re.compile(r"^(heading\s*\d|title$)", re.IGNORECASE)
 PDF_DATE = re.compile(r"D:(\d{4})(\d\d)(\d\d)(\d\d)?(\d\d)?(\d\d)?(Z|[+-]\d\d'?(?:\d\d)?'?)?")
 
 TOP_KEYS = ["source", "file", "mtime", "marks"]
-MARK_KEYS = ["id", "kind", "author", "created", "text", "quoted", "resolved", "replies", "where", "strokes", "png"]
+MARK_KEYS = ["id", "kind", "author", "authorMe", "created", "text", "quoted", "resolved", "replies", "where", "strokes", "png"]
 WHERE_KEYS = ["page", "heading", "heading_source", "rect"]
 
 
@@ -100,9 +103,10 @@ def norm(s: str) -> str:
     return " ".join(s.split()).lower()
 
 
-def mark(id, kind, author, created, text, quoted, resolved, replies, page, heading, heading_source, rect, strokes, png) -> dict:
-    return {"id": id, "kind": kind, "author": author, "created": created, "text": text, "quoted": quoted,
-            "resolved": resolved, "replies": replies,
+def mark(id, kind, author, created, text, quoted, resolved, replies, page, heading, heading_source, rect, strokes, png,
+         author_me=None) -> dict:
+    return {"id": id, "kind": kind, "author": author, "authorMe": author_me, "created": created, "text": text,
+            "quoted": quoted, "resolved": resolved, "replies": replies,
             "where": {"page": page, "heading": heading, "heading_source": heading_source, "rect": rect},
             "strokes": strokes, "png": png}
 
@@ -294,7 +298,9 @@ def docx_headings(path: Path) -> dict[str, str]:
     return out
 
 
-def from_comments(res: dict, headings: dict[str, str]) -> dict:
+def from_comments(res: dict, headings: dict[str, str], me_name: str | None = None) -> dict:
+    """comments.py's result onto the schema. `authorMe` is the comment's `me` (Drive's author.me), or with a non-empty
+    `me_name`, whether its author is exactly that name. A reply's `me` stays out: marks carry the key, replies do not."""
     mtime = None
     if res["source"] == "docx":
         mtime = mtime_of(Path(res["file"]))
@@ -303,19 +309,22 @@ def from_comments(res: dict, headings: dict[str, str]) -> dict:
         h = headings.get(c["id"]) or None
         marks.append(mark(
             id=c["id"], kind="comment", author=c["author"] or None, created=c["created"], text=c["text"],
-            quoted=c["quoted"], resolved=c["resolved"], replies=c["replies"], page=None, heading=h,
-            heading_source="paragraph-style" if h else None, rect=None, strokes=None, png=None))
+            quoted=c["quoted"], resolved=c["resolved"],
+            replies=[{k: v for k, v in r.items() if k != "me"} for r in c["replies"]], page=None, heading=h,
+            heading_source="paragraph-style" if h else None, rect=None, strokes=None, png=None,
+            author_me=(c["author"] == me_name) if me_name else c.get("me")))
     return {"source": res["source"], "file": res["file"], "mtime": mtime, "marks": marks}
 
 
-def docx_marks(path: Path) -> dict:
+def docx_marks(path: Path, me_name: str | None = None) -> dict:
+    """A docx's comments as marks; `me_name` (the reviewer's display name) sets `authorMe`, else it is null."""
     c = comments_module()
     try:
         res = c.from_docx(path)
         headings = docx_headings(path) if res["comments"] else {}
     except (zipfile.BadZipFile, OSError) as e:
         raise CouldNotRun(f"{path}: not a readable docx ({e})") from e
-    return from_comments(res, headings)
+    return from_comments(res, headings, me_name)
 
 
 def drive_marks(file_id: str, recorded: Path | None) -> dict:
@@ -359,6 +368,12 @@ def opt_str(d: dict, key: str) -> str:
     if not isinstance(v, str):
         raise Malformed(f"`{key}` is not a string")
     return v
+
+
+def opt_bool(d: dict, key: str) -> bool | None:
+    """d[key] when a boolean, else None (unknown): an unexpected value never reads as true."""
+    v = d.get(key)
+    return v if isinstance(v, bool) else None
 
 
 def is_num(v) -> bool:
@@ -494,7 +509,8 @@ def claude_docs_marks(path: Path) -> dict:
         created=opt_str(r, "at") or None, text=opt_str(value, "body"),
         quoted=opt_str(anchors.get(r["id"]) or {}, "quote"), resolved=r["id"] in resolved,
         replies=replies.get(r["id"], []), page=None, heading=tab,
-        heading_source="claude-docs-tab" if tab else None, rect=None, strokes=None, png=None)
+        heading_source="claude-docs-tab" if tab else None, rect=None, strokes=None, png=None,
+        author_me=opt_bool(r.get("actor") or {}, "self"))
         for r, value in roots]
     times = [opt_str(r, "at") for r, *_ in rows if opt_str(r, "at")]
     return {"source": "claude-docs", "file": doc, "mtime": max(times, default=None), "marks": marks}

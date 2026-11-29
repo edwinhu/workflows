@@ -11,20 +11,23 @@
 #
 # usage: human-review-gate.sh <tuicr args...>     e.g.  -w | -r <range> | pr <N>   (+ --no-update-check)
 #        human-review-gate.sh --surface <claude-docs|google-docs|m365> --marks <doc-marks.json>
+#                             [--reviewer NAME]...
 #
 # Comments are read from files.*.line_comments + files.*.file_comments + top-level review_comments,
 # filtered to author=="user" and created_at > launch time. `tuicr review comments` output is NOT
 # used — it lacks the author field, so it can't separate human notes from Claude's replies.
 #
-# --surface (a review held on a document surface): tuicr is never launched. The comments are every
-# unresolved mark of the doc-marks JSON plus every mark, resolved or not, whose text carries the
-# APPROVE/REJECT vocabulary — resolving a thread closes a note, it does not withdraw a verdict.
+# --surface (a review held on a document surface): tuicr is never launched. Only the reviewer's own
+# marks can decide: a mark votes when it has `authorMe: true` or its `author` is a --reviewer NAME
+# (repeatable). The comments are every unresolved mark of the doc-marks JSON plus every voting mark,
+# resolved or not, whose text carries the APPROVE/REJECT vocabulary — resolving a thread closes a
+# note, it does not withdraw a verdict. Anyone else's APPROVE/REJECT is an ordinary comment.
 # reviewed_count is 0 (a document has no per-file reviewed flag). Output adds "surface";
 # session_file is the marks path. A missing or unparseable marks file exits 2. `--surface local`
 # is the tuicr path.
 set -euo pipefail
 
-SURFACE="" MARKS="" MARKS_SET=""
+SURFACE="" MARKS="" MARKS_SET="" REVIEWERS=()
 if [[ " $* " == *" --surface"* ]]; then
   rest=()
   while [ $# -gt 0 ]; do
@@ -33,6 +36,9 @@ if [[ " $* " == *" --surface"* ]]; then
       --surface=*) SURFACE=${1#--surface=}; shift ;;
       --marks) [ $# -ge 2 ] || { echo "error: --marks needs a path" >&2; exit 2; }; MARKS=$2; MARKS_SET=1; shift 2 ;;
       --marks=*) MARKS=${1#--marks=}; MARKS_SET=1; shift ;;
+      # An empty name would let every authorless mark vote.
+      --reviewer) [ $# -ge 2 ] && [ -n "$2" ] || { echo "error: --reviewer needs a name" >&2; exit 2; }; REVIEWERS+=("$2"); shift 2 ;;
+      --reviewer=*) [ -n "${1#--reviewer=}" ] || { echo "error: --reviewer needs a name" >&2; exit 2; }; REVIEWERS+=("${1#--reviewer=}"); shift ;;
       *) rest+=("$1"); shift ;;
     esac
   done
@@ -40,16 +46,19 @@ if [[ " $* " == *" --surface"* ]]; then
 fi
 
 case "$SURFACE" in
-  ""|local) ;;
+  ""|local)
+    [ ${#REVIEWERS[@]} -eq 0 ] || { echo "error: --reviewer applies only to a document --surface" >&2; exit 2; } ;;
   claude-docs|google-docs|m365)
     [ -n "$MARKS_SET" ] || { echo "error: --surface $SURFACE needs --marks <doc-marks.json>" >&2; exit 2; }
     [ $# -eq 0 ] || { echo "error: --surface $SURFACE takes no tuicr arguments (got: $*)" >&2; exit 2; }
     WORK_SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-    SURFACE="$SURFACE" MARKS="$MARKS" WORK_SCRIPTS="$WORK_SCRIPTS" exec python3 - <<'PY'
+    SURFACE="$SURFACE" MARKS="$MARKS" WORK_SCRIPTS="$WORK_SCRIPTS" \
+      exec python3 - ${REVIEWERS[@]+"${REVIEWERS[@]}"} <<'PY'
 import json, os, sys
 from importlib.machinery import SourceFileLoader
 
 surface, marks_path = os.environ["SURFACE"], os.environ["MARKS"]
+reviewers = set(sys.argv[1:])
 try:
     with open(marks_path) as f:
         doc = json.load(f)
@@ -67,13 +76,18 @@ _rv = SourceFileLoader("review_verdict", os.path.join(_scripts, "review-verdict.
 def vocab(text):
     return bool(_rv.REJECT_RE.search(text) or _rv.APPROVE_RE.search(text))
 
-comments = []
+def owned(m):
+    author = m.get("author")
+    return m.get("authorMe") is True or (isinstance(author, str) and author in reviewers)
+
+comments, ballots = [], []
 for m in marks:
     text = m.get("text") or ""
-    if m.get("resolved") and not vocab(text):
+    votes = vocab(text) and owned(m)
+    if m.get("resolved") and not votes:
         continue
     where = m.get("where") if isinstance(m.get("where"), dict) else {}
-    comments.append({
+    c = {
         "path": where.get("heading"),
         "line": where.get("page"),
         "content": text,
@@ -82,10 +96,13 @@ for m in marks:
         "id": m.get("id"),
         "quoted": m.get("quoted"),
         "resolved": m.get("resolved"),
-    })
+    }
+    comments.append(c)
+    # The verdict rule reads every body for the vocabulary, so anyone else's comment reaches it
+    # with no text: it still counts as a finding, never as an APPROVE or REJECT.
+    ballots.append(c if votes else {**c, "content": ""})
 
-rejected = any(_rv.REJECT_RE.search(m.get("text") or "") for m in marks)
-verdict = _rv.verdict(comments, 0, changes_requested=rejected)
+verdict = _rv.verdict(ballots, 0)
 
 print(json.dumps({
     "verdict": verdict,

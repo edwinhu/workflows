@@ -30,7 +30,7 @@ let seq = 0
 function mark(m: Mark) {
   seq += 1
   return {
-    id: `u${seq}`, kind: 'comment', author: 'Reviewer', created: `2026-11-28T10:00:0${seq % 10}Z`,
+    id: `u${seq}`, kind: 'comment', author: 'Reviewer', authorMe: true, created: `2026-11-28T10:00:0${seq % 10}Z`,
     text: m.text, quoted: 'the anchored sentence', resolved: m.resolved ?? false, replies: m.replies ?? [],
     where: { page: null, heading: 'Plan', heading_source: 'tab', rect: null }, strokes: null, png: null,
   }
@@ -38,7 +38,7 @@ function mark(m: Mark) {
 
 function marksDoc(marks: Mark[]) {
   return {
-    source: 'claude-docs', file: 'https://claude.ai/artifact/TESTDOC', mtime: '2026-11-28T10:00:09Z',
+    source: 'claude-docs', file: 'TESTDOC', mtime: '2026-11-28T10:00:09Z',
     marks: marks.map(mark),
   }
 }
