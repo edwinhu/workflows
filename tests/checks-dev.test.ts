@@ -507,4 +507,62 @@ test('workflow-check falls back to merge-base when a nested worktree reflog is m
   expect(r.stdout).not.toContain('focused-or-skipped-test')
 }, 600_000)
 
+test('workflow-check mtime walk charges a row only with files or ancestor dirs its log names', () => {
+  const p = project()
+  const meta = mkTmp('wfc-mtime-attr-')
+  const stamp = join(meta, 'row.stamp')
+  writeFileSync(stamp, '')
+  const past = new Date(Date.now() - 5_000)
+  utimesSync(stamp, past, past)
+
+  put(p, {
+    'a/clean.ts': 'export const a = 1\n',
+    'b/bad.test.ts': 'it.' + "only('sibling-bug', () => {})\n",
+  })
+
+  // (a) sibling dirs a/ and b/ both newer than stamp; log names only a/ -> only a/ examined, b/ ignored
+  const logA = join(meta, 'only-a.log')
+  writeFileSync(logA, JSON.stringify({ type: 'result', result: 'wrote output under a/' }) + '\n')
+  const onlyA = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', logA, '--constraints-only'])
+  expect(onlyA.status, onlyA.stdout + onlyA.stderr).toBe(0)
+  expect(onlyA.stdout).toContain('diff-scan: 1 added line(s) examined')
+  expect(onlyA.stdout).not.toContain('focused-or-skipped-test')
+  expect(onlyA.stdout).not.toContain('b/bad.test.ts')
+
+  // (b) log naming a file directly -> kept
+  const logFile = join(meta, 'direct-file.log')
+  writeFileSync(logFile, JSON.stringify({ type: 'result', result: 'updated b/bad.test.ts' }) + '\n')
+  const direct = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', logFile, '--constraints-only'])
+  expect(direct.status, direct.stdout + direct.stderr).toBe(1)
+  expect(direct.stdout).toContain('diff-scan: 1 added line(s) examined')
+  expect(direct.stdout).toContain('b/bad.test.ts:1: focused-or-skipped-test')
+
+  // (c) no log (missing or empty) -> both kept (unchanged behaviour)
+  const missingLog = join(meta, 'missing.log')
+  const noLog = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', missingLog, '--constraints-only'])
+  expect(noLog.status, noLog.stdout + noLog.stderr).toBe(1)
+  expect(noLog.stdout).toContain('diff-scan: 2 added line(s) examined')
+  expect(noLog.stdout).toContain('b/bad.test.ts:1: focused-or-skipped-test')
+
+  const emptyLog = join(meta, 'empty.log')
+  writeFileSync(emptyLog, '')
+  const emptyRes = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', emptyLog, '--constraints-only'])
+  expect(emptyRes.status, emptyRes.stdout + emptyRes.stderr).toBe(1)
+  expect(emptyRes.stdout).toContain('diff-scan: 2 added line(s) examined')
+  expect(emptyRes.stdout).toContain('b/bad.test.ts:1: focused-or-skipped-test')
+
+  // Nested shared parent (scratch/row1/ vs scratch/row2/): naming scratch/row1/ must not match scratch/row2/ via shared ancestor scratch/
+  put(p, {
+    'scratch/row1/clean.ts': 'export const r1 = 1\n',
+    'scratch/row2/bad.test.ts': 'it.' + "only('nested-sibling-bug', () => {})\n",
+  })
+  const logRow1 = join(meta, 'row1.log')
+  writeFileSync(logRow1, JSON.stringify({ type: 'result', result: 'wrote scratch/row1/' }) + '\n')
+  const nestedRes = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', logRow1, '--constraints-only'])
+  expect(nestedRes.status, nestedRes.stdout + nestedRes.stderr).toBe(0)
+  expect(nestedRes.stdout).toContain('diff-scan: 1 added line(s) examined')
+  expect(nestedRes.stdout).not.toContain('scratch/row2/bad.test.ts')
+}, 600_000)
+
+
 
