@@ -109,8 +109,14 @@ proc_tree() {  # $1 = root pid
     END { if (root in row) walk(root, 0) }'
 }
 cap_report() {  # $1 = pid of the capped command
-  local now; now=$(date +%s%3N)
+  local now l1 l5 l15 _ cpus; now=$(date +%s%3N)
   echo "test.sh: WALL CAP ($wall s) FIRED — the run 2 s before the kill (TEST_WALL raises the cap):"
+  if [ -r /proc/loadavg ] && read -r l1 l5 l15 _ < /proc/loadavg; then
+    cpus=$(nproc 2>/dev/null || echo "?")
+    echo "  host load (1/5/15 min): $l1 $l5 $l15 on $cpus cpu(s)"
+  else
+    echo "  host load: unavailable"
+  fi
   echo "  slowest finished files:"
   awk '{f=$0; sub(/^[^ ]+ [^ ]+ [^ ]+ /, "", f)} $1=="start"{s[f]=$2} $1=="end"{e[f]=$2}
        END{for (f in e) if (f in s) printf "%.1f %s\n", (e[f]-s[f])/1000, f}' "$TEST_FILE_TIMING_LOG" 2>/dev/null \
