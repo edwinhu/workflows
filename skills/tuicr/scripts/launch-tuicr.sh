@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Launch tuicr (full-screen review TUI) in a NEW HERDR TAB and block until it exits.
+# Launch tuicr (full-screen review TUI) in a terminal beside the caller and block until it exits.
 #
-# Why a separate tab: tuicr needs a real controlling TTY. Running it inline from a tool call — or
-# via the `!` prefix — fails with "No such device or address (os error 6)". A herdr pane is a real
-# PTY, so `herdr tab create` + `herdr pane run` gives tuicr the terminal it needs.
-#
-# Why herdr (not ghostty): ghostty is not guaranteed to be installed wherever this runs, and the
-# ghostty path additionally needed Hyprland + jq to place the window. herdr is the terminal
-# workspace we are already inside, its socket API works the same locally and over --remote, and the
-# review lands one tab away. ghostty stays as a fallback for hosts with no running herdr server.
+# tuicr needs a real controlling TTY: run inline from a tool call (or via the `!` prefix) it fails
+# with "No such device or address (os error 6)". So it is hosted in a multiplexer terminal, tried in
+# this order:
+#   1. hc (herdr-core). `hc run --bg` parents the new terminal to the calling terminal, so it
+#      inherits the caller's space (labels.where) and lands where the user is already looking.
+#   2. the old `herdr` CLI. It talks to a DIFFERENT server than hc, so a review opened this way is
+#      invisible from an hc session; use it only when hc is absent or its server is down.
+#   3. ghostty, for hosts with no running multiplexer server.
 #
 # tuicr persists the session to ~/.local/share/tuicr/reviews/sessions/*.json, so this launcher does
 # NOT capture annotations from stdout. After it returns, read them with `tuicr review comments`.
@@ -69,7 +69,39 @@ wait_and_report() {
     echo "TUICR_RC=${rc:-1}"
 }
 
-# ------------------------------------------------------------------ herdr (preferred)
+# ------------------------------------------------------------------ hc (preferred)
+launch_via_hc() {
+    local out addr where
+    command -v hc >/dev/null 2>&1 || return 1
+    command -v jq >/dev/null 2>&1 || return 1
+    hc server status >/dev/null 2>&1 || return 1
+
+    # --outlive-parent: the review must survive the caller's turn ending; --rm: no finished
+    # terminal left behind. INNER writes the sentinel before tuicr's terminal exits, and
+    # wait_and_report reads the sentinel before it ever consults the probe, so removal can't race it.
+    if ! out=$(hc run --bg --json --rm --outlive-parent --name "tuicr-$$" --cwd "$CWD" sh -c "$INNER" 2>&1); then
+        echo "launch-tuicr: could not start tuicr via hc: $out" >&2
+        exit 2
+    fi
+    addr=$(printf '%s' "$out" | jq -r '.address // empty' 2>/dev/null || true)
+    [ -n "$addr" ] || { echo "launch-tuicr: hc run printed no address: $out" >&2; exit 2; }
+    # labels.where is attached a moment after the terminal starts; a fast-exiting tuicr may beat it.
+    where=""
+    for _ in 1 2 3 4 5; do
+        where=$(hc get "$addr" --json 2>/dev/null | jq -r '.labels.where // empty' 2>/dev/null || true)
+        [ -n "$where" ] && break
+        sleep 0.2
+    done
+    where="${where:-no space}"
+
+    echo "launch-tuicr: waiting for review in hc terminal $addr ($where) — quit tuicr to continue" >&2
+    # a --rm'd or killed terminal makes `hc get` fail, which also reads as not alive.
+    hc_alive() { hc get "$addr" --json 2>/dev/null | jq -e '.state == "live" and .finished_ms == null' >/dev/null 2>&1; }
+    wait_and_report hc_alive "hc terminal $addr"
+    return 0
+}
+
+# ------------------------------------------------------------------ herdr (second: separate server from hc)
 launch_via_herdr() {
     local herdr created tab_id pane_id
     herdr=$(command -v herdr 2>/dev/null || true)
@@ -131,8 +163,8 @@ launch_via_ghostty() {
     local ghostty hypr=0 before="" addr="" shown=""
     ghostty=$(command -v ghostty 2>/dev/null || true)
     if [ -z "$ghostty" ]; then
-        echo "error: no reachable herdr server and ghostty not found in PATH." >&2
-        echo "start herdr (run 'herdr'), or install ghostty, then retry." >&2
+        echo "error: no reachable hc or herdr server and ghostty not found in PATH." >&2
+        echo "start hc ('hc server start') or herdr, or install ghostty, then retry." >&2
         exit 2
     fi
 
@@ -168,5 +200,5 @@ launch_via_ghostty() {
     wait_and_report "" "the ghostty review window"
 }
 
-launch_via_herdr || launch_via_ghostty
+launch_via_hc || launch_via_herdr || launch_via_ghostty
 exit 0

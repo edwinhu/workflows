@@ -43,7 +43,7 @@ the session slug (Step 3) and go straight to Step 3.5 classification.
 
 ## How It Works
 
-1. Launch tuicr in **its own herdr tab** (it needs a real TTY), revealed once the diff has painted.
+1. Launch tuicr in **its own terminal beside the caller** (it needs a real TTY).
 2. The user navigates the diff and adds inline annotations (`c`), then quits (`q`).
 3. On quit, the launcher unblocks. Annotations live in the persisted session on disk — NOT on stdout.
 4. Claude reads them with `tuicr review comments --session <slug>`, classifies, and addresses each.
@@ -56,7 +56,7 @@ the session slug (Step 3) and go straight to Step 3.5 classification.
 
 ```bash
 command -v tuicr && tuicr --version
-herdr tab list       # the launcher hosts the TUI in a herdr tab; this confirms a live server
+hc server status     # the launcher hosts the TUI via hc; this confirms a live server
 ```
 
 If missing, tuicr is in nixpkgs — add `tuicr` to `~/nix/modules/shared/packages.nix` and rebuild
@@ -81,9 +81,9 @@ branch, offer `-r <main>..HEAD`. Ask only when genuinely ambiguous.
 
 ### Step 2: Launch the Review
 
-The launcher opens tuicr in a new **herdr tab** (labeled `tuicr`), and blocks until the user quits.
-The tab is created *unfocused* and revealed only once tuicr has painted, so it appears already
-loaded rather than as a blank shell. Run it in the repo directory:
+The launcher opens tuicr in a new terminal beside the caller via `hc` (in the caller's space), with
+the old `herdr` CLI and ghostty as fallbacks, and blocks until the user quits. Run it in the repo
+directory:
 
 ```bash
 "${CLAUDE_SKILL_DIR}/scripts/launch-tuicr.sh" pr 70 --no-update-check
@@ -93,14 +93,13 @@ loaded rather than as a blank shell. Run it in the repo directory:
 to the maximum your harness allows (e.g. `1800000`). Do **not** use `run_in_background`. On a clean
 quit the launcher prints `TUICR_RC=0`.
 
-- tuicr needs a real TTY, so the launcher runs it in a fresh herdr pane (`herdr tab create` +
-  `herdr pane run`) — running tuicr inline or with the `!` prefix fails with `No such device or
+- tuicr needs a real TTY, so the launcher runs it in a fresh `hc` terminal — running tuicr inline or with the `!` prefix fails with `No such device or
   address (os error 6)`. Always go through the launcher.
-- The review lands in its own tab, so it never takes over the tab Claude is in. When the user quits
-  tuicr (`q`), the launcher returns and closes the review tab.
-- ghostty is only a **fallback**, used when no herdr server is reachable (or `jq` is missing). Don't
-  assume ghostty is installed — herdr is the supported path.
-- Launcher exit codes: `1` = tuicr not on PATH, `2` = no herdr server *and* no ghostty.
+- The review gets its own terminal, so it never takes over Claude's. When the user quits tuicr
+  (`q`), the launcher returns and the terminal is removed.
+- The old `herdr` CLI uses a different server than `hc` (a review there is invisible from an hc
+  session); ghostty is the last fallback. Don't assume ghostty is installed.
+- Launcher exit codes: `1` = tuicr not on PATH, `2` = no hc/herdr server *and* no ghostty.
 
 **If the Bash tool times out** before the launcher returns, tuicr is still open. Do NOT relaunch.
 Tell the user "let me know when you've quit tuicr", then continue at Step 3 once they reply.
@@ -196,7 +195,7 @@ the TUI (or `--stdout` to print) — see `references/usage.md`.
 
 ```
 User: "review PR 70 with tuicr"
-→ launch-tuicr.sh pr 70 --no-update-check   (opens tuicr in a new herdr tab, focused)
+→ launch-tuicr.sh pr 70 --no-update-check   (opens tuicr in a new hc terminal beside the caller)
 → user annotates handler.rs:43 "use errors.Is() instead of ==", quits
 → resolve-session.sh 70 → gh:edwinhu/workflows/pr/70
 → tuicr review comments --session gh:edwinhu/workflows/pr/70 → [{path:"handler.rs",start_line:43,content:"use errors.Is()…"}]
