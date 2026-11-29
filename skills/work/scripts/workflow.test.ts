@@ -1044,6 +1044,30 @@ test('nothing dispatched still mentions planHash — the field is gone, not alia
   for (const [, p] of prompts) expect(p).not.toContain('planHash')
 })
 
+test('AUTHORITY and non-sandbox lens prompts do not tell shell-less legs to run commands; sandbox lens rule is unchanged', async () => {
+  const { prompts: off } = await run({ ...baseArgs, tasks: one }, replies())
+  for (const [, p] of off) {
+    // (a) AUTHORITY keeps the --spec-hash command for legs with a shell, and tells shell-less legs not to run it
+    expect(p).toMatch(/if you have a shell[^\n]*work-dispatch\.sh --spec-hash/i)
+    expect(p).toMatch(/no shell[^\n]*no Bash tool[^\n]*do not try to run it/i)
+    expect(p).toMatch(/dispatcher computed that specHash/i)
+    expect(p).toMatch(/confirm instead that you are reading the plan at the path above/i)
+  }
+  // (b) non-sandbox lens makes running read-only commands conditional on a shell, with Read/Grep/Glob fallback
+  const nonSandboxLens = off.get('lens')
+  expect(nonSandboxLens).toBeDefined()
+  expect(nonSandboxLens).toMatch(/if you have a shell, run read-only commands/i)
+  expect(nonSandboxLens).toMatch(/with no shell, cite files and lines from Read\/Grep\/Glob/i)
+
+  // (c) sandbox lens rule is unchanged
+  const { prompts: on } = await run({ ...baseArgs, tasks: one, lens: { sandbox: true } }, replies())
+  const sandboxLens = on.get('lens')
+  expect(sandboxLens).toBeDefined()
+  expect(sandboxLens).toContain(
+    "Rules: modify nothing in the real tree; cite files and lines. Your Bash is a throwaway sandbox: RUN the commands that confirm or refute a claim no settled check decided (the tests, the check scripts, the plan's acceptance commands) and quote their output as your evidence.",
+  )
+})
+
 // ---------------------------------------------------------------- per-leg effort dials
 // Each dial has three states and all three are asserted: absent takes the leg's default, null omits
 // the key so the leg inherits the session default, and an explicit value wins. The two probes pinned
