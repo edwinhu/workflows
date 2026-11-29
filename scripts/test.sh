@@ -98,6 +98,16 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 && in_git=1
 # flight each, and none left a trace of what that file was waiting on.
 wall=${TEST_WALL:-600}
 export TEST_FILE_TIMING_LOG="$run_meta/file-timing.log"
+proc_tree() {  # $1 = root pid
+  ps -e -o pid=,ppid=,etimes=,stat=,wchan:22=,args= | awk -v root="$1" '
+    { kids[$2] = kids[$2] " " $1; row[$1] = sprintf("%8s %6ss %-5s %-22s ", $1, $3, $4, $5)
+      a = $0; sub(/^ *[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ /, "", a); args[$1] = a }
+    function walk(p, d,   n, k, i) {
+      printf "    %s%*s%s\n", row[p], 2 * d, "", substr(args[p], 1, 200)
+      n = split(kids[p], k, " "); for (i = 1; i <= n; i++) walk(k[i], d + 1)
+    }
+    END { if (root in row) walk(root, 0) }'
+}
 cap_report() {  # $1 = pid of the capped command
   local now; now=$(date +%s%3N)
   echo "test.sh: WALL CAP ($wall s) FIRED — the run 2 s before the kill (TEST_WALL raises the cap):"
@@ -110,14 +120,53 @@ cap_report() {  # $1 = pid of the capped command
        END{for (f in s) if (!(f in e)) printf "%.1f %s\n", (now-s[f])/1000, f}' "$TEST_FILE_TIMING_LOG" 2>/dev/null \
     | sort -rn | awk '{printf "    %7.1fs  %s\n", $1, $2}'
   echo "  process tree of the run (pid, elapsed, state, wait channel, argv):"
-  ps -e -o pid=,ppid=,etimes=,stat=,wchan:22=,args= | awk -v root="$1" '
-    { kids[$2] = kids[$2] " " $1; row[$1] = sprintf("%8s %6ss %-5s %-22s ", $1, $3, $4, $5)
-      a = $0; sub(/^ *[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ /, "", a); args[$1] = a }
-    function walk(p, d,   n, k, i) {
-      printf "    %s%*s%s\n", row[p], 2 * d, "", substr(args[p], 1, 200)
-      n = split(kids[p], k, " "); for (i = 1; i <= n; i++) walk(k[i], d + 1)
-    }
-    END { if (root in row) walk(root, 0) }'
+  proc_tree "$1"
+}
+# Report-only per-file stall watchdog: snapshots a file while it is stuck (never kills, never alters rc).
+stall=${TEST_FILE_STALL:-240}
+stall_poll=15
+if [[ $stall =~ ^[0-9]+$ ]] && [ "$stall" -gt 0 ] && [ "$stall" -lt "$stall_poll" ]; then
+  stall_poll=$(( stall > 1 ? stall / 2 : 1 ))
+fi
+stall_watch() {
+  local sleep_pid= snaps=0 now elapsed file load p
+  declare -A seen=()
+  trap '[ -n "$sleep_pid" ] && kill "$sleep_pid" 2>/dev/null || true; exit 0' TERM INT
+  while true; do
+    sleep "$stall_poll" &
+    sleep_pid=$!
+    wait "$sleep_pid" 2>/dev/null || true
+    sleep_pid=
+    [ -r "$TEST_FILE_TIMING_LOG" ] || continue
+    now=$(date +%s%3N)
+    while IFS=$'\t' read -r elapsed file; do
+      [ -n "$file" ] || continue
+      [ -n "${seen[$file]+x}" ] && continue
+      seen[$file]=1
+      snaps=$((snaps + 1))
+      {
+        load=$([ -r /proc/loadavg ] && cut -d' ' -f1-3 /proc/loadavg || echo unavailable)
+        echo "  file: $file (${elapsed}s > ${stall}s) | load: $load"
+        p=$(pgrep -P $$ -x timeout 2>/dev/null | head -1 || true)
+        [ -z "$p" ] && p=$(pgrep -P $$ -x bun 2>/dev/null | head -1 || true)
+        if [ -n "$p" ]; then
+          proc_tree "$p"
+        else
+          echo "    (bun process tree not found)"
+        fi
+      } >> "$run_meta/stall.txt"
+      [ "$snaps" -ge 3 ] && return 0
+    done < <(awk -v now="$now" -v thresh="$stall" '
+      { f=$0; sub(/^[^ ]+ [^ ]+ [^ ]+ /, "", f) }
+      $1=="start" { s[f]=$2 }
+      $1=="end"   { e[f]=1 }
+      END {
+        for (f in s) if (!(f in e)) {
+          el = (now - s[f]) / 1000
+          if (el > thresh) printf "%.1f\t%s\n", el, f
+        }
+      }' "$TEST_FILE_TIMING_LOG" 2>/dev/null | sort -rn || true)
+  done
 }
 cap=()
 command -v timeout >/dev/null && cap=(timeout -k 10 "$wall")
@@ -141,8 +190,17 @@ if [ "$run_py" = 1 ]; then
   py_pid=$!
 fi
 rc=0
+stall_wd=
 if [ "$run_bun" = 1 ]; then
-${cap[@]+"${cap[@]}"} bun test --parallel${TEST_JOBS:+=$TEST_JOBS} --preload ./tests/helpers/file-timing.ts "$@" || rc=$?
+  if [[ $stall =~ ^[0-9]+$ ]] && [ "$stall" -gt 0 ]; then
+    stall_watch &
+    stall_wd=$!
+  fi
+  ${cap[@]+"${cap[@]}"} bun test --parallel${TEST_JOBS:+=$TEST_JOBS} --preload ./tests/helpers/file-timing.ts "$@" || rc=$?
+  if [ -n "$stall_wd" ]; then
+    kill "$stall_wd" 2>/dev/null || true
+    wait "$stall_wd" 2>/dev/null || true
+  fi
 fi
 if [ "$run_py" = 1 ]; then
   wait "$py_pid" || true
@@ -158,6 +216,10 @@ if [ "$run_py" = 1 ]; then
 fi
 if [ -n "$wd" ]; then pkill -P "$wd" 2>/dev/null || true; kill "$wd" 2>/dev/null || true; wait "$wd" 2>/dev/null || true; fi
 [ "$rc" = 124 ] && [ -s "$run_meta/cap-report.txt" ] && cat "$run_meta/cap-report.txt" >&2
+if [ -s "$run_meta/stall.txt" ]; then
+  echo "test.sh: STALL SNAPSHOT(S):" >&2
+  cat "$run_meta/stall.txt" >&2
+fi
 
 # THE LEAK GUARD. A fixture that outlives its test lands in whatever TMPDIR the caller has, and
 # outside this script that is the user's: ~/.tmp held ~125K fixture dirs from one week of bare
