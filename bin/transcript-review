@@ -5,7 +5,7 @@
                       [--out PATH] [--root ~/.claude/projects] [--outcomes PATH]
 
 No model calls — pure deterministic extraction and clustering:
-  1. Tool errors (is_error tool_result, excluding guard refusals and test-runner/canary output),
+  1. Tool errors (is_error tool_result, excluding guard refusals and test-runner/canary/calibration output),
      grouped by normalized message.
   2. Guard refusals (farmOutOnly read-allowlist, working-tree git refusals, look-at image guard,
      other PreToolUse hook errors).
@@ -44,6 +44,7 @@ PRETOOL_HOOK_RE = re.compile(r"(PreToolUse:[A-Za-z0-9_.-]+)\s+hook error")
 # Test-runner and canary output patterns (excluded from tool_error clusters as normal red-first work).
 TEST_RUNNER_PATTERNS = (
     re.compile(r"^canary:\s", re.MULTILINE),
+    re.compile(r"^rule-calibrate:\s", re.MULTILINE),
     re.compile(r"^bun test v\d", re.MULTILINE),
     re.compile(r"^Ran \d+ tests? across \d+ files?", re.MULTILINE),
     re.compile(
@@ -711,7 +712,7 @@ def render_report(
         f"- Root: `{root}`",
         f"- Transcripts scanned (in window): {scanned_count}",
         f"- Clusters found: {len(ranked)}",
-        f"- Test-runner / canary errors excluded: {excl_n} {excl_turn_word} ({excl_sess} {excl_sess_word})",
+        f"- Test-runner/canary/calibration errors excluded: {excl_n} {excl_turn_word} ({excl_sess} {excl_sess_word})",
         "",
     ]
     if not ranked:
