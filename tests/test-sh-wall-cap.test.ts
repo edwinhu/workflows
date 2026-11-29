@@ -37,6 +37,8 @@ test('hung', async () => { await Bun.spawn(['sleep', '297']).exited }, 600_000)
   expect(out).toMatch(/WALL CAP \(8 s\) FIRED/)
   // bun's own "Interrupted while still running" precedes the report, so every slice starts at it
   const report = out.slice(out.indexOf('WALL CAP'))
+  const header = report.slice(0, report.indexOf('slowest finished'))
+  expect(header, out).toMatch(/host load \(1\/5\/15 min\): \d+\.\d+ \d+\.\d+ \d+\.\d+ on \d+ cpu\(s\)|host load: unavailable/)
   const finished = report.slice(report.indexOf('slowest finished'), report.indexOf('still running'))
   expect(finished, out).toMatch(/\d+\.\ds +\S*slow\.test\.ts[\s\S]*fast\.test\.ts/)
   const running = report.slice(report.indexOf('still running'), report.indexOf('process tree'))
