@@ -280,9 +280,41 @@ test('excludes test-runner and canary Bash output from tool_error clusters while
 
   const report = readFileSync(outPath, 'utf8')
   expect(report).toContain('Clusters found: 1')
-  expect(report).toMatch(/Test-runner \/ canary errors excluded.*6 turns \(1 session\)/)
+  expect(report).toMatch(/Test-runner\/canary\/calibration errors excluded.*6 turns \(1 session\)/)
   expect(report).not.toContain('bun test v')
   expect(report).not.toContain('canary: checkout')
+})
+
+test('excludes red-first rule-calibrate Bash output from tool_error clusters while keeping unrelated errors', () => {
+  const dir = mkTmp('trv-calibrate-')
+  const root = join(dir, 'projects')
+  const proj = join(root, 'proj-cal')
+  mkdirSync(proj, { recursive: true })
+
+  writeJsonl(join(proj, 'cafe1234-0000-0000-0000-000000000000.jsonl'), [
+    toolUseRec(T_IN_1, 'c1', 'Bash', { command: 'bun skills/work/scripts/rule-calibrate.ts --rule my-rule' }),
+    toolErrorRec(
+      T_IN_1,
+      'c1',
+      'Exit code 1\nrule-calibrate: criterion violating >= 0.85, compliant < 0.5, on all 1 run(s); cross-rule flag > 0.5\nmy-rule: FAIL (violating 0.42)',
+    ),
+    toolUseRec(T_IN_2, 'c2', 'Bash', { command: 'cat /no/such/file.txt' }),
+    toolErrorRec(T_IN_2, 'c2', 'Exit code 1\ncat: /no/such/file.txt: No such file or directory'),
+  ])
+
+  const outPath = join(dir, 'report.md')
+  const res = runReview(['--root', root, '--since', SINCE, '--until', UNTIL, '--top', '5', '--out', outPath])
+  expect(res.status).toBe(0)
+
+  const stdoutLines = res.stdout.trim().split('\n')
+  expect(stdoutLines.length).toBe(2)
+  expect(stdoutLines[0]).toContain('cat: _: No such file or directory')
+  expect(stdoutLines[1]).toBe(`report: ${outPath}`)
+
+  const report = readFileSync(outPath, 'utf8')
+  expect(report).toContain('Clusters found: 1')
+  expect(report).toMatch(/Test-runner\/canary\/calibration errors excluded: 1 turn \(1 session\)/)
+  expect(report).not.toContain('rule-calibrate: criterion')
 })
 
 test('farm_wrong uses last verdict per rowId so later corrected verdicts do not count as wrong', () => {
