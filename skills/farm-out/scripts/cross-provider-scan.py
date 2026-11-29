@@ -9,15 +9,69 @@ import sys
 
 PAT = re.compile(rb"v1/messages|ANTHROPIC_AUTH_TOKEN")
 TOKENS = (b"v1/messages", b"ANTHROPIC_AUTH_TOKEN")
+GIT_TIMEOUT = 10
+
+
+def git_run(
+    repo: str,
+    *args: str,
+    input_bytes: bytes | None = None,
+) -> subprocess.CompletedProcess[bytes] | None:
+    try:
+        return subprocess.run(
+            ["git", "-C", repo, *args],
+            input=input_bytes,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=GIT_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
 
 
 def git_out(repo: str, *args: str) -> str:
-    r = subprocess.run(
-        ["git", "-C", repo, *args],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+    r = git_run(repo, *args)
+    return r.stdout.decode("utf-8", "replace").strip() if (r and r.returncode == 0) else ""
+
+
+def get_remote_refs(git_repo: str, cache: dict[str, list[str]]) -> list[str]:
+    refs = cache.get(git_repo)
+    if refs is None:
+        out = git_out(git_repo, "for-each-ref", "--format=%(refname)", "refs/remotes/")
+        refs = [line for line in out.splitlines() if line]
+        cache[git_repo] = refs
+    return refs
+
+
+def matches_remote_blob(
+    git_repo: str,
+    rel_git: str,
+    content: bytes,
+    refs_cache: dict[str, list[str]],
+) -> bool:
+    """True if content matches the blob at rel_git on any remote-tracking ref."""
+    if "\n" in rel_git:
+        return False
+    refs = get_remote_refs(git_repo, refs_cache)
+    if not refs:
+        return False
+    r_hash = git_run(git_repo, "hash-object", "--no-filters", "--stdin", input_bytes=content)
+    if not r_hash or r_hash.returncode != 0:
+        return False
+    blob_oid = r_hash.stdout.decode("utf-8", "replace").strip()
+    if not blob_oid:
+        return False
+    batch_in = "".join(f"{ref}:{rel_git}\n" for ref in refs).encode("utf-8")
+    r_check = git_run(
+        git_repo,
+        "cat-file",
+        "--batch-check=%(objecttype) %(objectname)",
+        input_bytes=batch_in,
     )
-    return r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else ""
+    if not r_check or r_check.returncode != 0:
+        return False
+    target = f"blob {blob_oid}"
+    return any(line == target for line in r_check.stdout.decode("utf-8", "replace").splitlines())
 
 
 def nested_scope(wt_path: str, parent_git: str, start_head: str) -> tuple[str, str, str]:
@@ -50,6 +104,7 @@ def main() -> int:
     root_scope = (git_real, git_real, start_head) if (git_real and start_head) else ("", "", "")
     scopes: dict[str, tuple[str, str, str]] = {cwd_real: root_scope}
 
+    remote_refs_cache: dict[str, list[str]] = {}
     hits: list[str] = []
     for dirpath, dirnames, filenames in os.walk(cwd_real, topdown=True, followlinks=False):
         cur_scope = scopes.pop(dirpath, root_scope)
@@ -90,18 +145,18 @@ def main() -> int:
             if not now_c:
                 continue
             prev_c: collections.Counter[bytes] = collections.Counter()
+            rel_git = ""
             if tree_root and git_repo and base_rev:
-                rel_git = os.path.relpath(fpath, tree_root).replace(os.sep, "/")
-                if not rel_git.startswith("../"):
-                    r = subprocess.run(
-                        ["git", "-C", git_repo, "show", f"{base_rev}:{rel_git}"],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL,
-                    )
-                    if r.returncode == 0:
+                cand = os.path.relpath(fpath, tree_root).replace(os.sep, "/")
+                if not cand.startswith("../"):
+                    rel_git = cand
+                    r = git_run(git_repo, "show", f"{base_rev}:{rel_git}")
+                    if r and r.returncode == 0:
                         prev_c = collections.Counter(PAT.findall(r.stdout))
             added = [t.decode() for t in TOKENS if now_c[t] > prev_c[t]]
             if added:
+                if git_repo and rel_git and matches_remote_blob(git_repo, rel_git, cur, remote_refs_cache):
+                    continue
                 rel_cwd = os.path.relpath(fpath, cwd_real).replace(os.sep, "/")
                 hits.append(f"{rel_cwd} added {', '.join(added)}")
 
