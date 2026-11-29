@@ -11,7 +11,7 @@ const FARM = join(import.meta.dir, '..', 'skills', 'farm-out', 'scripts', 'farm.
 const SPAWN_MS = 120_000
 
 function git(cwd: string, ...args: string[]) {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 15_000 })
   if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr}`)
   return r.stdout.trim()
 }
