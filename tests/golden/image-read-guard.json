@@ -45,6 +45,36 @@
       }
     },
     {
+      "name": "allow-read-svg",
+      "kind": "allow",
+      "stdin": {
+        "tool_name": "Read",
+        "tool_input": {
+          "file_path": "/x/logo.svg"
+        }
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-read-uppercase-svg",
+      "kind": "allow",
+      "stdin": {
+        "tool_name": "Read",
+        "tool_input": {
+          "file_path": "/x/Logo.SVG"
+        }
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
       "name": "allow-unparseable-stdin",
       "kind": "allow",
       "tsExpected": {

@@ -11,11 +11,12 @@
 #
 # Adjudication: `args.json` beside the result declares each mechanical check's cmd. Shape, selector
 # consistency, kill-code refusal (124/137/143), and readOnly tree guards always run. Mechanical shell
-# re-runs are skipped only when `args.json.resultProvenance` proves the file came unmodified from a
-# script-produced path (`work-checks` via work-stage.mjs assemble, or `farm-extract` via farm.sh
-# extracting .result from tasks/<id>.output) and its source artifact still matches by sha256 and
-# contents. Any absence or mismatch falls back to re-running every declared check in projectDir.
-# Exit code -1 (unreported probe sentinel) is skipped as a FAIL, not refused.
+# re-runs are skipped only for checks claiming exitCode 0 when `args.json.resultProvenance` proves
+# the file came unmodified from a script-produced path (`work-checks` via work-stage.mjs assemble, or
+# `farm-extract` via farm.sh extracting .result from tasks/<id>.output) and its source artifact still
+# matches by sha256 and contents; claimed non-zero failures still re-run so probe-side flakes are
+# refused rather than trusted. Any absence or mismatch falls back to re-running every declared check
+# in projectDir. Exit code -1 (unreported probe sentinel) is skipped as a FAIL, not refused.
 set -euo pipefail
 
 # key -> required JSON type. Must stay identical to the gate return at the tail of
@@ -171,6 +172,9 @@ if [[ "$RUN_BASELINE" =~ ^[0-9a-f]{40,64}$ ]]; then export WORK_RUN_BASELINE="$R
 # $FILE to a script-produced artifact (work-checks.sh's checks.json or farm.sh's tasks/<id>.output).
 MECH_COUNT=$(jq -r '(.mechanicalChecks // []) | length' -- "$ARGS")
 TRUST_PROVENANCE=0
+PROV_KIND=""
+TRUST_SKIPPED=0
+TRUST_RERAN=0
 if [ "$MECH_COUNT" -gt 0 ]; then
   PROV_STATUS=$(python3 - "$FILE" "$ARGS" "$UNWRAPPED" <<'PY'
 import hashlib, json, os, sys
@@ -277,8 +281,7 @@ PY
   case "$PROV_STATUS" in
     TRUSTED\ *)
       TRUST_PROVENANCE=1
-      printf 'work-result.sh: mechanical checks trusted via %s provenance (skipped %s re-run(s))\n' \
-        "${PROV_STATUS#TRUSTED }" "$MECH_COUNT" >&2 ;;
+      PROV_KIND="${PROV_STATUS#TRUSTED }" ;;
     *)
       TRUST_PROVENANCE=0
       printf 'work-result.sh: mechanical checks re-run in shell (%s)\n' \
@@ -326,8 +329,15 @@ while IFS=' ' read -r name64 cmd64; do
   if [ "$claimed" = -1 ]; then continue; fi
 
   # Verified provenance proved the result came unmodified from a script-executed path; internal
-  # consistency and kill-code checks above still ran.
-  if [ "$TRUST_PROVENANCE" = 1 ]; then continue; fi
+  # consistency and kill-code checks above still ran. Skip re-runs only for claimed passes (0):
+  # claimed failures still re-run so a load-sensitive probe flake is refused rather than trusted.
+  if [ "$TRUST_PROVENANCE" = 1 ] && [ "$claimed" = 0 ]; then
+    TRUST_SKIPPED=$((TRUST_SKIPPED + 1))
+    continue
+  fi
+  if [ "$TRUST_PROVENANCE" = 1 ]; then
+    TRUST_RERAN=$((TRUST_RERAN + 1))
+  fi
 
   # stdin from /dev/null: the loop is fed by the process substitution below, and a cmd that reads
   # stdin would otherwise eat the remaining checks and end the loop early — a silent skip.
@@ -348,6 +358,10 @@ while IFS=' ' read -r name64 cmd64; do
       *)   direction='both runs failed, with different exit codes — the check is not deterministic.' ;;
     esac
     {
+      if [ "$TRUST_PROVENANCE" = 1 ]; then
+        printf 'work-result.sh: mechanical checks trusted via %s provenance (skipped %s passing re-run(s), re-ran %s claimed failure(s))\n' \
+          "$PROV_KIND" "$TRUST_SKIPPED" "$TRUST_RERAN"
+      fi
       printf 'work-result.sh: REFUSED — mechanical check "%s" claims exitCode %s, the shell observed %s\n' \
         "$name" "$claimed" "$observed"
       printf '  %s\n' "$direction"
@@ -357,6 +371,11 @@ while IFS=' ' read -r name64 cmd64; do
     exit 2
   fi
 done < <(jq -r '(.mechanicalChecks // [])[] | "\(.name | @base64) \(.cmd | @base64)"' -- "$ARGS")
+
+if [ "$TRUST_PROVENANCE" = 1 ]; then
+  printf 'work-result.sh: mechanical checks trusted via %s provenance (skipped %s passing re-run(s), re-ran %s claimed failure(s))\n' \
+    "$PROV_KIND" "$TRUST_SKIPPED" "$TRUST_RERAN" >&2
+fi
 
 # ---- readOnly guard: a readOnly run that changed its tree FAILS, whatever the lens said ----------
 # readonly-guard.sh: exit 1 = changed paths (named on stdout), exit 2 = recorded baseline unreadable.

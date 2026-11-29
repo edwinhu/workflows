@@ -526,7 +526,7 @@ Never call any model API (no requests to ANTHROPIC_BASE_URL or any /v1/ endpoint
   # Flag only pattern occurrences added during this row (including worktrees created this row).
   local cross_provider=false cp_fail=""
   if [ "$provider" = "gemini" ] || [ "$provider" = "codex" ]; then
-    cp_fail=$(python3 "$PLUGIN_ROOT/skills/farm-out/scripts/cross-provider-scan.py" "$CWD" "$log.stamp" "$cp_start_head" 2>/dev/null || true)
+    cp_fail=$(python3 "$PLUGIN_ROOT/skills/farm-out/scripts/cross-provider-scan.py" "$CWD" "$log.stamp" "$cp_start_head" "$log" 2>/dev/null || true)
     if [ -n "$cp_fail" ]; then
       cross_provider=true
       rc=1
