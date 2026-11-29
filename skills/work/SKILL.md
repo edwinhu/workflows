@@ -278,7 +278,7 @@ run that dies.
 never a fresh `work-dispatch.sh`** — the first re-runs only the tasks that flagged and their dependents
 and carries the rest; the second re-runs every task, throwing away the round's verified work. The
 hold's first counted block and its `--brief` say so with the paths filled in — or, when the redispatch
-would be refused at its Tier 1 gate (plan-routed items, unchanged spec hash), say that the plan blocks instead.
+would be refused at its Tier 1 gate (plan-routed items with an unchanged spec hash, or an amended spec that did not address a mapped item), say that the plan blocks instead.
 
 ### The check command — the rules `hold-lint.ts` enforces
 
