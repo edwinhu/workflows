@@ -89,7 +89,7 @@ async function wake($: EngineInterface, views: View[], nowMs: number) {
       }
       continue
     }
-    if (v.state === 'running' || woke.has(v.id)) continue
+    if (v.state === 'running' || v.state === 'superseded' || woke.has(v.id)) continue
     woke.add(v.id)
     const key = `notified:${v.id}`
     if (await $.store.get(key)) continue
