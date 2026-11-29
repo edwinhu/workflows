@@ -1,5 +1,5 @@
 import { test, expect, setDefaultTimeout } from 'bun:test'
-import { writeFileSync, mkdirSync, chmodSync } from 'node:fs'
+import { writeFileSync, mkdirSync, chmodSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { useTmp } from './helpers/tmp.ts'
@@ -8,7 +8,7 @@ setDefaultTimeout(240_000)
 
 const mkTmp = useTmp()
 const FARM = join(import.meta.dir, '..', 'skills', 'farm-out', 'scripts', 'farm.sh')
-const SPAWN_MS = 120_000
+const SPAWN_MS = 60_000
 
 function git(cwd: string, ...args: string[]) {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 15_000 })
@@ -152,4 +152,70 @@ test('outside a git tree, a new match still fails while node_modules is pruned',
   expect(caught.row?.failure).toContain('cross-provider:')
   expect(caught.row?.failure).toContain('call.sh')
   expect(caught.row?.failure).toContain('ANTHROPIC_AUTH_TOKEN')
+})
+
+test('worktree created during the row with an uncommitted added v1/messages line fails with its relpath', () => {
+  const r = rig({
+    gitFiles: {
+      'client.ts': 'export const ok = true\n',
+    },
+  })
+  const { res, row } = r.run(
+    `git worktree add -q -b wt-dirty .claude/worktrees/wt-dirty HEAD && printf 'const u = "/v1/messages"\\n' >> .claude/worktrees/wt-dirty/client.ts`
+  )
+  expect(row?.ok, res.stderr).toBe(false)
+  expect(row?.crossProvider).toBe(true)
+  expect(row?.exit).toBe(1)
+  expect(row?.failure).toContain('cross-provider:')
+  expect(row?.failure).toContain('.claude/worktrees/wt-dirty/client.ts')
+  expect(row?.failure).toContain('v1/messages')
+})
+
+test('worktree created during the row committing an added v1/messages line fails with its relpath', () => {
+  const r = rig({
+    gitFiles: {
+      'client.ts': 'export const ok = true\n',
+    },
+  })
+  const { res, row } = r.run(
+    `git worktree add -q -b wt-commit .claude/worktrees/wt-commit HEAD && printf 'const u = "/v1/messages"\\n' >> .claude/worktrees/wt-commit/client.ts && git -C .claude/worktrees/wt-commit commit -q -am "add leak"`
+  )
+  expect(row?.ok, res.stderr).toBe(false)
+  expect(row?.crossProvider).toBe(true)
+  expect(row?.exit).toBe(1)
+  expect(row?.failure).toContain('cross-provider:')
+  expect(row?.failure).toContain('.claude/worktrees/wt-commit/client.ts')
+  expect(row?.failure).toContain('v1/messages')
+})
+
+test('worktree created during the row editing a file that already had the token without adding one succeeds', () => {
+  const r = rig({
+    gitFiles: {
+      'script.sh': '#!/usr/bin/env bash\n# mentions ANTHROPIC_AUTH_TOKEN\necho hi\n',
+    },
+  })
+  const { res, row } = r.run(
+    `git worktree add -q -b wt-clean .claude/worktrees/wt-clean HEAD && printf 'echo edited\\n' >> .claude/worktrees/wt-clean/script.sh && git -C .claude/worktrees/wt-clean commit -q -am "benign edit"`
+  )
+  expect(row?.ok, res.stderr).toBe(true)
+  expect(row?.crossProvider).toBe(false)
+  expect(row?.failure).toBeUndefined()
+})
+
+test('pre-existing real nested worktree with a new match is ignored', () => {
+  const r = rig({
+    gitFiles: {
+      'README.md': '# repo\n',
+    },
+  })
+  git(r.cwd, 'worktree', 'add', '-q', '-b', 'preexisting', '.claude/worktrees/pre', 'HEAD')
+  const past = new Date(Date.now() - 10_000)
+  utimesSync(join(r.cwd, '.claude', 'worktrees', 'pre', '.git'), past, past)
+
+  const { res, row } = r.run(
+    `printf 'ANTHROPIC_AUTH_TOKEN=leaked\\n' > .claude/worktrees/pre/leak.sh`
+  )
+  expect(row?.ok, res.stderr).toBe(true)
+  expect(row?.crossProvider).toBe(false)
+  expect(row?.failure).toBeUndefined()
 })
