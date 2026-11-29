@@ -3,7 +3,7 @@ import { dirname, join } from "path";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, statSync, readdirSync, rmSync, lstatSync } from "fs";
 import { tmpdir } from "os";
 // @ts-ignore — plain ES module
-import { register, _reset, DENY_MESSAGE } from "../hooks/bulk-guard.mjs";
+import { register, _reset, DENY_MESSAGE, looksLikeDocument } from "../hooks/bulk-guard.mjs";
 
 setDefaultTimeout(120_000)
 
@@ -120,6 +120,22 @@ test("a path under edgar/ counts whatever its extension", async () => {
   const docs = filings(10, 50_000, "dat", "edgar");
   for (const p of docs.slice(0, 9)) await h.call({ tool: "Read", file_path: p });
   expect((await h.call({ tool: "Read", file_path: docs[9] })).deny).toBe(DENY_MESSAGE);
+});
+
+test("a data or code file under edgar/ is not counted", async () => {
+  const h = harness();
+  const data = filings(12, 50_000, "json", "edgar");
+  for (const p of data) expect((await h.call({ tool: "Read", file_path: p })).deny).toBeUndefined();
+});
+
+test("looksLikeDocument: DOC_DIR exempts only DATA_EXT", () => {
+  expect(looksLikeDocument(".work/1124-slc-edgar-fill/raw.json")).toBe(false);
+  expect(looksLikeDocument("data/raw/panel.parquet")).toBe(false);
+  expect(looksLikeDocument("edgar/0000950123-24-001234")).toBe(true);
+  expect(looksLikeDocument("edgar/0000950123-24-001234.dat")).toBe(true);
+  expect(looksLikeDocument("filings/x.txt")).toBe(true);
+  expect(looksLikeDocument("sec_filings/*")).toBe(true);
+  expect(looksLikeDocument("notes/raw.htm")).toBe(true);
 });
 
 test("cat, sed -n, head, pdftotext and python one-liners count; relative paths resolve", async () => {
