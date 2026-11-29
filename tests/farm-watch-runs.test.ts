@@ -182,8 +182,8 @@ test('a beacon is fresh for four ticks, and only digits count', () => {
 test('the mod kit tests pass (scripts/mod-test.sh -> claude plugin test)', () => {
   if (spawnSync('bash', ['-c', 'command -v claude'], { timeout: 130_000 }).status !== 0) return
   const r = spawnSync('bash', [join(REPO, 'scripts', 'mod-test.sh')], { encoding: 'utf8', timeout: 120_000 })
-  // 29 watcher (4 of them the Jev forecast band, 2 a spawned session's report, 7 quiet heartbeat) + 5 watcher payload + 11 guards (hooks/mod-tests/guards.test.ts) + 20 per-edit Jev (hooks/mod-tests/jev.test.ts)
-  expect(r.stdout + r.stderr).toMatch(/\b65 pass\b/)
+  // 32 watcher (4 of them the Jev forecast band, 2 a spawned session's report, 7 quiet heartbeat, 3 superseded) + 5 watcher payload + 11 guards (hooks/mod-tests/guards.test.ts) + 20 per-edit Jev (hooks/mod-tests/jev.test.ts)
+  expect(r.stdout + r.stderr).toMatch(/\b68 pass\b/)
   expect(r.stdout + r.stderr).toMatch(/\b0 fail\b/)
   expect(r.status).toBe(0)
 }, 250_000)
@@ -458,5 +458,100 @@ describe('event-file values cannot break the one-line wake', () => {
     const text = wakeText(run(`spawn: START child out=${path} t=${T}\nspawn: DONE child DONE summary=ok\n`), NOW)
     expect(text.endsWith(' · report ' + path)).toBe(true)
     expect(text).not.toContain('…')
+  })
+})
+
+describe('superseded work runs', () => {
+  const R = '/w/.work/1128-doc-surfaces'
+  const OTHER = '/w/.work/1128-other'
+  const T = 1800000000
+  const NOW = (T + 120) * 1000
+  const withMtime = (runs: ReturnType<typeof parseEvents>, mtimeMs: number) =>
+    runs.map(r => ({ ...r, fileMtimeMs: mtimeMs }))
+
+  test('killed work-loop (exit 9) with a newer live work-round is superseded, not dead, and does not own the new round', () => {
+    const runs = [
+      // Loop EXIT trap wrote rc=9 even 1s after the new round started.
+      ...withMtime(parseEvents(`farm: START work-loop cwd=/w out=${R}/loop.exit expect=1 t=${T}\nfarm: DONE work-loop rc=9\n`, '/e/100.ndjson', 100, SID), (T + 61) * 1000),
+      ...withMtime(parseEvents(`farm: START work-round cwd=/w out=${R}/result.json expect=1 t=${T + 60}\nfarm: CLAIM work-round path=${R}/result.json \n`, '/e/200.ndjson', 200, SID), (T + 60) * 1000),
+    ]
+    const views = classify(runs, facts({
+      alive: new Set([200]),
+      loopExit: new Map([[`${R}/loop.exit`, '9']]),
+      loopExitAt: new Map([[`${R}/loop.exit`, (T + 61) * 1000]]),
+      phase: new Map([[R, '2/5 checks']]),
+    }))
+    const oldLoop = views.find(v => v.pid === 100)!
+    const newRound = views.find(v => v.pid === 200)!
+    expect(oldLoop.state).toBe('superseded')
+    expect(newRound.state).toBe('running')
+    expect(wakeable(views).map(v => v.pid)).toEqual([200])
+    const tbl = table(views, NOW)
+    expect(tbl).toContain('superseded')
+    expect(tbl).not.toContain('exit 9')
+    expect(tbl).not.toContain('GONE')
+    expect(statusLine(views, NOW)).toBe('work 1128-doc-surfaces 2/5 checks 1m')
+  })
+
+  test('killed work-round (GONE) with a newer live work-round is superseded', () => {
+    const runs = [
+      ...parseEvents(`farm: START work-round cwd=/w out=${R}/result.json expect=1 t=${T}\n`, '/e/101.ndjson', 101, SID),
+      ...parseEvents(`farm: START work-round cwd=/w out=${R}/result.json expect=1 t=${T + 60}\n`, '/e/201.ndjson', 201, SID),
+    ]
+    const views = classify(runs, facts({ alive: new Set([201]) }))
+    expect(views.find(v => v.pid === 101)!.state).toBe('superseded')
+    expect(views.find(v => v.pid === 201)!.state).toBe('running')
+    expect(wakeable(views).map(v => v.pid)).toEqual([201])
+    expect(table(views, NOW)).toContain('superseded')
+    expect(table(views, NOW)).not.toContain('GONE')
+  })
+
+  test('superseded work-loop stays superseded after the newer round finishes, and only the newer round wakes', () => {
+    const runs = [
+      ...withMtime(parseEvents(`farm: START work-loop cwd=/w out=${R}/loop.exit expect=1 t=${T}\nfarm: DONE work-loop rc=9\n`, '/e/100.ndjson', 100, SID), (T + 61) * 1000),
+      ...withMtime(parseEvents(`farm: START work-round cwd=/w out=${R}/result.json expect=1 t=${T + 60}\nfarm: DONE work-round ok\n`, '/e/200.ndjson', 200, SID), (T + 115) * 1000),
+    ]
+    const views = classify(runs, facts({
+      present: new Set([`${R}/result.json`]),
+      presentAt: new Map([[`${R}/result.json`, (T + 114) * 1000]]),
+    }))
+    expect(views.find(v => v.pid === 100)!.state).toBe('superseded')
+    expect(views.find(v => v.pid === 200)!.state).toBe('done')
+    const w = wakeable(views)
+    expect(w.map(v => v.pid)).toEqual([200])
+    expect(wakeText(w[0]!, NOW)).toBe(`work 1128-doc-surfaces: round ok, 1m · result ${R}/result.json`)
+  })
+
+  test('death with no newer round in the same runDir wakes as today (another runDir does not supersede it)', () => {
+    const runs = [
+      ...parseEvents(`farm: START work-loop cwd=/w out=${R}/loop.exit expect=1 t=${T}\nfarm: DONE work-loop rc=9\n`, '/e/100.ndjson', 100, SID),
+      ...parseEvents(`farm: START work-round cwd=/w out=${OTHER}/result.json expect=1 t=${T + 60}\n`, '/e/200.ndjson', 200, SID),
+    ]
+    const views = classify(runs, facts({ alive: new Set([200]) }))
+    const dead = views.find(v => v.pid === 100)!
+    expect(dead.state).toBe('done')
+    expect(wakeable(views).map(v => v.pid)).toEqual([100, 200])
+    expect(wakeText(dead, NOW)).toBe(`work 1128-doc-surfaces: exit 9 (dispatch died with no verdict), 2m · result ${R}/result.json`)
+  })
+
+  test('a work-loop that reached a real verdict (rc=3) is not superseded by a later round', () => {
+    const runs = [
+      ...withMtime(parseEvents(`farm: START work-loop cwd=/w out=${R}/loop.exit expect=1 t=${T}\nfarm: DONE work-loop rc=3\n`, '/e/100.ndjson', 100, SID), (T + 30) * 1000),
+      ...withMtime(parseEvents(`farm: START work-round cwd=/w out=${R}/result.json expect=1 t=${T + 60}\n`, '/e/200.ndjson', 200, SID), (T + 60) * 1000),
+    ]
+    const views = classify(runs, facts({ alive: new Set([200]) }))
+    expect(views.find(v => v.pid === 100)!.state).toBe('done')
+    expect(table(views, NOW)).toContain('done rc=3')
+  })
+
+  test('a work-round that died under its own dying work-loop (exit 9) does not suppress the loop death', () => {
+    const runs = [
+      ...withMtime(parseEvents(`farm: START work-round cwd=/w out=${R}/result.json expect=1 t=${T}\n`, '/e/100.ndjson', 100, SID), T * 1000),
+      ...withMtime(parseEvents(`farm: START work-loop cwd=/w out=${R}/loop.exit expect=1 t=${T + 2}\nfarm: DONE work-loop rc=9\n`, '/e/101.ndjson', 101, SID), (T + 30) * 1000),
+    ]
+    const views = classify(runs, facts())
+    expect(views.find(v => v.pid === 100)!.state).toBe('gone')
+    expect(views.find(v => v.pid === 101)!.state).toBe('done')
+    expect(wakeable(views).map(v => v.pid)).toEqual([101])
   })
 })

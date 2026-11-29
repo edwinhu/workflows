@@ -102,7 +102,7 @@ export type View = Run & {
   /** The artifacts absent or empty, and those present but older than START, each in artifactsOf order. */
   missingArtifacts: string[]
   staleArtifacts: string[]
-  state: 'running' | 'done' | 'gone'
+  state: 'running' | 'done' | 'gone' | 'superseded'
   startedMs: number
   /** For a work-loop: loop.exit's content when present. */
   loopExit?: string
@@ -227,13 +227,35 @@ export type Facts = {
   phase: Map<string, string>
 }
 
+const LOOP_EXITS: Record<string, string> = {
+  '0': 'gate passed', '2': 'bad arguments or result refused',
+  '3': 'redispatch refused at Tier 1', '5': 'NOT CONVERGING', '6': 'loop cap reached, gate failing',
+  '7': 'plan defect escalates to a human', '8': 'read-only run reached its verdict', '9': 'dispatch died with no verdict',
+}
+
+function loopExitCode(v: Pick<View, 'loopExit' | 'done'>): string | undefined {
+  return v.loopExit ?? v.done?.detail.match(/rc=(\d+)/)?.[1]
+}
+
+/** A work run that ended without a verdict (GONE, exit 9 / signal / unknown loop exit, or non-ok round). */
+function isDeadWithoutVerdict(v: View): boolean {
+  if (v.kind !== 'work-loop' && v.kind !== 'work-round') return false
+  if (v.state === 'gone') return true
+  if (v.state !== 'done') return false
+  if (v.kind === 'work-loop') {
+    const code = loopExitCode(v)
+    return code === undefined || code === '9' || !(code in LOOP_EXITS)
+  }
+  return v.done !== undefined && v.done.status !== 'ok'
+}
+
 export function classify(runs: Run[], facts: Facts): View[] {
   const workDirs = new Set<string>()
   for (const r of runs) {
     const k = kindOf(r)
     if ((k === 'work-round' || k === 'work-loop') && r.out) workDirs.add(dirname(r.out))
   }
-  return runs.map(r => {
+  const views: View[] = runs.map(r => {
     const kind = kindOf(r)
     const arts = artifactsOf(r)
     const startedMs = r.t ? r.t * 1000 : facts.firstSeen.get(r.file) ?? 0
@@ -263,21 +285,34 @@ export function classify(runs: Run[], facts: Facts): View[] {
       phase: runDir ? facts.phase.get(runDir) : undefined,
     }
   })
+  // Mark dead-without-verdict work runs superseded when a newer work run exists for the same runDir.
+  for (const v of views) {
+    if (!v.runDir || !isDeadWithoutVerdict(v)) continue
+    const newer = views.some(o =>
+      o !== v &&
+      o.runDir === v.runDir &&
+      (o.kind === 'work-loop' || o.kind === 'work-round') &&
+      o.startedMs > v.startedMs &&
+      (!isDeadWithoutVerdict(o) || !(v.kind === 'work-round' && o.kind === 'work-loop')),
+    )
+    if (newer) v.state = 'superseded'
+  }
+  return views
 }
 
-/** Which views wake the session. Nested farm rows report through their work run; a work round
- *  reports through a loop in its run directory that owns it: one still running, or one whose end
- *  (its event file's mtime) is unknown or not before the round's START. */
+/** Which views wake the session. Nested farm rows report through their work run; superseded work runs
+ *  never wake or own newer rounds; a work round reports through a loop in its run directory that owns
+ *  it: one still running, or one whose end (its event file's mtime) is unknown or not before the round's START. */
 export function wakeable(views: View[]): View[] {
   // runDir -> the latest START a loop there owns; Infinity for a running loop or one with no known end.
   const ownedUntil = new Map<string, number>()
   for (const v of views) {
-    if (v.kind !== 'work-loop' || !v.runDir) continue
+    if (v.kind !== 'work-loop' || !v.runDir || v.state === 'superseded') continue
     const end = v.state === 'running' || v.fileMtimeMs === undefined ? Infinity : v.fileMtimeMs
     ownedUntil.set(v.runDir, Math.max(ownedUntil.get(v.runDir) ?? -Infinity, end))
   }
   const owned = (v: View) => !!v.runDir && (ownedUntil.get(v.runDir) ?? -Infinity) >= v.startedMs
-  return views.filter(v => !v.nested && !(v.kind === 'work-round' && owned(v)))
+  return views.filter(v => !v.nested && v.state !== 'superseded' && !(v.kind === 'work-round' && owned(v)))
 }
 
 export function elapsed(ms: number): string {
@@ -319,6 +354,7 @@ function report(v: View): string {
 
 function stateWord(v: View): string {
   if (v.state === 'running') return v.phase ? `running ${v.phase}` : 'running'
+  if (v.state === 'superseded') return 'superseded'
   if (v.state === 'gone') return 'GONE'
   if (v.loopExit !== undefined) return `done exit ${v.loopExit}`
   return v.done ? `done ${v.done.status}` : 'done (artifact, no DONE line)'
@@ -338,12 +374,6 @@ export function table(views: View[], nowMs: number): string {
   const w = head.map((h, i) => Math.max(h.length, ...rows.map(r => (r[i] ?? '').length)))
   const fmt = (r: string[]) => r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(w[i] ?? 0))).join('  ')
   return [fmt(head), ...rows.map(fmt)].join('\n')
-}
-
-const LOOP_EXITS: Record<string, string> = {
-  '0': 'gate passed', '2': 'bad arguments or result refused',
-  '3': 'redispatch refused at Tier 1', '5': 'NOT CONVERGING', '6': 'loop cap reached, gate failing',
-  '7': 'plan defect escalates to a human', '8': 'read-only run reached its verdict', '9': 'dispatch died with no verdict',
 }
 
 /** The longest free-text value (label, status, summary, why) a wake takes from an event line, in characters. */
@@ -408,9 +438,10 @@ export function wakeText(v: View, nowMs: number, outcome?: Outcome): string {
     const dir = v.runDir ?? dirname(v.out)
     const head = `work ${oneLine(basename(dir))}`
     const result = fullPath(`${dir}/result.json`)
+    if (v.state === 'superseded') return `${head}: superseded after ${took}`
     if (v.state === 'gone') return `${head}: ${gone} · expected ${result} missing`
     if (v.kind === 'work-round') return `${head}: round ${v.done ? status : 'done'}, ${took} · result ${result}`
-    const code = oneLine(v.loopExit ?? v.done?.detail.match(/rc=(\d+)/)?.[1] ?? '?')
+    const code = oneLine(loopExitCode(v) ?? '?')
     const verdict = outcome && outcome.resultJson !== undefined ? `${verdictText(outcome.resultJson)}, ` : ''
     return `${head}: ${verdict}exit ${code} (${LOOP_EXITS[code] ?? 'see loop.log'}), ${took} · result ${result}`
   }
