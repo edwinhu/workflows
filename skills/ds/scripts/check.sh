@@ -65,4 +65,5 @@ else count_line tests 0 "command(s)" "— nothing in scope (declined by plan)" >
 if [ -n "$LINTCMD" ]; then legcount_run lint legcount_cmd lint "$PROJ" "$LINTCMD"; report lint "$LEG_STATUS"
 else count_line lint 0 "command(s)" "— nothing in scope (declined by plan)" >&2; report lint 0 "declined by plan"; fi
 
+legcount_recap
 exit "$RC"
