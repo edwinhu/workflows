@@ -1,0 +1,820 @@
+#!/usr/bin/env python3
+"""Computed nightly friction digest over Claude Code session transcripts and farm outcomes.
+
+    transcript-review [--since ISO|today|yesterday] [--until ISO] [--top N]
+                      [--out PATH] [--root ~/.claude/projects] [--outcomes PATH]
+
+No model calls — pure deterministic extraction and clustering:
+  1. Tool errors (is_error tool_result, excluding guard refusals and test-runner/canary output),
+     grouped by normalized message.
+  2. Guard refusals (farmOutOnly read-allowlist, working-tree git refusals, look-at image guard,
+     other PreToolUse hook errors).
+  3. Wasted work rounds and failed farm wakes (watcher wake lines joined to run loop.log and
+     farm-outcomes.jsonl, naming failing runs and rows).
+  4. Farm rows labelled wrong (last verdict per rowId wins; corrected verdicts are excluded).
+
+Exit 0 normally (including when no friction is found); exit 2 only if --root is unreadable.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# Normalization matching the prototype ad-hoc grouping.
+NORM_RE = re.compile(r"[0-9a-f]{7,}|/[\w./~-]+|\d+")
+
+# Guard refusal patterns.
+ALLOWLIST_RE = re.compile(r"`([^`]*)` is not on the read allowlist")
+CMD_WORD_RE = re.compile(
+    r"^[a-zA-Z0-9][a-zA-Z0-9_./+-]*$|^[./][a-zA-Z0-9_./+-]*[a-zA-Z0-9][a-zA-Z0-9_./+-]*$"
+)
+ENV_VAR_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]+$")
+WORKTREE_GIT_RE = re.compile(r"`git\s+([^`]+)`\s+changes the working tree")
+WORKTREE_PUSH_RE = re.compile(r"`git\s+(push)`\s+to\s+.+?working tree")
+LOOK_AT_FILE_RE = re.compile(r'--file\s+"([^"]+)"')
+PRETOOL_HOOK_RE = re.compile(r"(PreToolUse:[A-Za-z0-9_.-]+)\s+hook error")
+
+# Test-runner and canary output patterns (excluded from tool_error clusters as normal red-first work).
+TEST_RUNNER_PATTERNS = (
+    re.compile(r"^canary:\s", re.MULTILINE),
+    re.compile(r"^bun test v\d", re.MULTILINE),
+    re.compile(r"^Ran \d+ tests? across \d+ files?", re.MULTILINE),
+    re.compile(
+        r"={3,}.*(?:test session starts|\d+\s+failed|\d+\s+passed|short test summary info).*={3,}",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^\s*\d+\s+(?:failed|passed)(?:,\s*\d+\s+(?:passed|failed|skipped|errors?|warnings?))*\s+in\s+\d+(?:\.\d+)?s",
+        re.MULTILINE,
+    ),
+    re.compile(r"^\s*Test (?:Suites|Files)\s+", re.MULTILINE),
+    re.compile(r"^\s*Tests:?\s+\d+\s+(?:failed|passed)", re.MULTILINE),
+    re.compile(r"^\s*(?:FAIL|PASS)\s+\S+\.(?:test|spec)\.[jt]sx?", re.MULTILINE),
+    re.compile(r"^test result:\s+(?:ok|FAILED)\.\s+\d+\s+passed;", re.MULTILINE),
+    re.compile(r"^running\s+\d+\s+tests?$", re.MULTILINE),
+    re.compile(r"^---\s+FAIL:\s+\S+", re.MULTILINE),
+    re.compile(r"^(?:FAIL|ok)\s+\S+\s+\d+\.\d+s\b", re.MULTILINE),
+)
+BUN_PASS_RE = re.compile(r"^\s*\d+\s+pass$", re.MULTILINE)
+BUN_FAIL_RE = re.compile(r"^\s*\d+\s+fail$", re.MULTILINE)
+
+# Watcher wake patterns (must appear at start of a user wake message).
+WAKE_PREFIX = "The workflows plugin sent a message:"
+WORK_WAKE_LINE_RE = re.compile(
+    r"^work\s+(?P<run>\S+):\s+(?P<body>[^·\n]+?)(?:\s*·\s*result\s+(?P<result>\S+))?\s*$"
+)
+WORK_FAIL_RE = re.compile(
+    r"^(?:(?P<outcome>FAIL|PASS|ERROR),\s*)?exit\s+(?P<exit>\d+)\s*(?:\((?P<reason>[^)]*)\))?,?\s*(?P<dur>[0-9hms]+)"
+)
+FARM_FAIL_RE = re.compile(
+    r"^farm\s+(?P<label>\S+):\s+fail,\s*(?P<dur>[0-9hms]+)"
+)
+DUR_PART_RE = re.compile(r"(\d+)([hms])")
+AUTO_WHY_PREFIX_RE = re.compile(r"^auto\s+\[[^\]]+\]:\s*")
+JUDGEMENT_FAIL_RE = re.compile(r"^\[judgement[^\]]*\]\s*failed:\s*(.+)$", re.IGNORECASE)
+TOOL_ERR_TAG_RE = re.compile(r"</?tool_use_error>")
+
+# Ordered classification markers for loop.log.
+LOOP_MARKERS = (
+    ("REFUSED —", "REFUSED/flake"),
+    ("NOT CONVERGING", "NOT CONVERGING"),
+    ("REPORTED, not refused", "REPORTED-not-refused"),
+    ("routed to the PLAN", "routed to PLAN"),
+    ("BLOCKED:", "BLOCKED"),
+)
+
+
+@dataclass
+class Cluster:
+    key: str
+    category: str  # tool_error | guard | wasted_round | farm_wrong
+    label: str
+    count: int = 0
+    sessions: set[str] = field(default_factory=set)
+    citations: list[str] = field(default_factory=list)
+    citation_sessions: set[str] = field(default_factory=set)
+    cost_minutes: float = 0.0  # populated for wasted_round
+    details: list[str] = field(default_factory=list)
+    item_ids: list[str] = field(default_factory=list)
+
+    def add(
+        self,
+        session_key: str,
+        citation: str,
+        minutes: float = 0.0,
+        detail: str = "",
+        item_id: str = "",
+    ) -> None:
+        self.count += 1
+        self.sessions.add(session_key)
+        self.cost_minutes += minutes
+        if len(self.citations) == 0:
+            self.citations.append(citation)
+            self.citation_sessions.add(session_key)
+        elif len(self.citations) == 1:
+            self.citations.append(citation)
+            self.citation_sessions.add(session_key)
+        elif len(self.citation_sessions) == 1 and session_key not in self.citation_sessions:
+            # Upgrade second citation to a distinct session when available.
+            self.citations[1] = citation
+            self.citation_sessions.add(session_key)
+        if detail and len(self.details) < 10 and detail not in self.details:
+            self.details.append(detail)
+        if item_id and item_id not in self.item_ids:
+            self.item_ids.append(item_id)
+
+    @property
+    def sort_score(self) -> float:
+        if self.category == "wasted_round":
+            return self.cost_minutes
+        if self.category == "farm_wrong":
+            return self.count * 2.0
+        return float(self.count)
+
+    @property
+    def cost_str(self) -> str:
+        if self.category == "wasted_round":
+            if self.cost_minutes >= 1.0:
+                return f"{round(self.cost_minutes)}m"
+            return f"{self.cost_minutes:.1f}m"
+        if self.category == "farm_wrong":
+            return f"{self.count} row" if self.count == 1 else f"{self.count} rows"
+        return f"{self.count} turn" if self.count == 1 else f"{self.count} turns"
+
+
+def format_ids_into(base: str, item_ids: list[str], budget: int) -> str:
+    """Format `base` with optional `: id1, id2 (+N)` fitting within `budget` chars."""
+    if budget <= 1:
+        return base[: max(0, budget)]
+    if not item_ids:
+        if len(base) <= budget:
+            return base
+        return base[: budget - 1].rstrip() + "…"
+
+    full = f"{base}: {', '.join(item_ids)}"
+    if len(full) <= budget:
+        return full
+
+    for k in range(len(item_ids) - 1, 0, -1):
+        rem = len(item_ids) - k
+        cand = f"{base}: {', '.join(item_ids[:k])} (+{rem})"
+        if len(cand) <= budget:
+            return cand
+
+    rem = len(item_ids) - 1
+    tail = f" (+{rem})" if rem > 0 else ""
+    prefix = f"{base}: "
+    avail = budget - len(prefix) - len(tail)
+    if avail >= 4:
+        return f"{prefix}{item_ids[0][: avail - 1].rstrip()}…{tail}"
+    if len(base) <= budget:
+        return base
+    return base[: budget - 1].rstrip() + "…"
+
+
+def local_tz() -> dt.tzinfo:
+    return dt.datetime.now().astimezone().tzinfo or dt.timezone.utc
+
+
+def parse_time_bound(raw: str, tz: dt.tzinfo) -> dt.datetime:
+    low = raw.strip().lower()
+    now_local = dt.datetime.now(tz)
+    if low == "today":
+        return now_local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(dt.timezone.utc)
+    if low == "yesterday":
+        d = now_local.replace(hour=0, minute=0, second=0, microsecond=0) - dt.timedelta(days=1)
+        return d.astimezone(dt.timezone.utc)
+    parsed = dt.datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=tz)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def parse_ts(raw: str | None) -> float | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        return dt.datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def parse_duration_minutes(dur: str) -> float:
+    total_sec = 0
+    for val, unit in DUR_PART_RE.findall(dur):
+        n = int(val)
+        if unit == "h":
+            total_sec += n * 3600
+        elif unit == "m":
+            total_sec += n * 60
+        elif unit == "s":
+            total_sec += n
+    return total_sec / 60.0
+
+
+def text_of(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict):
+                t = item.get("type")
+                if t == "text":
+                    parts.append(str(item.get("text", "")))
+                elif t == "tool_result":
+                    parts.append(text_of(item.get("content")))
+        return "\n".join(parts)
+    return ""
+
+
+EXIT_CODE_ONLY_RE = re.compile(r"^Exit code \d+$")
+
+
+def normalize_message(msg: str) -> str:
+    cleaned = TOOL_ERR_TAG_RE.sub("", msg)
+    non_empty = [line.strip() for line in cleaned.splitlines() if line.strip()]
+    if not non_empty:
+        return ""
+    first = non_empty[0]
+    if EXIT_CODE_ONLY_RE.match(first) and len(non_empty) > 1:
+        first = f"{first}: {non_empty[1]}"
+    collapsed = " ".join(first.split())
+    return NORM_RE.sub("_", collapsed)[:75].strip()
+
+
+def is_command_word(token: str) -> bool:
+    """Return True if `token` looks like an actual command name rather than shell punctuation or env var."""
+    if not token or "=" in token or "\\" in token or any(ch.isspace() for ch in token):
+        return False
+    if ENV_VAR_NAME_RE.match(token):
+        return False
+    return bool(CMD_WORD_RE.match(token))
+
+
+def is_test_runner_output(tool_name: str, txt: str) -> bool:
+    """Return True if a Bash tool_result error is test-runner or canary output (normal red-first work)."""
+    if tool_name not in ("Bash", "?"):
+        return False
+    cleaned = TOOL_ERR_TAG_RE.sub("", txt)
+    for pat in TEST_RUNNER_PATTERNS:
+        if pat.search(cleaned):
+            return True
+    if BUN_PASS_RE.search(cleaned) and BUN_FAIL_RE.search(cleaned):
+        return True
+    return False
+
+
+def classify_farm_failure_kind(text: str, fallback_norm: bool = False) -> str:
+    """Map a farm failure or verdict `why` string to a concise failure kind."""
+    s = AUTO_WHY_PREFIX_RE.sub("", text).strip()
+    low = s.lower()
+    if low.startswith("cross-provider:") or "cross-provider:" in low:
+        return "cross-provider"
+    if "dev constraint gate failed" in low or low.startswith("dev-gate:"):
+        return "dev-gate"
+    if low.startswith("expect missing:") or "expect missing:" in low:
+        return "expect missing"
+    if "ended with background job" in low or "orphaned background" in low:
+        return "background job"
+    mj = JUDGEMENT_FAIL_RE.match(s)
+    if mj:
+        return f"judgement ({mj.group(1).strip()})"
+    if "timed out" in low or low.startswith("timeout"):
+        return "timeout"
+    if fallback_norm:
+        return normalize_message(s) or "unknown failure"
+    return "fail"
+
+
+def classify_guard(txt: str, tool_name: str, tool_input: dict | None) -> tuple[str, str] | None:
+    # 1. Look-at image guard
+    if "Use look-at skill instead of Read for images" in txt:
+        ext = ""
+        if isinstance(tool_input, dict):
+            fp = tool_input.get("file_path")
+            if isinstance(fp, str) and fp:
+                ext = Path(fp).suffix.lower()
+        if not ext:
+            m = LOOK_AT_FILE_RE.search(txt)
+            if m:
+                ext = Path(m.group(1)).suffix.lower()
+        ext = ext or "(no-ext)"
+        return f"guard:look-at:{ext}", f"look-at image guard ({ext})"
+
+    # Only treat PreToolUse hook errors (or direct farmOutOnly refusals) as guard refusals
+    # so unit-test failures printing allowlist strings aren't misclassified.
+    is_hook_err = "PreToolUse:" in txt or "farmOutOnly" in txt
+    if not is_hook_err:
+        return None
+
+    # 2. farmOutOnly read-allowlist refusal
+    m = ALLOWLIST_RE.search(txt)
+    if m and ("Refused:" in txt or "farmOutOnly" in txt or "PreToolUse:" in txt):
+        cmd = m.group(1).strip()
+        if not is_command_word(cmd):
+            return "guard:allowlist:(unparsed)", "allowlist refused (unparsed)"
+        return f"guard:allowlist:{cmd}", f"allowlist refused `{cmd}`"
+
+    # 3. Working-tree git refusal
+    m = WORKTREE_GIT_RE.search(txt) or WORKTREE_PUSH_RE.search(txt)
+    if m:
+        sub = m.group(1).strip().split()[0]
+        return f"guard:working-tree:git-{sub}", f"working-tree refused `git {sub}`"
+
+    # 4. Other PreToolUse hook errors keyed by hook
+    m = PRETOOL_HOOK_RE.search(txt)
+    if m:
+        hook = m.group(1)
+        return f"guard:hook:{hook}", f"{hook} hook error"
+
+    return None
+
+
+def classify_loop_log(result_path: str | None) -> tuple[str | None, list[str]]:
+    if not result_path:
+        return None, []
+    log_path = Path(result_path).parent / "loop.log"
+    if not log_path.is_file():
+        return None, []
+    try:
+        content = log_path.read_text(errors="replace")
+    except OSError:
+        return None, []
+    matched: list[str] = []
+    for needle, label in LOOP_MARKERS:
+        if needle in content:
+            matched.append(label)
+    if not matched:
+        return None, []
+    return matched[0], matched
+
+
+def iter_transcript_files(root: Path, since_ts: float, now_ts: float) -> list[tuple[str, str, Path]]:
+    """Return (project_name, session8, path) for every non-canary main + subagent jsonl."""
+    results: list[tuple[str, str, Path]] = []
+    with os.scandir(root) as proj_it:
+        for proj_entry in proj_it:
+            if not proj_entry.is_dir():
+                continue
+            proj_name = proj_entry.name
+            if "workflows-canary" in proj_name:
+                continue
+            try:
+                with os.scandir(proj_entry.path) as items:
+                    for item in items:
+                        if item.is_file() and item.name.endswith(".jsonl"):
+                            if since_ts <= now_ts + 60:
+                                try:
+                                    if item.stat().st_mtime < since_ts - 60:
+                                        continue
+                                except OSError:
+                                    continue
+                            sess8 = item.name[:-6][:8]
+                            results.append((proj_name, sess8, Path(item.path)))
+                        elif item.is_dir():
+                            sub_dir = os.path.join(item.path, "subagents")
+                            if os.path.isdir(sub_dir):
+                                sess8 = item.name[:8]
+                                try:
+                                    with os.scandir(sub_dir) as subs:
+                                        for sub in subs:
+                                            if sub.is_file() and sub.name.endswith(".jsonl"):
+                                                if since_ts <= now_ts + 60:
+                                                    try:
+                                                        if sub.stat().st_mtime < since_ts - 60:
+                                                            continue
+                                                    except OSError:
+                                                        continue
+                                                results.append((proj_name, sess8, Path(sub.path)))
+                                except OSError:
+                                    continue
+            except OSError:
+                continue
+    results.sort(key=lambda x: str(x[2]))
+    return results
+
+
+def scan_transcript(
+    proj: str,
+    sess8: str,
+    path: Path,
+    since_ts: float,
+    until_ts: float | None,
+    clusters: dict[str, Cluster],
+    label_failure_kinds: dict[str, str],
+    excluded_test_runs: list[str],
+) -> bool:
+    """Stream one transcript line by line. Returns True if any entry fell in the window."""
+    in_window = False
+    had_in_window = False
+    tool_uses: dict[str, tuple[str, dict | None]] = {}
+    session_key = f"{proj}/{sess8}"
+
+    def get_cluster(key: str, category: str, label: str) -> Cluster:
+        c = clusters.get(key)
+        if c is None:
+            c = Cluster(key=key, category=category, label=label)
+            clusters[key] = c
+        return c
+
+    try:
+        f = open(path, "r", encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+    with f:
+        for ln, line in enumerate(f, 1):
+            if not line.strip():
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict):
+                continue
+
+            ts_val = parse_ts(d.get("timestamp"))
+            if ts_val is not None:
+                in_window = ts_val >= since_ts and (until_ts is None or ts_val <= until_ts)
+                if in_window:
+                    had_in_window = True
+
+            msg = d.get("message")
+            if not isinstance(msg, dict):
+                continue
+            content = msg.get("content")
+            dtype = d.get("type")
+
+            # Track tool_use even slightly before window so tool_result inside window knows its input.
+            if dtype == "assistant" and isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "tool_use":
+                        tid = block.get("id")
+                        if isinstance(tid, str):
+                            inp = block.get("input")
+                            tool_uses[tid] = (
+                                str(block.get("name") or "?"),
+                                inp if isinstance(inp, dict) else None,
+                            )
+                continue
+
+            if not in_window or dtype != "user":
+                continue
+
+            citation = f"{proj}/{sess8}:{ln}"
+
+            # Tool results (errors and guard refusals)
+            if isinstance(content, list) and any(
+                isinstance(b, dict) and b.get("type") == "tool_result" for b in content
+            ):
+                for block in content:
+                    if not isinstance(block, dict) or block.get("type") != "tool_result":
+                        continue
+                    if not block.get("is_error"):
+                        continue
+                    txt = text_of(block.get("content"))
+                    if not txt.strip():
+                        continue
+                    tname, tinp = tool_uses.get(str(block.get("tool_use_id") or ""), ("?", None))
+                    guard = classify_guard(txt, tname, tinp)
+                    if guard is not None:
+                        gkey, glabel = guard
+                        c = get_cluster(gkey, "guard", glabel)
+                        c.add(session_key, citation, detail=f"[{tname}] {txt.splitlines()[0][:120]}")
+                    elif is_test_runner_output(tname, txt):
+                        excluded_test_runs.append(session_key)
+                    else:
+                        norm = normalize_message(txt)
+                        if not norm:
+                            continue
+                        c = get_cluster(f"tool_error:{norm}", "tool_error", f"tool error: {norm}")
+                        c.add(session_key, citation, detail=f"[{tname}] {norm}")
+                continue
+
+            # Watcher wake lines (user text message starting with WAKE_PREFIX)
+            txt = text_of(content).lstrip()
+            if not txt.startswith(WAKE_PREFIX):
+                continue
+            rest = txt[len(WAKE_PREFIX):].lstrip()
+            wake_line = rest.splitlines()[0].strip() if rest else ""
+            if not wake_line:
+                continue
+
+            mw = WORK_WAKE_LINE_RE.match(wake_line)
+            if mw:
+                run_name = mw.group("run")
+                body = mw.group("body").strip()
+                result_path = mw.group("result")
+                mf = WORK_FAIL_RE.match(body)
+                if mf:
+                    exit_code = int(mf.group("exit"))
+                    outcome = (mf.group("outcome") or "").upper()
+                    if outcome == "PASS" and exit_code == 0:
+                        continue
+                    if exit_code == 0 and outcome != "FAIL":
+                        continue
+                    reason = (mf.group("reason") or f"exit {exit_code}").strip()
+                    mins = parse_duration_minutes(mf.group("dur"))
+                    primary, all_markers = classify_loop_log(result_path)
+                    cause = primary or reason
+                    ckey = f"wasted:work:{cause}"
+                    clabel = f"wasted rounds — {cause}"
+                    detail = f"{run_name} ({mf.group('dur')})"
+                    if all_markers:
+                        detail += f" [{', '.join(all_markers)}]"
+                    c = get_cluster(ckey, "wasted_round", clabel)
+                    c.add(session_key, citation, minutes=mins, detail=detail, item_id=run_name)
+                continue
+
+            mfarm = FARM_FAIL_RE.match(wake_line)
+            if mfarm:
+                label = mfarm.group("label")
+                mins = parse_duration_minutes(mfarm.group("dur"))
+                kind = label_failure_kinds.get(label)
+                if not kind:
+                    kind = "expect missing" if "MISSING" in wake_line else "fail"
+                c = get_cluster(f"wasted:farm:{kind}", "wasted_round", f"farm rows failed — {kind}")
+                c.add(
+                    session_key,
+                    citation,
+                    minutes=mins,
+                    detail=f"{label} ({mfarm.group('dur')})",
+                    item_id=label,
+                )
+
+    return had_in_window
+
+
+def scan_farm_outcomes(
+    outcomes_path: Path,
+    since_ts: float,
+    until_ts: float | None,
+    clusters: dict[str, Cluster],
+) -> dict[str, str]:
+    """Scan farm-outcomes.jsonl, populate farm_wrong clusters (last verdict wins), and return label -> failure kind."""
+    label_failure_kinds: dict[str, str] = {}
+    if not outcomes_path.is_file():
+        return label_failure_kinds
+    try:
+        f = open(outcomes_path, "r", encoding="utf-8", errors="replace")
+    except OSError:
+        return label_failure_kinds
+
+    # Track rows and verdicts by rowId; last verdict per rowId wins.
+    rows: dict[str, tuple[int, str, str, bool | None, str]] = {}  # rid -> (ln, proj, label, ok, failure)
+    last_verdict: dict[str, tuple[int, str, str]] = {}  # rid -> (ln, verdict_lower, why)
+    row_order: list[str] = []
+    seen_rids: set[str] = set()
+
+    with f:
+        for ln, line in enumerate(f, 1):
+            if not line.strip():
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            ts_val = parse_ts(d.get("ts"))
+            if ts_val is None or ts_val < since_ts or (until_ts is not None and ts_val > until_ts):
+                continue
+            cwd = str(d.get("cwd") or "")
+            if "workflows-canary" in cwd:
+                continue
+
+            rid = str(d.get("rowId") or f"line-{ln}")
+            if rid not in seen_rids:
+                seen_rids.add(rid)
+                row_order.append(rid)
+
+            rtype = d.get("type")
+            if rtype == "row":
+                failure = str(d.get("failure") or "").strip()
+                label = str(d.get("label") or "").strip()
+                ok_val = d.get("ok") if isinstance(d.get("ok"), bool) else None
+                proj = Path(cwd).name if cwd else "farm-outcomes"
+                rows[rid] = (ln, proj, label, ok_val, failure)
+                if label and ok_val is False and failure:
+                    kind = classify_farm_failure_kind(failure)
+                    if kind != "fail" or label not in label_failure_kinds:
+                        label_failure_kinds[label] = kind
+            elif rtype == "verdict":
+                verdict = str(d.get("verdict") or "").strip().lower()
+                why = AUTO_WHY_PREFIX_RE.sub("", str(d.get("why") or "")).strip()
+                last_verdict[rid] = (ln, verdict, why)
+                if verdict == "wrong" and why:
+                    rinfo = rows.get(rid)
+                    if rinfo and rinfo[2]:
+                        kind = classify_farm_failure_kind(why)
+                        if kind != "fail" and rinfo[2] not in label_failure_kinds:
+                            label_failure_kinds[rinfo[2]] = kind
+
+    for rid in row_order:
+        rinfo = rows.get(rid)
+        vinfo = last_verdict.get(rid)
+        if vinfo is not None:
+            vln, verdict, why = vinfo
+            if verdict != "wrong":
+                # Later corrected / right verdict overrides earlier wrong verdict or ok=False row.
+                continue
+            ln = vln
+            proj = rinfo[1] if rinfo else "farm-outcomes"
+            label = rinfo[2] if rinfo else ""
+            text = why or (rinfo[4] if rinfo and rinfo[4] else "verdict wrong")
+        elif rinfo is not None and rinfo[3] is False:
+            ln, proj, label, _, failure = rinfo
+            text = failure if failure else f"row failed ({label or 'unknown'})"
+        else:
+            continue
+
+        kind = classify_farm_failure_kind(text, fallback_norm=True)
+        ckey = f"farm_wrong:{kind}"
+        c = clusters.get(ckey)
+        if c is None:
+            c = Cluster(key=ckey, category="farm_wrong", label=f"farm wrong — {kind}")
+            clusters[ckey] = c
+        parts = rid.split("-")
+        short_id = parts[-2][:8] if len(parts) >= 3 and len(parts[-2]) >= 6 else rid[:8]
+        c.add(
+            f"{proj}/{rid}",
+            f"{proj}/{short_id}:{ln}",
+            detail=f"{rid}: {text.splitlines()[0][:120]}",
+            item_id=label,
+        )
+
+    return label_failure_kinds
+
+
+def format_stdout_line(c: Cluster, max_len: int = 90) -> str:
+    sess_n = len(c.sessions)
+    sess_word = "session" if sess_n == 1 else "sessions"
+    prefix = f"{c.cost_str} · {c.count}x · "
+    suffix = f" ({sess_n} {sess_word})"
+    budget = max_len - len(prefix) - len(suffix)
+    if budget <= 1:
+        return (prefix + suffix)[:max_len]
+    label = format_ids_into(c.label, c.item_ids, budget)
+    return f"{prefix}{label}{suffix}"
+
+
+def render_report(
+    ranked: list[Cluster],
+    scanned_count: int,
+    since_dt: dt.datetime,
+    until_dt: dt.datetime | None,
+    root: Path,
+    excluded_test_runs: list[str],
+) -> str:
+    tz = local_tz()
+    since_local = since_dt.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z")
+    until_local = until_dt.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z") if until_dt else "now"
+    excl_n = len(excluded_test_runs)
+    excl_sess = len(set(excluded_test_runs))
+    excl_turn_word = "turn" if excl_n == 1 else "turns"
+    excl_sess_word = "session" if excl_sess == 1 else "sessions"
+    lines: list[str] = [
+        "# Nightly transcript review",
+        "",
+        f"- Window: {since_local} → {until_local}",
+        f"- Root: `{root}`",
+        f"- Transcripts scanned (in window): {scanned_count}",
+        f"- Clusters found: {len(ranked)}",
+        f"- Test-runner / canary errors excluded: {excl_n} {excl_turn_word} ({excl_sess} {excl_sess_word})",
+        "",
+    ]
+    if not ranked:
+        lines.append(f"No friction found ({scanned_count} transcripts scanned).")
+        lines.append("")
+        return "\n".join(lines)
+
+    lines.extend([
+        "## Findings (ranked by estimated cost)",
+        "",
+        "| # | Category | Est. cost | Count | Sessions | Pattern | Citations |",
+        "|---|---|---:|---:|---:|---|---|",
+    ])
+    for idx, c in enumerate(ranked, 1):
+        cites = ", ".join(f"`{x}`" for x in c.citations[:2]) or "—"
+        pat = format_ids_into(c.label, c.item_ids, 115).replace("|", "\\|")
+        lines.append(
+            f"| {idx} | {c.category} | {c.cost_str} | {c.count} | {len(c.sessions)} | {pat} | {cites} |"
+        )
+
+    lines.extend(["", "## Cluster details", ""])
+    for idx, c in enumerate(ranked, 1):
+        heading = format_ids_into(c.label, c.item_ids, 140)
+        lines.append(f"### {idx}. {heading}")
+        lines.append("")
+        lines.append(
+            f"- **Category:** {c.category} · **Est. cost:** {c.cost_str} · "
+            f"**Count:** {c.count} · **Sessions:** {len(c.sessions)}"
+        )
+        if c.citations:
+            lines.append("- **Citations:** " + ", ".join(f"`{x}`" for x in c.citations[:2]))
+        if c.details:
+            lines.append("- **Examples:**")
+            for det in c.details[:5]:
+                lines.append(f"  - {det}")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="transcript-review",
+        description="Computed nightly friction digest over Claude Code session transcripts.",
+    )
+    p.add_argument("--since", default="today", help="Window start: ISO timestamp, 'today' (default), or 'yesterday'")
+    p.add_argument("--until", default=None, help="Optional window end: ISO timestamp")
+    p.add_argument("--top", type=int, default=3, help="Number of top clusters to print to stdout (default: 3)")
+    p.add_argument(
+        "--out",
+        default=None,
+        help="Markdown report output path (default: /tmp/transcript-review-<YYYY-MM-DD>.md)",
+    )
+    p.add_argument(
+        "--root",
+        default="~/.claude/projects",
+        help="Transcript projects root (default: ~/.claude/projects)",
+    )
+    p.add_argument(
+        "--outcomes",
+        default=None,
+        help="Path to farm-outcomes.jsonl (default: $FARM_OUTCOMES or ~/.local/state/workflows/farm-outcomes.jsonl)",
+    )
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    tz = local_tz()
+    try:
+        since_dt = parse_time_bound(args.since, tz)
+        until_dt = parse_time_bound(args.until, tz) if args.until else None
+    except ValueError as e:
+        print(f"transcript-review: invalid timestamp: {e}", file=sys.stderr)
+        return 2
+
+    root = Path(os.path.expanduser(args.root))
+    if not root.is_dir():
+        print(f"transcript-review: unreadable root: {root}", file=sys.stderr)
+        return 2
+    try:
+        os.listdir(root)
+    except OSError as e:
+        print(f"transcript-review: unreadable root {root}: {e}", file=sys.stderr)
+        return 2
+
+    today_str = dt.datetime.now(tz).date().isoformat()
+    out_path = Path(os.path.expanduser(args.out)) if args.out else Path(f"/tmp/transcript-review-{today_str}.md")
+    outcomes_raw = args.outcomes or os.environ.get("FARM_OUTCOMES") or "~/.local/state/workflows/farm-outcomes.jsonl"
+    outcomes_path = Path(os.path.expanduser(outcomes_raw))
+
+    since_ts = since_dt.timestamp()
+    until_ts = until_dt.timestamp() if until_dt else None
+    now_ts = dt.datetime.now(dt.timezone.utc).timestamp()
+
+    clusters: dict[str, Cluster] = {}
+    label_failure_kinds = scan_farm_outcomes(outcomes_path, since_ts, until_ts, clusters)
+
+    scanned_count = 0
+    excluded_test_runs: list[str] = []
+    for proj, sess8, path in iter_transcript_files(root, since_ts, now_ts):
+        if scan_transcript(
+            proj, sess8, path, since_ts, until_ts, clusters, label_failure_kinds, excluded_test_runs
+        ):
+            scanned_count += 1
+
+    ranked = sorted(
+        clusters.values(),
+        key=lambda c: (-c.sort_score, -c.count, -len(c.sessions), c.label),
+    )
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(
+        render_report(ranked, scanned_count, since_dt, until_dt, root, excluded_test_runs),
+        encoding="utf-8",
+    )
+
+    if not ranked:
+        print(f"no friction found ({scanned_count} transcripts scanned)")
+        return 0
+
+    top_n = max(0, args.top)
+    for c in ranked[:top_n]:
+        print(format_stdout_line(c, max_len=90))
+    print(f"report: {out_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
