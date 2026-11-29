@@ -29,6 +29,8 @@ export const OFF_MESSAGE =
   "bulk-guard: BULK_GUARD_OFF is the user's override, set in their environment before the session starts; a command may not set it.";
 
 const DOC_EXT = /\.(txt|htm|html|xml|sgml|pdf|nc)$/i;
+const DATA_EXT =
+  /\.(json|jsonl|ndjson|csv|tsv|parquet|feather|arrow|pkl|pickle|npy|npz|py|ts|js|mjs|cjs|sh|md|yaml|yml|toml|log|db|sqlite|duckdb)$/i;
 const DOC_DIR = /(^|[\/_.-])(filings|archives|edgar|raw|prospect)/i;
 const READ_VERB = /^(cat|head|tail|less|more|pdftotext|strings|bat|zcat)$/;
 const SCRIPT_VERB = /^(python3?|awk|gawk|mawk|perl)$/;
@@ -181,9 +183,8 @@ export function readerCandidates(cmd) {
 }
 
 /** A path is a document candidate by its name; size is checked separately. */
-// A directory name alone never makes a typed data/code file (.json, .parquet, .py, ...) a document.
-export const looksLikeDocument = (p) =>
-  DOC_EXT.test(p) || (DOC_DIR.test(p) && !/\.[^.]+$/.test(p.slice(p.lastIndexOf("/") + 1)));
+// A directory name alone never makes a data/code file (.json, .parquet, .py, ...) a document.
+export const looksLikeDocument = (p) => DOC_EXT.test(p) || (DOC_DIR.test(p) && !DATA_EXT.test(p));
 
 const AGENT_CALL =
   /(^|[\s;&|(`"'])((\S*\/)?claude\s+([^\n;|&]*\s)?(-p|--print)\b|(\S*\/)?codex\s+exec\b|(\S*\/)?gemini(\s|$|["'])|(\S*\/)?agy\s+([^\n;|&]*\s)?-p\b|(\S*\/)?(farm|farm-team|work-dispatch)\.sh\b)/;
