@@ -282,7 +282,7 @@ describe('the redCommand probe runs at dispatch, not a round later', () => {
       const p = join(dir, 'args.json')
       writeFileSync(p, JSON.stringify({ projectDir: dir, ...argsObj }, null, 2))
       try {
-        const out = execFileSync('bash', [SCRIPT, '--red-probe', p], { encoding: 'utf8', cwd: dir })
+        const out = execFileSync('bash', [SCRIPT, '--red-probe', p], { encoding: 'utf8', cwd: dir, timeout: 60_000 })
         return { code: 0, out }
       } catch (e: any) {
         return { code: e.status ?? -1, out: (e.stdout ?? '') + (e.stderr ?? '') }
