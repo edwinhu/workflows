@@ -297,6 +297,34 @@ test("agentLoop: non-dispatching farm/work-dispatch modes and cat/tee heredoc pr
   expect(agentLoop(`for r in a b; do bash work-dispatch.sh --dispatch $r; done`)).toBe(true);
 });
 
+test("agentLoop: xargs/parallel and agent words count only in command position", () => {
+  // (c) "parallel" inside a quoted echo and hyphenated token is not a loop driver
+  expect(
+    agentLoop(
+      `grep -q delegate-parallel-jobs ~/.claude/x/MEMORY.md || echo "- [Delegate parallel jobs](delegate-parallel-jobs.md) — no-browser jobs go to farm.sh rows or spawned sessions in parallel, not serially here" >> ~/.claude/x/MEMORY.md`,
+    ),
+  ).toBe(false);
+  // (d) directory argument ending in /gemini is not an agent call
+  expect(
+    agentLoop(
+      `cd /home/eh/projects/nevada/data; for t in tx nv2611; do echo "== $t"; ls raw/events_$t | head -20; ls interim/events_$t/gemini 2>&1 | head; done`,
+    ),
+  ).toBe(false);
+  // agent words as arguments to other commands inside a loop are not agent calls
+  expect(agentLoop(`for f in a b; do grep -n claude $f; done`)).toBe(false);
+  expect(agentLoop(`for f in a b; do cat farm.sh; done`)).toBe(false);
+  expect(agentLoop(`for f in a b; do grep claude -p "$f"; done`)).toBe(false);
+
+  // Real agent calls in command position (and xargs/parallel/find -exec/bash -c) stay denied
+  expect(agentLoop(`for f in a b; do claude -p "x $f"; done`)).toBe(true);
+  expect(agentLoop(`ls *.json | xargs -I{} bash farm.sh --tasks {}`)).toBe(true);
+  expect(agentLoop(`ls | parallel gemini -p {}`)).toBe(true);
+  expect(agentLoop(`for f in a b; do timeout 60 claude -p x; done`)).toBe(true);
+  expect(agentLoop(`for f in a b; do FOO=1 /usr/local/bin/gemini -p x; done`)).toBe(true);
+  expect(agentLoop(`find . -name '*.md' -exec claude -p {} \\;`)).toBe(true);
+  expect(agentLoop(`for f in a b; do bash -c "claude -p $f"; done`)).toBe(true);
+});
+
 const LOOP_PY = `import anthropic, glob
 client = anthropic.Anthropic()
 for path in glob.glob("filings/*.txt"):
