@@ -734,11 +734,14 @@ run_loop() {
     fi
     warn "iteration $i: ${#FLOOR_KEYS[@]} floors, $SCAN_STALL since progress"
     
-    local log err child_pid wd_out
+    local log err child_pid wd_out cp_start_head="" cp_fail=""
     log=$(mktemp -t grind-out.XXXXXX.jsonl)
     err=$(mktemp -t grind-out.XXXXXX.err)
+    if [ "$runner" = "gemini-code" ] || [ "$runner" = "codex-code" ]; then
+      cp_start_head=$(git -C "$PWD" rev-parse --verify HEAD 2>/dev/null || true)
+    fi
     touch "$log.stamp"
-    
+
     # The markers that tell `stop` it is being run by an iteration rather than by the operator, and
     # that an iteration is itself a delegated worker — functionally a farm-out child, so the
     # main-thread guards exempt it the same way and it must not farm out its own bookkeeping again.
@@ -746,15 +749,17 @@ run_loop() {
     # and nothing else; the operator's own shell never has them, which is why their stop still works.
     GRIND_ITERATION=$i FARM_OUT_CHILD=1 "${cmd[@]}" > "$log" 2>"$err" &
     child_pid=$!
-    
+
     ROOT=$(dirname "$(dirname "$(dirname "$(dirname "$SELF")")")")
     wd_out=$(python3 "$ROOT/skills/farm-out/scripts/watchdog.py" "$child_pid" "$log" "${FARM_TASK_BUDGET:-4000000}" "${FARM_MAX_TURNS:-250}")
     wait "$child_pid" 2>/dev/null || true
     rc=$?
-    
+
     local wd_tokens=$(printf '%s' "$wd_out" | jq -r '.tokensW // 0')
     if [ "$runner" = "gemini-code" ] || [ "$runner" = "codex-code" ]; then
-      if find "$PWD" -newer "$log.stamp" -type f -exec grep -lE 'v1/messages|ANTHROPIC_AUTH_TOKEN' {} + 2>/dev/null | grep -q .; then
+      cp_fail=$(python3 "$ROOT/skills/farm-out/scripts/cross-provider-scan.py" "$PWD" "$log.stamp" "$cp_start_head" 2>/dev/null || true)
+      if [ -n "$cp_fail" ]; then
+        warn "$cp_fail"
         rc=1
       fi
     fi

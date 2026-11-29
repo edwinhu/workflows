@@ -25,7 +25,7 @@
  */
 import { describe, expect, test, afterAll, setDefaultTimeout } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, chmodSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { grindEnv } from './grind-test-env'
@@ -265,4 +265,72 @@ describe('the operator still owns stop', () => {
     expect(grind(['stop', '--journal', journal]).status).toBe(0)
     expect(grind(args('9')).status).toBe(5)
   }, 300_000)
+})
+
+describe('cross-provider guard uses the shared scanner', () => {
+  test('grind.sh calls cross-provider-scan.py and no longer uses find -exec grep -lE', () => {
+    const src = readFileSync(GRIND, 'utf8')
+    expect(src).toContain('skills/farm-out/scripts/cross-provider-scan.py')
+    expect(src).not.toContain('-exec grep -lE')
+  })
+
+  test('gemini-code editing a tracked file with existing token succeeds, while adding v1/messages fails iter', () => {
+    const d = workdir('grind-crossprov')
+    const bin = join(d, 'bin')
+    const repo = join(d, 'repo')
+    const journal = join(d, 'journal.jsonl')
+    mkdirSync(bin, { recursive: true })
+    mkdirSync(repo, { recursive: true })
+
+    const git = (...args: string[]) => {
+      const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: 15_000 })
+      if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr}`)
+    }
+    git('init', '-q')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    writeFileSync(join(repo, 'guard.sh'), '#!/usr/bin/env bash\n# ANTHROPIC_AUTH_TOKEN\necho ok\n')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'init')
+
+    const check = script(d, 'check.sh', 'exit 1')
+    writeFileSync(join(d, 'prompt.txt'), 'work')
+    // Iteration 1: benign edit to file already holding ANTHROPIC_AUTH_TOKEN.
+    // Iteration 2: adds a new v1/messages line.
+    script(
+      bin,
+      'gemini-code',
+      [
+        `if [ "\${GRIND_ITERATION:-}" = "1" ]; then`,
+        `  printf 'echo benign\\n' >> guard.sh`,
+        `else`,
+        `  printf 'curl /v1/messages\\n' >> guard.sh`,
+        `fi`,
+        `printf '%s\\n' '{"type":"result","subtype":"success","result":"done"}'`,
+      ].join('\n'),
+    )
+
+    const env = grindEnv()
+    env.PATH = `${bin}:${env.PATH}`
+    const r = spawnSync(
+      'bash',
+      [
+        GRIND, 'run',
+        '--journal', journal,
+        '--check', check,
+        '--runner', 'gemini-code',
+        '--prompt-file', join(d, 'prompt.txt'),
+        '--max-iters', '2',
+        '--sleep', '0',
+        '--stall-after', '0',
+      ],
+      { cwd: repo, encoding: 'utf8', timeout: 60_000, env },
+    )
+    expect(r.status).toBe(4)
+    const ends = records(journal).filter(x => x.kind === 'iter_end')
+    expect(ends.map(x => [x.i, x.exit])).toEqual([
+      [1, 0],
+      [2, 1],
+    ])
+  })
 })
