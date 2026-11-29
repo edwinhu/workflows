@@ -256,6 +256,56 @@ describe('every Jev rule declares EXAMINED, and no calibration case reads as exa
   }, 300_000)
 })
 
+describe('legcount_recap keeps failing leg findings in work-checks 60-line tail', () => {
+  const LEG_COUNTS_SH = join(HERE, 'leg-counts.sh')
+
+  test('failing early leg A survives 100 lines of passing leg B stderr in mechanical output', () => {
+    const dir = mkTmp('leg-recap-fail-')
+    const script = join(dir, 'check.sh')
+    writeFileSync(script, [
+      '#!/usr/bin/env bash',
+      'set -uo pipefail',
+      `. "${LEG_COUNTS_SH}"`,
+      'leg_a() { echo "A: 1 file(s) examined"; echo "src/x.py:3: FINDING-MARKER"; return 1; }',
+      'leg_b() { seq 1 100 >&2; echo "B: 100 test(s) examined" >&2; return 0; }',
+      'legcount_run A leg_a; printf "leg A exit=%s\\n" "$LEG_STATUS"',
+      'legcount_run B leg_b; printf "leg B exit=%s\\n" "$LEG_STATUS"',
+      'legcount_recap',
+      'exit 1',
+      '',
+    ].join('\n'))
+    const r = checks([{ name: 'gate', cmd: `bash "${script}"` }])
+    const m = mech(r, 'gate')
+    expect(m.exitCode).toBe(1)
+    expect(m.output).toContain('── failing legs (recap) ──')
+    expect(m.output).toContain('── A exit=1 ──')
+    expect(m.output).toContain('FINDING-MARKER')
+    expect(m.legs.find((l: any) => l.name === 'A')?.examined).toBe(1)
+  })
+
+  test('no recap text is printed when every leg passes', () => {
+    const dir = mkTmp('leg-recap-pass-')
+    const script = join(dir, 'check.sh')
+    writeFileSync(script, [
+      '#!/usr/bin/env bash',
+      'set -uo pipefail',
+      `. "${LEG_COUNTS_SH}"`,
+      'leg_a() { echo "A: 1 file(s) examined"; echo "all clean"; return 0; }',
+      'leg_b() { echo "B: 5 test(s) examined" >&2; return 0; }',
+      'legcount_run A leg_a; printf "leg A exit=%s\\n" "$LEG_STATUS"',
+      'legcount_run B leg_b; printf "leg B exit=%s\\n" "$LEG_STATUS"',
+      'legcount_recap',
+      'exit 0',
+      '',
+    ].join('\n'))
+    const r = checks([{ name: 'gate', cmd: `bash "${script}"` }])
+    const m = mech(r, 'gate')
+    expect(m.exitCode).toBe(0)
+    expect(m.output).not.toContain('failing legs (recap)')
+    expect(m.output).not.toContain('── ')
+  })
+})
+
 describe('leg_counts audit never reads its own echo as a leg', () => {
   test('a tail holding one vacuous leg plus its COULD-NOT-CHECK echoes yields exactly one finding', () => {
     const dir = mkTmp('leg-counts-echo-')
