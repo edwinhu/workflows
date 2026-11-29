@@ -219,3 +219,89 @@ test('pre-existing real nested worktree with a new match is ignored', () => {
   expect(row?.crossProvider).toBe(false)
   expect(row?.failure).toBeUndefined()
 })
+
+function setupOriginWithUpstream(
+  r: ReturnType<typeof rig>,
+  upstreamFiles: Record<string, string>,
+  branchName?: string,
+) {
+  const origin = join(r.root, 'origin.git')
+  const upstream = join(r.root, 'upstream')
+  mkdirSync(origin, { recursive: true })
+  git(origin, 'init', '--bare', '-q')
+  git(r.cwd, 'remote', 'add', 'origin', origin)
+  const defaultBranch = git(r.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
+  git(r.cwd, 'push', '-q', '-u', 'origin', defaultBranch)
+
+  git(r.root, 'clone', '-q', origin, upstream)
+  const targetBranch = branchName ?? defaultBranch
+  if (branchName && branchName !== defaultBranch) {
+    git(upstream, 'checkout', '-q', '-b', branchName)
+  }
+  for (const [rel, body] of Object.entries(upstreamFiles)) {
+    const abs = join(upstream, rel)
+    mkdirSync(join(abs, '..'), { recursive: true })
+    writeFileSync(abs, body)
+  }
+  git(upstream, 'add', '-A')
+  git(upstream, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-q', '-m', 'upstream')
+  git(upstream, 'push', '-q', 'origin', targetBranch)
+  return { origin, targetBranch }
+}
+
+test('fast-forwarding to an upstream commit that adds v1/messages is not flagged', () => {
+  const r = rig({
+    gitFiles: {
+      'README.md': '# repo\n',
+    },
+  })
+  const { targetBranch } = setupOriginWithUpstream(r, {
+    'scanner.py': 'PAT = r"v1/messages"\n',
+  })
+
+  const { res, row } = r.run(`git fetch -q origin && git merge -q --ff-only origin/${targetBranch}`)
+  expect(row?.ok, res.stderr).toBe(true)
+  expect(row?.crossProvider).toBe(false)
+  expect(row?.failure).toBeUndefined()
+}, 360_000)
+
+test('fast-forwarding to upstream v1/messages and then adding another v1/messages line is flagged', () => {
+  const r = rig({
+    gitFiles: {
+      'README.md': '# repo\n',
+    },
+  })
+  const { targetBranch } = setupOriginWithUpstream(r, {
+    'scanner.py': 'PAT = r"v1/messages"\n',
+  })
+
+  const { res, row } = r.run(
+    `git fetch -q origin && git merge -q --ff-only origin/${targetBranch} && printf 'EXTRA = "v1/messages"\\n' >> scanner.py`
+  )
+  expect(row?.ok, res.stderr).toBe(false)
+  expect(row?.crossProvider).toBe(true)
+  expect(row?.exit).toBe(1)
+  expect(row?.failure).toContain('cross-provider:')
+  expect(row?.failure).toContain('scanner.py')
+  expect(row?.failure).toContain('v1/messages')
+}, 360_000)
+
+test('row-created worktree checked out at an upstream ref with v1/messages is not flagged', () => {
+  const r = rig({
+    gitFiles: {
+      'README.md': '# repo\n',
+    },
+  })
+  const { targetBranch } = setupOriginWithUpstream(
+    r,
+    { 'scanner.py': 'PAT = r"v1/messages"\n' },
+    'upstream-feat',
+  )
+
+  const { res, row } = r.run(
+    `git fetch -q origin && git worktree add -q -b wt-up .claude/worktrees/wt-up origin/${targetBranch}`
+  )
+  expect(row?.ok, res.stderr).toBe(true)
+  expect(row?.crossProvider).toBe(false)
+  expect(row?.failure).toBeUndefined()
+}, 360_000)
