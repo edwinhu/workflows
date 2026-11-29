@@ -9,7 +9,28 @@
 # Never prints a success line it did not earn. Test seam: AFK_NOW=HH:MM replaces the clock.
 set -uo pipefail
 
-refuse() { echo "$2"; [ "${AFK_STRICT-}" = 1 ] && exit "$1"; exit 0; }
+# Compute the ceiling before any refusal so every path prints the same local `afk until` stamp.
+NOW="${AFK_NOW:-$(date +%H:%M)}"
+cur=$(( 10#${NOW%%:*} * 60 + 10#${NOW##*:} ))
+if [ "$cur" -ge 540 ] && [ "$cur" -lt 1080 ]; then
+  # A daytime /afk ends with the working day, not at the next morning.
+  ceiling=$(( 1080 - cur ))
+else
+  ceiling=$(( (540 - cur + 1440) % 1440 ))
+  [ "$ceiling" -gt 0 ] || ceiling=1440
+fi
+# Within an hour of either ceiling, a 60-minute floor keeps the hold from expiring at once.
+if [ "$cur" -ge 300 ] && [ "$ceiling" -lt 60 ]; then ceiling=60; fi
+end=$(( (cur + ceiling) % 1440 ))
+until_at="$(printf '%02d:%02d' $(( end / 60 )) $(( end % 60 )))"
+until_stamp="$(python3 -c '
+from datetime import datetime, timedelta
+import sys
+h, m, mins = map(int, sys.argv[1:4])
+print((datetime.now().replace(hour=h, minute=m, second=0, microsecond=0) + timedelta(minutes=mins)).strftime("%Y-%m-%dT%H:%M"))
+' "$(( 10#${NOW%%:*} ))" "$(( 10#${NOW##*:} ))" "$ceiling")"
+
+refuse() { echo "$2"; echo "afk until $until_stamp"; [ "${AFK_STRICT-}" = 1 ] && exit "$1"; exit 0; }
 
 SID="${1-}"; shift || true
 OBJECTIVE="$*"
@@ -39,6 +60,7 @@ print("1" if afk else "0", s.get("run") or s.get("goal") or s.get("check") or "?
   if [ "${has_afk:-0}" = 1 ]; then
     echo "afk: an afk hold is already armed for this session; arming nothing."
     bash "$HOLD" --status
+    echo "afk until $until_stamp"
     exit 0
   fi
   BEHIND=1
@@ -57,17 +79,6 @@ for root in "${TMPDIR:-/tmp}" /tmp; do
   done
 done
 
-NOW="${AFK_NOW:-$(date +%H:%M)}"
-cur=$(( 10#${NOW%%:*} * 60 + 10#${NOW##*:} ))
-if [ "$cur" -ge 540 ] && [ "$cur" -lt 1080 ]; then
-  # A daytime /afk ends with the working day, not at the next morning.
-  ceiling=$(( 1080 - cur ))
-else
-  ceiling=$(( (540 - cur + 1440) % 1440 ))
-  [ "$ceiling" -gt 0 ] || ceiling=1440
-fi
-# Within an hour of either ceiling, a 60-minute floor keeps the hold from expiring at once.
-if [ "$cur" -ge 300 ] && [ "$ceiling" -lt 60 ]; then ceiling=60; fi
 # Rounds count blocked Stops only; one Stop a minute for the longest ceiling (24 h) is 1440, so 1500
 # never binds before the clock does.
 ROUNDS=1500
@@ -80,11 +91,11 @@ fi
 [ -f "$STATE" ] || refuse 4 "$OUT
 afk: work-hold.sh exited 0 but wrote no state. Not armed."
 
-end=$(( (cur + ceiling) % 1440 ))
-until_at="$(printf '%02d:%02d' $(( end / 60 )) $(( end % 60 )))"
 if [ -n "$BEHIND" ]; then
   echo "afk hold queued behind the armed $AHEAD; it takes over when that one releases (ceiling $until_at, $ROUNDS rounds)"
   bash "$HOLD" --status
+  echo "afk until $until_stamp"
   exit 0
 fi
 echo "afk hold armed until $until_at ($ROUNDS rounds); release: work-hold.sh --disarm"
+echo "afk until $until_stamp"

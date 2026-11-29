@@ -509,6 +509,9 @@ test('heartbeat: passes through when the run process is dead', async ($, on) => 
 
 test('heartbeat: passes through for unrelated scheduled prompts, wrong run ids, and human-typed prompts', async ($, on) => {
   const tree = liveWorkTree()
+  tree[`${ROOT}/work-hold-${SID}.json`] = JSON.stringify({
+    check: '', goal: 'Afk mandate', startedAt: Math.floor(NOW / 1000) - 60, ceilingMinutes: 120, maxRounds: 1500, rounds: 0,
+  })
   const { seen, clock } = world(on, tree, { alive: [600] })
   await start($)
   await clock.settle()
@@ -606,6 +609,85 @@ test('work-loop exit 9 with no newer live round still wakes with death text', as
   expect(seen.submits).toEqual([
     `work 1128-dead: result.json unreadable, exit 9 (dispatch died with no verdict), 43m · result ${R}/result.json`,
   ])
+})
+
+function localStamp(ms: number): string {
+  const d = new Date(ms)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+test('afk heartbeat: stamped prompt after its ceiling is dropped', async ($, on) => {
+  const { seen, clock } = world(on, {})
+  await start($)
+  await clock.settle()
+  const past = localStamp(NOW - 5 * 60_000)
+  const res = await $.prompt.submit(scheduled(`and? (afk until ${past}: finish the queue — if the queue is empty, start the largest open item)`))
+  expect('drop' in res && typeof res.drop === 'string').toBe(true)
+  expect((res as { drop: string }).drop).toBe(`afk heartbeat retired: its ceiling ${past} has passed — CronDelete it`)
+  expect(seen.submits).toEqual([])
+})
+
+test('afk heartbeat: stamped prompt before its ceiling passes through', async ($, on) => {
+  const { seen, clock } = world(on, {})
+  await start($)
+  await clock.settle()
+  const future = localStamp(NOW + 60 * 60_000)
+  const text = `and? (afk until ${future}: finish the queue — if the queue is empty, start the largest open item)`
+  const res = await $.prompt.submit(scheduled(text))
+  expect('drop' in res).toBe(false)
+  expect(seen.submits).toEqual([text])
+})
+
+test('afk heartbeat: legacy prompt with no hold file is dropped', async ($, on) => {
+  const { seen, clock } = world(on, {})
+  await start($)
+  await clock.settle()
+  const res = await $.prompt.submit(scheduled('and? (afk: finish the queue)'))
+  expect('drop' in res && typeof res.drop === 'string').toBe(true)
+  expect((res as { drop: string }).drop).toContain('afk heartbeat retired')
+  expect(seen.submits).toEqual([])
+})
+
+test('afk heartbeat: legacy prompt with a live hold file passes through', async ($, on) => {
+  const tree: Tree = {
+    [`${ROOT}/work-hold-${SID}.json`]: JSON.stringify({
+      check: '', goal: 'Afk mandate', startedAt: Math.floor(NOW / 1000) - 600, ceilingMinutes: 120, maxRounds: 1500, rounds: 0,
+    }),
+  }
+  const { seen, clock } = world(on, tree)
+  await start($)
+  await clock.settle()
+  const text = 'and? (afk: finish the queue)'
+  const res = await $.prompt.submit(scheduled(text))
+  expect('drop' in res).toBe(false)
+  expect(seen.submits).toEqual([text])
+})
+
+test('afk heartbeat: legacy prompt with an expired hold file is dropped', async ($, on) => {
+  const tree: Tree = {
+    [`${ROOT}/work-hold-${SID}.json`]: JSON.stringify({
+      check: '', goal: 'Afk mandate', startedAt: Math.floor(NOW / 1000) - 7200, ceilingMinutes: 60, maxRounds: 1500, rounds: 0,
+    }),
+  }
+  const { seen, clock } = world(on, tree)
+  await start($)
+  await clock.settle()
+  const res = await $.prompt.submit(scheduled('and? (afk: finish the queue)'))
+  expect('drop' in res && typeof res.drop === 'string').toBe(true)
+  expect((res as { drop: string }).drop).toContain('afk heartbeat retired')
+  expect(seen.submits).toEqual([])
+})
+
+test('afk heartbeat: non-scheduled (user-typed) stamped prompt in the past passes through', async ($, on) => {
+  const { seen, clock } = world(on, {})
+  await start($)
+  await clock.settle()
+  const past = localStamp(NOW - 5 * 60_000)
+  const text = `and? (afk until ${past}: finish the queue)`
+  const res = await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+  expect('drop' in res).toBe(false)
+  expect(seen.submits).toEqual([text])
 })
 
 

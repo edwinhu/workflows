@@ -53,6 +53,41 @@ export function parseHeartbeat(text: string): Heartbeat | null {
   return null
 }
 
+const AFK_STAMPED = /^and\? \(afk until (\d{4}-\d\d-\d\dT\d\d:\d\d):/
+const AFK_LEGACY = /^and\? \(afk:/
+
+export type AfkHeartbeat =
+  | { kind: 'stamped'; stamp: string; untilMs: number }
+  | { kind: 'legacy' }
+
+/** Parse an afk heartbeat cron prompt: stamped (`and? (afk until YYYY-MM-DDTHH:MM:...`) or legacy (`and? (afk:...`). */
+export function parseAfkHeartbeat(text: string): AfkHeartbeat | null {
+  const m = AFK_STAMPED.exec(text)
+  if (m) {
+    const stamp = m[1]!
+    const [datePart, timePart] = stamp.split('T')
+    const [y, mo, d] = datePart!.split('-').map(Number)
+    const [h, mi] = timePart!.split(':').map(Number)
+    // Local wall-clock time; reject rolled-over dates (e.g. Feb 31) so malformed stamps pass through.
+    const dt = new Date(y!, mo! - 1, d!, h!, mi!, 0, 0)
+    if (dt.getFullYear() !== y || dt.getMonth() !== mo! - 1 || dt.getDate() !== d || dt.getHours() !== h || dt.getMinutes() !== mi) {
+      return null
+    }
+    return { kind: 'stamped', stamp, untilMs: dt.getTime() }
+  }
+  if (AFK_LEGACY.test(text)) return { kind: 'legacy' }
+  return null
+}
+
+/** Whether a work-hold JSON payload is still before its ceiling at `nowMs`. Throws on malformed input. */
+export function holdLive(text: string, nowMs: number): boolean {
+  const s = JSON.parse(text) as { startedAt?: unknown; ceilingMinutes?: unknown }
+  if (typeof s.startedAt !== 'number' || typeof s.ceilingMinutes !== 'number') {
+    throw new Error('invalid hold state')
+  }
+  return (s.startedAt + s.ceilingMinutes * 60) * 1000 > nowMs
+}
+
 /**
  * The in-flight wakeable view a heartbeat cron prompt is polling, if it is still running within the
  * wake horizon and has nothing to report yet. Callers also check that the watcher beacon is fresh and,

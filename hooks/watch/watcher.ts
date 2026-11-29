@@ -17,7 +17,7 @@
 // waking itself about its own runs would loop.
 import type { EngineInterface, On } from 'claude-code'
 import {
-  BEACON, beaconFresh, dirname, parseHeartbeat, pastHorizon, quietHeartbeatRun, table, TICK_MS, wakeable, wakeText, waitText, type Outcome, type View,
+  BEACON, beaconFresh, dirname, holdLive, parseAfkHeartbeat, parseHeartbeat, pastHorizon, quietHeartbeatRun, table, TICK_MS, wakeable, wakeText, waitText, type Outcome, type View,
 } from './runs.ts'
 import { buildViews, psArgv, psPids, type Caches, type SnapshotIO } from './snapshot.ts'
 import { setForecastCache } from '../jev/forecast-mod.ts'
@@ -162,9 +162,32 @@ export function registerWatcher(on: On) {
 
   // Quiet heartbeat backstop: drop a scheduled `and? (work run <id>)` or `and? (farm <label>)` fire
   // before it starts a model turn when the named run is still in flight (no result.json / artifact)
-  // and this session's watcher beacon is fresh. Any other prompt, or any error, passes through.
+  // and this session's watcher beacon is fresh; retire an `and? (afk ...)` heartbeat past its ceiling.
+  // Any other prompt, or any error, passes through.
   on('prompt.submit', async ($, e, next) => {
     if (e.origin?.kind !== 'scheduled-trigger') return next(e)
+    const afk = parseAfkHeartbeat(e.text)
+    if (afk) {
+      try {
+        const nowMs = await $.clock.now()
+        if (afk.kind === 'stamped') {
+          // Stamped heartbeats retire by their own ceiling, even when no hold was armed.
+          if (nowMs >= afk.untilMs) {
+            return { drop: `afk heartbeat retired: its ceiling ${afk.stamp} has passed — CronDelete it` }
+          }
+          return next(e)
+        }
+        const sid = await $.session.id()
+        if (!sid) return next(e)
+        for (const root of [...new Set([await tmpRoot($), '/tmp'])]) {
+          const raw = await readText($, `${root}/work-hold-${sid}.json`)
+          if (raw !== undefined && holdLive(raw, nowMs)) return next(e)
+        }
+        return { drop: 'afk heartbeat retired: no armed hold for this session — CronDelete it' }
+      } catch {
+        return next(e)
+      }
+    }
     const hb = parseHeartbeat(e.text)
     if (!hb) return next(e)
     try {
