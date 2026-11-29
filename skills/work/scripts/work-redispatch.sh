@@ -40,6 +40,8 @@ set -euo pipefail
 
 # Self-locating: the skill root is this script's parent, so the copy runs wherever it is installed.
 SKILL=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# skills/work -> the plugin root, resolved as work-dispatch.sh does, for expand-presets.py.
+PLUGIN_ROOT=$(cd "$SKILL/../.." && pwd)
 # farm-out ships alongside work; a sibling copy wins, an installed one is the fallback, and
 # WORK_FARM overrides both.
 FARM=${WORK_FARM:-}
@@ -113,9 +115,9 @@ NEW_HASH=$(bash "$SKILL/scripts/work-dispatch.sh" --spec-hash "$PLAN_ABS") \
 # already spent a round. Same directory, so plan-lint resolves the run dir the way it will at run time.
 STAGE="$RUN_DIR/.args.redispatch.json"
 
-OLD_HASH=$(python3 - "$ARGS_ABS" "$NEW_HASH" "$PLAN_ABS" "$STAGE" "$DISPATCH" <<'PY'
+OLD_HASH=$(python3 - "$ARGS_ABS" "$NEW_HASH" "$PLAN_ABS" "$STAGE" "$DISPATCH" "$SKILL" "$PLUGIN_ROOT" <<'PY'
 import json, sys
-args_path, new_hash, plan_path, stage_path, dispatch = sys.argv[1:6]
+args_path, new_hash, plan_path, stage_path, dispatch, skill_root, plugin_root = sys.argv[1:8]
 try:
     with open(args_path) as fh:
         args = json.load(fh)
@@ -170,6 +172,18 @@ except (json.JSONDecodeError, KeyError, AttributeError) as exc:
     # dispatching nothing is worse than dispatching what the previous round already validated.
     print(f"WARNING: plan dispatch block unreadable ({exc}); tasks left as-is", file=sys.stderr)
     plan_args = None
+
+# args.json holds presets EXPANDED (work-dispatch.sh runs expand-presets.py before writing it), so the
+# plan's raw `{preset}` form must be expanded the same way before comparing, or every round "syncs" an
+# unexpanded lens that lint refuses and workflow.js cannot run. An unresolvable preset refuses.
+if isinstance(plan_args, dict):
+    import os, subprocess
+    x = subprocess.run([sys.executable, os.path.join(skill_root, "scripts", "expand-presets.py"),
+                        "--plugin-root", plugin_root],
+                       input=json.dumps(plan_args), capture_output=True, text=True, check=False)
+    if x.returncode != 0:
+        sys.exit((x.stderr.strip() or f"expand-presets.py exited {x.returncode}") + ": " + plan_path)
+    plan_args = json.loads(x.stdout)
 
 if plan_args is not None:
     for key, value in plan_args.items():
