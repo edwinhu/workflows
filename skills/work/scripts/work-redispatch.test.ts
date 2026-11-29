@@ -491,7 +491,7 @@ describe('presets in the plan are expanded before the re-sync compares them', ()
   const PLUGIN_ROOT = join(import.meta.dir, '..', '..', '..')
   const expand = (a: unknown) => JSON.parse(execFileSync('python3',
     [join(import.meta.dir, 'expand-presets.py'), '--plugin-root', PLUGIN_ROOT],
-    { input: JSON.stringify(a), encoding: 'utf8' }))
+    { input: JSON.stringify(a), encoding: 'utf8', timeout: 30_000 }))
 
   function presetFixture(extra = 'Also raise MAJOR when the README is stale.') {
     const f = gateFixture()
