@@ -12,6 +12,7 @@ No model calls — pure deterministic extraction and clustering:
   3. Wasted work rounds and failed farm wakes (watcher wake lines joined to run loop.log and
      farm-outcomes.jsonl, naming failing runs and rows).
   4. Farm rows labelled wrong (last verdict per rowId wins; corrected verdicts are excluded).
+  5. Farm false-fails (failed farm wakes whose row's last verdict is correct, counted in turns).
 
 Exit 0 normally (including when no friction is found); exit 2 only if --root is unreadable.
 """
@@ -93,7 +94,7 @@ LOOP_MARKERS = (
 @dataclass
 class Cluster:
     key: str
-    category: str  # tool_error | guard | wasted_round | farm_wrong
+    category: str  # tool_error | guard | wasted_round | farm_wrong | false_fail
     label: str
     count: int = 0
     sessions: set[str] = field(default_factory=set)
@@ -409,6 +410,7 @@ def scan_transcript(
     until_ts: float | None,
     clusters: dict[str, Cluster],
     label_failure_kinds: dict[str, str],
+    label_last_verdict: dict[str, str],
     excluded_test_runs: list[str],
 ) -> bool:
     """Stream one transcript line by line. Returns True if any entry fell in the window."""
@@ -540,14 +542,27 @@ def scan_transcript(
                 kind = label_failure_kinds.get(label)
                 if not kind:
                     kind = "expect missing" if "MISSING" in wake_line else "fail"
-                c = get_cluster(f"wasted:farm:{kind}", "wasted_round", f"farm rows failed — {kind}")
-                c.add(
-                    session_key,
-                    citation,
-                    minutes=mins,
-                    detail=f"{label} ({mfarm.group('dur')})",
-                    item_id=label,
-                )
+                if label_last_verdict.get(label) == "correct":
+                    c = get_cluster(
+                        f"false_fail:farm:{kind}",
+                        "false_fail",
+                        f"farm rows false-failed, later verified correct — {kind}",
+                    )
+                    c.add(
+                        session_key,
+                        citation,
+                        detail=f"{label} ({mfarm.group('dur')})",
+                        item_id=label,
+                    )
+                else:
+                    c = get_cluster(f"wasted:farm:{kind}", "wasted_round", f"farm rows failed — {kind}")
+                    c.add(
+                        session_key,
+                        citation,
+                        minutes=mins,
+                        detail=f"{label} ({mfarm.group('dur')})",
+                        item_id=label,
+                    )
 
     return had_in_window
 
@@ -557,19 +572,21 @@ def scan_farm_outcomes(
     since_ts: float,
     until_ts: float | None,
     clusters: dict[str, Cluster],
-) -> dict[str, str]:
-    """Scan farm-outcomes.jsonl, populate farm_wrong clusters (last verdict wins), and return label -> failure kind."""
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Scan farm-outcomes.jsonl, populate farm_wrong clusters (last verdict wins), and return (label -> failure kind, label -> last verdict)."""
     label_failure_kinds: dict[str, str] = {}
+    label_last_verdict: dict[str, str] = {}
     if not outcomes_path.is_file():
-        return label_failure_kinds
+        return label_failure_kinds, label_last_verdict
     try:
         f = open(outcomes_path, "r", encoding="utf-8", errors="replace")
     except OSError:
-        return label_failure_kinds
+        return label_failure_kinds, label_last_verdict
 
     # Track rows and verdicts by rowId; last verdict per rowId wins.
     rows: dict[str, tuple[int, str, str, bool | None, str]] = {}  # rid -> (ln, proj, label, ok, failure)
     last_verdict: dict[str, tuple[int, str, str]] = {}  # rid -> (ln, verdict_lower, why)
+    label_latest_rid: dict[str, str] = {}  # label -> most recent rowId in window
     row_order: list[str] = []
     seen_rids: set[str] = set()
 
@@ -602,6 +619,8 @@ def scan_farm_outcomes(
                 ok_val = d.get("ok") if isinstance(d.get("ok"), bool) else None
                 proj = Path(cwd).name if cwd else "farm-outcomes"
                 rows[rid] = (ln, proj, label, ok_val, failure)
+                if label:
+                    label_latest_rid[label] = rid
                 if label and ok_val is False and failure:
                     kind = classify_farm_failure_kind(failure)
                     if kind != "fail" or label not in label_failure_kinds:
@@ -616,6 +635,11 @@ def scan_farm_outcomes(
                         kind = classify_farm_failure_kind(why)
                         if kind != "fail" and rinfo[2] not in label_failure_kinds:
                             label_failure_kinds[rinfo[2]] = kind
+
+    for label, rid in label_latest_rid.items():
+        vinfo = last_verdict.get(rid)
+        if vinfo is not None:
+            label_last_verdict[label] = vinfo[1]
 
     for rid in row_order:
         rinfo = rows.get(rid)
@@ -650,7 +674,7 @@ def scan_farm_outcomes(
             item_id=label,
         )
 
-    return label_failure_kinds
+    return label_failure_kinds, label_last_verdict
 
 
 def format_stdout_line(c: Cluster, max_len: int = 90) -> str:
@@ -784,13 +808,21 @@ def main(argv: list[str] | None = None) -> int:
     now_ts = dt.datetime.now(dt.timezone.utc).timestamp()
 
     clusters: dict[str, Cluster] = {}
-    label_failure_kinds = scan_farm_outcomes(outcomes_path, since_ts, until_ts, clusters)
+    label_failure_kinds, label_last_verdict = scan_farm_outcomes(outcomes_path, since_ts, until_ts, clusters)
 
     scanned_count = 0
     excluded_test_runs: list[str] = []
     for proj, sess8, path in iter_transcript_files(root, since_ts, now_ts):
         if scan_transcript(
-            proj, sess8, path, since_ts, until_ts, clusters, label_failure_kinds, excluded_test_runs
+            proj,
+            sess8,
+            path,
+            since_ts,
+            until_ts,
+            clusters,
+            label_failure_kinds,
+            label_last_verdict,
+            excluded_test_runs,
         ):
             scanned_count += 1
 
