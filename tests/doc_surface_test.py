@@ -253,6 +253,36 @@ def test_real_exporter_reformatting_of_untouched_text_never_reaches_the_plan(env
     assert spec_hash(plan) == hash_before
 
 
+def test_an_edited_line_drops_exporter_escapes_only_for_tokens_the_plan_already_has(env, tmp_path):
+    """The exporter writes `HEAD\\_FILES` for the plan's `HEAD_FILES`; carrying the edited paragraph must not
+    leak that escape into the plan. A `\\*x\\*` the reviewer typed is new text, not an exporter escape of a
+    plan token, so it stays as typed."""
+    stem = "1124-terse-wake"
+    plan = place(tmp_path, stem)
+    before = plan.read_text()
+    assert "(HEAD_FILES/HEAD_LINES" in before and "*x*" not in before
+    hash_before = spec_hash(plan)
+    render(env, plan)
+    r = run(env, "set-base", plan, FIXTURES / f"{stem}.claude-docs-base.md")
+    assert r.returncode == 0, f"set-base exit {r.returncode}: {r.stderr}"
+    edited = (FIXTURES / f"{stem}.claude-docs-edited.md").read_text().splitlines()
+    (k,) = [i for i, ln in enumerate(edited) if "Paths stay full and absolute." in ln]
+    assert "(HEAD\\_FILES/HEAD\\_LINES" in edited[k]
+    edited[k] += " Mark \\*x\\* here."
+    latest = tmp_path / "latest-export.md"
+    latest.write_text("\n".join(edited) + "\n")
+    r = run(env, "pull-plan", plan, latest)
+    assert r.returncode == 0, f"pull-plan exit {r.returncode}: {r.stdout}{r.stderr}"
+    assert r.stdout.strip() == "applied"
+    after = plan.read_text()
+    (line,) = [ln for ln in after.splitlines() if "Paths stay full and absolute." in ln]
+    assert "(HEAD_FILES/HEAD_LINES excerpts" in line, line
+    assert "HEAD\\_" not in after
+    assert "Mark \\*x\\* here." in line, line
+    assert dispatch_block(after) == dispatch_block(before)
+    assert spec_hash(plan) == hash_before
+
+
 # --------------------------------------------------------------------- (d) same-paragraph conflict
 
 

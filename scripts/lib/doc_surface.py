@@ -167,15 +167,29 @@ def _key(line: str) -> str:
     return "- " + s[2:] if _BULLET.match(s) else s
 
 
+def _unescape_known(line: str, known: set[str]) -> str:
+    """`line` with each escaped whitespace-delimited token unescaped when `known` holds the unescaped form.
+
+    The exporter escapes the plan's own `HEAD_FILES` as `HEAD\\_FILES`; an escape around a token the plan
+    never had (a reviewer's `\\*x\\*`) is new text and stays.
+    """
+    def fix(m: re.Match) -> str:
+        plain = _ESCAPE.sub(r"\1", m.group(0))
+        return plain if plain in known else m.group(0)
+    return re.sub(r"\S+", fix, line)
+
+
 def carry_edits(view: str, base: str, theirs: str) -> str:
     """`view` with the base->theirs edits applied and nothing else.
 
     `view` is the prose `base` (the doc's export of it) was rendered from. Each line of view pairs with
     the base line it still matches by `_key`; a run the exporter rewrote (joined lines, an added blank
     line) pairs as a whole. An edit replaces the view lines paired with the base lines it touches by
-    theirs' lines; every other view line comes back byte-identical.
+    theirs' lines, minus the escapes `_unescape_known` drops; every other view line comes back
+    byte-identical.
     """
     v, b, t = view.splitlines(), base.splitlines(), theirs.splitlines()
+    known = set(view.split())
     units = []  # (v1, v2, b1, b2), in order, covering v and b
     pairs = difflib.SequenceMatcher(None, [_key(x) for x in v], [_key(x) for x in b], autojunk=False)
     for tag, v1, v2, b1, b2 in pairs.get_opcodes():
@@ -216,7 +230,7 @@ def carry_edits(view: str, base: str, theirs: str) -> str:
             u += 1
         while u < len(units) and units[u][2] < hi and units[u][3] <= hi:  # inside it, replaced
             u += 1
-        out += t[min(t_at(lo)):max(t_at(hi))]
+        out += [_unescape_known(x, known) for x in t[min(t_at(lo)):max(t_at(hi))]]
     for v1, v2, _, _ in units[u:]:
         out += v[v1:v2]
     return _as_prose("\n".join(out))

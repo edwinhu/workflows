@@ -1,8 +1,10 @@
 import { test, expect } from "bun:test"
+import { spawnSync } from "node:child_process"
 import { readFileSync, existsSync } from "node:fs"
 import { join } from "node:path"
 
 const root = join(import.meta.dir, "..")
+const plugin = join(root, "..", "..")
 const read = (p: string) => readFileSync(join(root, p), "utf8")
 
 test("serial-loop exemption is region-scoped (not whole-file) over the fence holding the retrieve row", () => {
@@ -19,11 +21,39 @@ test("serial-loop exemption is region-scoped (not whole-file) over the fence hol
   expect(end).toBeLessThan(s.indexOf("\n```bash", end))
 })
 
+/** The fence's top-level `key:` value, evaluated (balanced brackets, strings skipped). */
+function fenceValue(s: string, key: string): any {
+  const m = new RegExp(`\\n  ${key}: `).exec(s)!
+  let i = m.index + m[0].length
+  const from = i
+  for (let depth = 0; i < s.length; i++) {
+    const c = s[i]
+    if (c === '"' || c === "'" || c === "`") { for (i++; s[i] !== c; i++) if (s[i] === "\\") i++ }
+    else if ("{[(".includes(c)) depth++
+    else if ("}])".includes(c)) depth--
+    else if (c === "," && depth === 0) break
+  }
+  return new Function(`return (${s.slice(from, i)})`)()
+}
+
+/** The refs the lens agent gets: `lens` expanded through presets.json as dispatch does, plugin root substituted. */
+function deliveredRefs(lens: object, authorityExtra: object): string[] {
+  const r = spawnSync("python3", [join(plugin, "skills/work/scripts/expand-presets.py"), "--plugin-root", plugin], {
+    input: JSON.stringify({ lens, authorityExtra }), encoding: "utf8", timeout: 30_000,
+  })
+  expect({ code: r.status, stderr: r.stderr }).toEqual({ code: 0, stderr: "" })
+  return (JSON.parse(r.stdout).lens.refs ?? []).map((p: string) => p.replace("${CLAUDE_PLUGIN_ROOT}", plugin))
+}
+
 test("the lens receives editing-marks.md, the basis of the verdicts it may rule on", () => {
   const s = read("SKILL.md")
-  const lens = s.slice(s.indexOf("lens: {"))
-  expect(lens.slice(0, 400)).toContain("references/editing-marks.md")
-})
+  const marks = join(plugin, "skills/elide-case/references/editing-marks.md")
+  const viaFence = deliveredRefs(fenceValue(s, "lens"), fenceValue(s, "authorityExtra"))
+  expect(viaFence).toContain(marks)
+  expect(existsSync(marks)).toBe(true)
+  // The fence repeats the preset's refs for wc-probe P7; a plan with a bare preset must get the same refs.
+  expect(deliveredRefs({ preset: "elide-case" }, { preset: "elide-case" })).toEqual(viaFence)
+}, 90_000)
 
 test("context-loaded files carry no dated incident narrative", () => {
   for (const f of ["SKILL.md", "references/retrieval.md", "references/editing-marks.md"]) {
@@ -31,7 +61,6 @@ test("context-loaded files carry no dated incident narrative", () => {
   }
 })
 
-const plugin = join(root, "..", "..")
 const SCRIPT_TOKEN = /[~\w${}/.-]*\bscripts\/[\w.-]+\.(?:sh|py|ts)\b/g
 
 test("every script path in SKILL.md and the references resolves from any cwd", () => {

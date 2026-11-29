@@ -164,6 +164,45 @@ function values(fm, key) {
   return out
 }
 
+/** A SKILL.md as `work` receives its args fence. A fence that names its lens or authorityExtra by
+ *  preset (`{ preset: "<wf>", refs }`) keeps the text in skills/<wf>/presets.json, and
+ *  work-dispatch.sh expands it with expand-presets.py before anything reads it. The raw file holds
+ *  no lens agentType and no prompt, so every lens and authority contract reads this view: the lens as
+ *  a one-line literal with agentType first, authorityExtra as one JSON string. */
+const EXPAND_PRESETS = join(SKILLS, 'work', 'scripts', 'expand-presets.py')
+const PRESET_FIELD_RE = /^  (lens|authorityExtra): (\{\s*preset:[\s\S]*?\}),$/gm
+const PLUGIN_ROOT_VAR = '${CLAUDE_PLUGIN_ROOT}'
+const dispatchViews = new Map()
+function dispatchView(path, pluginRoot = ROOT) {
+  if (dispatchViews.has(path)) return dispatchViews.get(path)
+  const view = readFileSync(path, 'utf8').replace(PRESET_FIELD_RE, (line, field, literal) => {
+    try {
+      // As a plan's block carries it: the harness substitutes the plugin root before the fence is copied.
+      const spec = JSON.parse(JSON.stringify(new Function('typstRules', `return (${literal})`)('${typstRules}'))
+        .split(PLUGIN_ROOT_VAR).join(pluginRoot))
+      const r = spawnSync('python3', [EXPAND_PRESETS, '--plugin-root', pluginRoot],
+                          { input: JSON.stringify({ [field]: spec }), encoding: 'utf8', timeout: 30_000 })
+      if (r.status !== 0) throw new Error((r.stderr ?? '').trim() || `expand-presets.py exited ${r.status ?? r.signal}`)
+      const out = JSON.parse(r.stdout)[field]
+      if (field === 'authorityExtra') return `  authorityExtra: ${JSON.stringify(out)},`
+      const { agentType, ...rest } = out
+      const keys = [...(agentType === undefined ? [] : [['agentType', agentType]]), ...Object.entries(rest)]
+      return `  lens: { ${keys.map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', ')} },`
+    } catch (e) {
+      ok(`${path}: the ${field} preset expands`, false, String(e?.message ?? e))
+      return line
+    }
+  })
+  dispatchViews.set(path, view)
+  return view
+}
+
+/** The expanded authorityExtra of a dispatch view, or null when the fence declares none as one string. */
+function authorityOf(view) {
+  const m = /^  authorityExtra: ("(?:\\.|[^"\\])*"),$/m.exec(view)
+  return m ? JSON.parse(m[1]) : null
+}
+
 // ── THE LOAD-BEARING ONE: every preloaded skill resolves AND is preloadable ──
 {
   // ONE TIER since 2026-09-15. agents/ held exactly one file, librarian, which registered
@@ -315,8 +354,10 @@ function values(fm, key) {
 {
   const p = join(SKILLS, 'writing', 'SKILL.md')
   ok('skills/writing/SKILL.md exists', existsSync(p))
-  ok('skills/writing/SKILL.md dispatches writing-reviewer',
-     existsSync(p) && readFileSync(p, 'utf8').includes('writing-reviewer'))
+  const view = existsSync(p) ? dispatchView(p) : ''
+  ok('skills/writing/SKILL.md dispatches writing-reviewer', view.includes('writing-reviewer'))
+  ok('skills/writing/SKILL.md dispatches its one lens to writing-reviewer',
+     /lens:\s*\{\s*agentType:\s*"writing-reviewer"/.test(view))
 }
 
 // ── ds: the constraint skill, the doer, the reviewer, and the lens that dispatches it ──────────
@@ -365,7 +406,7 @@ function values(fm, key) {
      existsSync(rev) && readFileSync(rev, 'utf8').includes('YOU DO NOT EDIT'))
 
   const sk = join(SKILLS, 'ds', 'SKILL.md')
-  const sbody = existsSync(sk) ? readFileSync(sk, 'utf8') : ''
+  const sbody = existsSync(sk) ? dispatchView(sk) : ''
   ok('skills/ds/SKILL.md dispatches ds-reviewer',
      sbody.includes('ds-reviewer'))
   // ONE lens after the checks (d4a2eca6), dispatched to the read-only reviewer, never to Explore,
@@ -380,12 +421,15 @@ function values(fm, key) {
   // The doer authority names the preloadable skill, not the four discretionary paths.
   ok('ds doer authority does NOT point at the deleted ds-constraints skill',
      !sbody.includes('skills/ds-rules/SKILL.md'))
+  // The expanded authority joins its entries with newlines, so one entry is one line of it.
+  const sauth = authorityOf(sbody) ?? ''
+  ok('ds authorityExtra carries the standing doer authority', /Standing DS doer authority/.test(sauth))
   for (const gone of ['references/ds-common-constraints.md', 'references/ds-common-conventions.md',
                       'references/ds-analysis-constraints.md', 'references/ds-engineering-constraints.md']) {
     ok(`ds authorityExtra no longer hands doers ${gone} by path`,
-       !new RegExp(`Standing DS doer authority[^"]*${gone.replace(/[.]/g, '\\.')}`).test(sbody))
+       !new RegExp(`Standing DS doer authority[^"\\n]*${gone.replace(/[.]/g, '\\.')}`).test(sauth))
   }
-  ok('ds authorityExtra still names ds-checks.md', sbody.includes('ds-checks.md'))
+  ok('ds authorityExtra still names ds-checks.md', sauth.includes('ds-checks.md'))
 }
 
 // ── workshop: the constraint skill, the doer, the reviewer, and its lens ────────────────────────
@@ -418,7 +462,7 @@ function values(fm, key) {
      existsSync(rev) && readFileSync(rev, 'utf8').includes('YOU DO NOT EDIT'))
 
   const sk = join(SKILLS, 'workshop', 'SKILL.md')
-  const sbody = existsSync(sk) ? readFileSync(sk, 'utf8') : ''
+  const sbody = existsSync(sk) ? dispatchView(sk) : ''
   ok('skills/workshop/SKILL.md dispatches workshop-reviewer',
      sbody.includes('workshop-reviewer'))
   ok('skills/workshop/SKILL.md dispatches its one lens to workshop-reviewer',
@@ -432,6 +476,23 @@ function values(fm, key) {
      !sbody.includes('skills/workshop-rules/SKILL.md'))
 }
 
+// ── A preset's lens refs are the fence's plugin-root refs ───────────────────────────────────────
+//
+// The fence repeats the lens refs beside `preset:` so wc-probe P7 resolves them, and an override
+// replaces the preset's, so a drifted copy hands a plan that names only the preset other refs.
+// Workshop's `${typstRules}` refs are run-time values and live in the fence alone.
+for (const s of ['ds', 'writing', 'workshop']) {
+  const found = [...readFileSync(join(SKILLS, s, 'SKILL.md'), 'utf8').matchAll(/^  lens: (\{\s*preset:[\s\S]*?\}),$/gm)]
+  ok(`skills/${s}/SKILL.md names its one lens by preset`, found.length === 1, String(found.length))
+  if (found.length !== 1) continue
+  const fence = (new Function('typstRules', `return (${found[0][1]})`)('${typstRules}').refs ?? [])
+    .filter(r => r.startsWith(`${PLUGIN_ROOT_VAR}/`))
+  const preset = JSON.parse(readFileSync(join(SKILLS, s, 'presets.json'), 'utf8')).lens?.refs ?? []
+  ok(`skills/${s}: the preset's lens refs equal the fence's plugin-root refs`,
+     fence.length > 0 && JSON.stringify(preset) === JSON.stringify(fence),
+     `preset ${JSON.stringify(preset)} vs fence ${JSON.stringify(fence)}`)
+}
+
 // ── Every agentType any skill names must resolve ────────────────────────────────────────────────
 //
 // A typo'd or renamed agentType does NOT error: the dispatch falls back, the lens runs on an agent
@@ -443,7 +504,7 @@ function values(fm, key) {
   const BUILTINS = new Set(['Explore', 'Plan', 'general-purpose'])
   let seen = 0
   for (const s of readdirSync(SKILLS).filter(d => existsSync(join(SKILLS, d, 'SKILL.md')))) {
-    const body = readFileSync(join(SKILLS, s, 'SKILL.md'), 'utf8')
+    const body = dispatchView(join(SKILLS, s, 'SKILL.md'))
     for (const m of body.matchAll(/[A-Za-z]*[Aa]gentType:\s*"([^"]+)"/g)) {
       const t = m[1]
       // Documented placeholders in a code template are not dispatches.
@@ -484,7 +545,7 @@ function values(fm, key) {
 {
   let seen = 0
   for (const s of readdirSync(SKILLS).filter(d => existsSync(join(SKILLS, d, 'SKILL.md')))) {
-    const body = readFileSync(join(SKILLS, s, 'SKILL.md'), 'utf8')
+    const body = dispatchView(join(SKILLS, s, 'SKILL.md'))
     for (const m of body.matchAll(/lens:\s*\{\s*agentType:\s*"([^"]+)"/g)) {
       const bare = m[1].replace(/^workflows:/, '')
       const p = agentPath(bare)
@@ -510,7 +571,7 @@ function values(fm, key) {
   const WRITERS = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit', 'mcp__ide__openDiff']
   let seen = 0
   for (const s of readdirSync(SKILLS).filter(d => existsSync(join(SKILLS, d, 'SKILL.md')))) {
-    const body = readFileSync(join(SKILLS, s, 'SKILL.md'), 'utf8')
+    const body = dispatchView(join(SKILLS, s, 'SKILL.md'))
     for (const m of body.matchAll(/lens:\s*\{\s*agentType:\s*"([^"]+)"/g)) {
       const bare = m[1].replace(/^workflows:/, '')
       const p = agentPath(bare)
@@ -676,7 +737,10 @@ const REGISTER_SKILLS = ['writing-general', 'writing-legal', 'writing-econ']
     /(?:^|[^A-Za-z0-9_/-])skills\/([a-z0-9][a-z0-9-]*)\/SKILL\.md/g,
   ]
   for (const s of readdirSync(SKILLS).filter(d => existsSync(join(SKILLS, d, 'SKILL.md')))) {
-    const body = readFileSync(join(SKILLS, s, 'SKILL.md'), 'utf8')
+    // A skill's presets.json holds the lens and authority text its fence names by preset.
+    const presets = join(SKILLS, s, 'presets.json')
+    const body = readFileSync(join(SKILLS, s, 'SKILL.md'), 'utf8') +
+      (existsSync(presets) ? `\n${readFileSync(presets, 'utf8')}` : '')
     for (const re of NAMED) {
       for (const m of body.matchAll(re)) {
         checked++
@@ -1432,7 +1496,7 @@ const REGISTER_SKILLS = ['writing-general', 'writing-legal', 'writing-econ']
     ok(`${repo}: skills directory exists`, existsSync(dir), dir)
     if (!existsSync(dir)) continue
     for (const s of readdirSync(dir).filter(d => existsSync(join(dir, d, 'SKILL.md')))) {
-      for (const b of blocksOf(readFileSync(join(dir, s, 'SKILL.md'), 'utf8'))) {
+      for (const b of blocksOf(dispatchView(join(dir, s, 'SKILL.md'), dirname(dir)))) {
 
         for (const type of attemptsOf(b)) {
           ok(`${repo}/skills/${s}:${b.line} attempts agentType "${type}" resolves`, typeResolves(type),
