@@ -175,8 +175,9 @@ def git_root(path: Path) -> Path | None:
 
 def group_by_project(project: Path, files: list[Path]) -> list[tuple[Path, list[Path]]]:
     """Partition `files` by owning git worktree: files inside a nested git worktree/repo under
-    `project` are grouped under that worktree root so diff-based checks judge them against its HEAD
-    rather than as untracked/ignored lines of the outer tree."""
+    `project` are grouped under that worktree root so diff-based checks judge them against their
+    merge-base with the outer HEAD (or their own HEAD when unrelated) rather than as untracked/ignored
+    lines of the outer tree."""
     if not files:
         return [(project, [])]
     outer = git_root(project)
@@ -186,6 +187,28 @@ def group_by_project(project: Path, files: list[Path]) -> list[tuple[Path, list[
         owner = r if (r is not None and r != outer and r.is_relative_to(project)) else project
         groups.setdefault(owner, []).append(f)
     return list(groups.items())
+
+
+def nested_baseline(nested: Path, outer: Path | None) -> tuple[str, str] | None:
+    """(merge-base commit sha, its tree sha) of `nested`'s HEAD with `outer`'s HEAD, or None when
+    `outer` is not a git repo, either HEAD is unborn, or `nested` is an unrelated repo."""
+    if outer is None:
+        return None
+    def git(d: Path, *a: str) -> str | None:
+        try:
+            r = subprocess.run(["git", "-C", str(d), *a], capture_output=True, text=True, timeout=30, check=False)
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+        return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+    oh = git(outer, "rev-parse", "--verify", "-q", "HEAD")
+    nh = git(nested, "rev-parse", "--verify", "-q", "HEAD")
+    if not oh or not nh:
+        return None
+    commit = git(nested, "merge-base", nh, oh)
+    if not commit:
+        return None
+    tree = git(nested, "rev-parse", "--verify", "-q", f"{commit}^{{tree}}")
+    return (commit, tree) if tree else None
 
 
 def touched(cwd: Path, stamp: Path, log: Path, expects: list[str]) -> list[Path]:
@@ -234,11 +257,16 @@ def interpreter(path: Path) -> list[str]:
     return shlex.split(m.group(1)) if m and shutil.which("uv") else [sys.executable]
 
 
-def run_constraint(path: Path, project: Path, plan: Path | None, files: list[Path], clear_baseline: bool = False) -> dict:
+def run_constraint(path: Path, project: Path, plan: Path | None, files: list[Path],
+                   run_baseline: str | None = None, clear_baseline: bool = False) -> dict:
     name = path.stem
     cmd = [*interpreter(path), str(path), "--project-dir", str(project), *(["--plan", str(plan)] if plan else []),
            "--files", *map(str, files)]
-    env = {k: v for k, v in os.environ.items() if k != "WORK_RUN_BASELINE"} if clear_baseline else None
+    env = None
+    if run_baseline is not None:
+        env = {**os.environ, "WORK_RUN_BASELINE": run_baseline}
+    elif clear_baseline:
+        env = {k: v for k, v in os.environ.items() if k != "WORK_RUN_BASELINE"}
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, cwd=project, env=env, check=False)
     except subprocess.TimeoutExpired:
@@ -265,11 +293,17 @@ def run_constraint(path: Path, project: Path, plan: Path | None, files: list[Pat
             "warnings": [ln for ln in rest.splitlines() if ln.startswith("warning: ")]}
 
 
-def run_constraint_groups(path: Path, groups: list[tuple[Path, list[Path]]], outer: Path, plan: Path | None) -> dict:
+def run_constraint_groups(path: Path, groups: list[tuple[Path, list[Path]]], outer: Path, plan: Path | None,
+                          baselines: dict[Path, str] | None = None) -> dict:
+    baselines = baselines or {}
+    def one(gp: Path, gf: list[Path]) -> dict:
+        if gp == outer:
+            return run_constraint(path, gp, plan, gf)
+        mb_tree = baselines.get(gp)
+        return run_constraint(path, gp, plan, gf, run_baseline=mb_tree, clear_baseline=(mb_tree is None))
     if len(groups) == 1:
-        gp, gf = groups[0]
-        return run_constraint(path, gp, plan, gf, clear_baseline=(gp != outer))
-    sub = [run_constraint(path, gp, plan, gf, clear_baseline=(gp != outer)) for gp, gf in groups]
+        return one(*groups[0])
+    sub = [one(gp, gf) for gp, gf in groups]
     rc = max(min(r["rc"], 2) for r in sub)
     n = sum(r["n"] for r in sub if r["rc"] != 2)
     heads = [r["head"] for r in sub if r.get("head")]
@@ -278,7 +312,8 @@ def run_constraint_groups(path: Path, groups: list[tuple[Path, list[Path]]], out
     return {"name": path.stem, "rc": rc, "n": n, "head": "\n".join(heads), "out": out, "warnings": warnings}
 
 
-def score_rules(wf: str, files: list[Path], project: Path, plan: Path | None, by_git: bool, since: str | None = None) -> dict:
+def score_rules(wf: str, files: list[Path], project: Path, plan: Path | None, by_git: bool,
+                since: str | None = None, clear_baseline: bool = False) -> dict:
     cmd = os.environ.get("DOMAIN_GATE_RULE_CHECK", "").split() or ["bun", str(ROOT / "skills" / "work" / "scripts" / "rule-check.ts")]
     cmd += ["--workflow", wf, *(["--plan", str(plan)] if plan else [])]
     if by_git:
@@ -287,8 +322,9 @@ def score_rules(wf: str, files: list[Path], project: Path, plan: Path | None, by
         cmd += ["--project-dir", str(project), "--since", since, "--files", *map(str, files)]
     else:
         cmd += ["--project", project.name, "--files", *map(str, files)]
+    env = {k: v for k, v in os.environ.items() if k != "WORK_RUN_BASELINE"} if clear_baseline else None
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, check=False)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, env=env, check=False)
     except (subprocess.TimeoutExpired, OSError) as e:
         return {"rc": 2, "n": 0, "out": f"COULD-NOT-CHECK: rule-check did not run: {e}"}
     try:
@@ -302,6 +338,28 @@ def score_rules(wf: str, files: list[Path], project: Path, plan: Path | None, by
     lines += [f"  {u['rule']} could not be judged: {u['reason']}" for u in unavailable]
     rc = 2 if unavailable or r.returncode not in (0, 2) else (1 if lines else 0)
     return {"rc": rc, "n": len(verdicts), "out": "\n".join(lines)}
+
+
+def score_rule_groups(wf: str, groups: list[tuple[Path, list[Path]]], outer: Path, plan: Path | None,
+                      by_git: bool, since: str | None = None, baselines: dict[Path, str] | None = None) -> dict:
+    baselines = baselines or {}
+    def one(gp: Path, gf: list[Path]) -> dict:
+        if gp == outer:
+            return score_rules(wf, gf, gp, plan, by_git, since)
+        mb_tree = baselines.get(gp)
+        if mb_tree:
+            return score_rules(wf, gf, gp, plan, False, mb_tree)
+        return score_rules(wf, gf, gp, plan, False, None, clear_baseline=True)
+    active = [(gp, gf) for gp, gf in groups if gf]
+    if not active:
+        return {"rc": 0, "n": 0, "out": ""}
+    if len(active) == 1:
+        return one(*active[0])
+    sub = [one(gp, gf) for gp, gf in active]
+    rc = max(min(r["rc"], 2) for r in sub)
+    n = sum(r["n"] for r in sub)
+    out = "\n".join(r["out"] for r in sub if r["out"])
+    return {"rc": rc, "n": n, "out": out}
 
 
 def main() -> int:
@@ -358,9 +416,19 @@ def main() -> int:
         if len(files) < len(a.files) and any(not Path(f).exists() for f in a.files):
             notes.append(f"{sum(not Path(f).exists() for f in a.files)} named path(s) do not exist")
     groups = group_by_project(project, files)
+    outer_git = git_root(project)
     nested = [gp for gp, _ in groups if gp != project]
+    nested_baselines: dict[Path, str] = {}
     if nested:
         notes.append(f"{len(nested)} nested worktree(s) judged as own project")
+        for gp in nested:
+            mb = nested_baseline(gp, outer_git)
+            if mb:
+                commit, tree = mb
+                nested_baselines[gp] = tree
+                notes.append(f"nested worktree {gp.name} judged against merge-base {commit[:8]}")
+            else:
+                notes.append(f"nested worktree {gp.name} judged against own HEAD")
     plan = Path(a.plan).resolve() if a.plan else None
     wf, leg = a.workflow, a.workflow.replace("/", "-") + "-gate"
     scope = f"{len(files)} file(s)"
@@ -370,7 +438,7 @@ def main() -> int:
         cs = [Path(c) for c in lay["constraints"]]
         if cs:
             with ThreadPoolExecutor(min(32, len(cs))) as ex:
-                results = list(ex.map(lambda c: run_constraint_groups(c, groups, project, plan), cs))
+                results = list(ex.map(lambda c: run_constraint_groups(c, groups, project, plan, nested_baselines), cs))
             bad = sum(1 for r in results if r["rc"] == 2)
             hit = sum(1 for r in results if r["n"] > 0 and r["rc"] != 2)
             notes.append(f"{len(cs)} constraint(s) on {scope}: {hit} examined something, {len(cs) - hit - bad} nothing in scope"
@@ -384,7 +452,7 @@ def main() -> int:
         elif not files:
             notes.append("jev rules: nothing in scope (no file in scope)")
         else:
-            rules = score_rules(wf, files, project, plan, by_git, a.since)
+            rules = score_rule_groups(wf, groups, project, plan, by_git, a.since, nested_baselines)
             notes.append(f"jev rules: {rules['n']} scored")
 
     worst = max([min(r["rc"], 2) for r in results] + ([rules["rc"]] if rules else []) + [0])

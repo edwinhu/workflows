@@ -270,3 +270,98 @@ test('files edited inside a nested worktree are judged against that worktree HEA
   expect(bad.stdout).not.toContain('src/existing.test.ts:1:')
 })
 
+test('committed change inside a nested worktree is judged against merge-base with outer HEAD (diff-scan + rule-check)', () => {
+  const p = project()
+  const preLine = "test." + "only('preexisting', () => {})\n"
+  put(p, {
+    '.gitignore': '.claude/worktrees/\n',
+    'src/existing.test.ts': preLine,
+  })
+  expect(gitIn(p, 'add', '-A').status).toBe(0)
+  expect(gitIn(p, 'commit', '-qm', 'base').status).toBe(0)
+  const outerHead = gitIn(p, 'rev-parse', 'HEAD').stdout.trim()
+  const outerTree = gitIn(p, 'rev-parse', `${outerHead}^{tree}`).stdout.trim()
+
+  const meta = mkTmp('wfc-wt-commit-')
+  const stamp = join(meta, 'row.stamp')
+  const log = join(meta, 'row.log')
+  writeFileSync(stamp, '')
+  const past = new Date(Date.now() - 5_000)
+  utimesSync(stamp, past, past)
+
+  const wt = join(p, '.claude', 'worktrees', 'committed-fix')
+  expect(gitIn(p, 'worktree', 'add', '-q', '-b', 'committed-fix', wt).status).toBe(0)
+  const edited = join(wt, 'src', 'existing.test.ts')
+
+  // Row adds 1 clean line and COMMITS inside the nested worktree (clean working tree vs wt HEAD)
+  writeFileSync(edited, preLine + '// one added line\n')
+  expect(gitIn(wt, 'add', '-A').status).toBe(0)
+  expect(gitIn(wt, 'commit', '-qm', 'row commit').status).toBe(0)
+  writeLogWithEdit(log, edited)
+
+  const clean = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--constraints-only'])
+  expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+  expect(clean.stdout).toContain('diff-scan: 1 added line(s) examined')
+  expect(clean.stdout).toContain(`nested worktree committed-fix judged against merge-base ${outerHead.slice(0, 8)}`)
+  expect(clean.stdout).not.toContain('focused-or-skipped-test')
+
+  // Rule-check receives --project-dir <wt> --since <merge-base tree> --files <edited> for the nested worktree group
+  const argsFile = join(meta, 'rc-args.jsonl')
+  const rcStub = join(meta, 'rc-record.sh')
+  writeFileSync(rcStub, `#!/usr/bin/env bash\npython3 -c 'import json,sys; open(sys.argv[1],"a").write(json.dumps(sys.argv[2:])+"\\n")' ${JSON.stringify(argsFile)} "$@"\necho '{"verdicts":[{"rule":"NET","p":0.01,"verdict":"MET"}],"unavailable":[]}'\n`)
+  chmodSync(rcStub, 0o755)
+  const rulesRes = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--rules-only'], { DOMAIN_GATE_RULE_CHECK: rcStub })
+  expect(rulesRes.status, rulesRes.stdout + rulesRes.stderr).toBe(0)
+  const rcCalls = readFileSync(argsFile, 'utf8').trim().split('\n').map(l => JSON.parse(l) as string[])
+  const wtCall = rcCalls.find(argv => argv.includes(wt))
+  expect(wtCall, JSON.stringify(rcCalls)).toBeDefined()
+  expect(wtCall).toContain('--project-dir')
+  expect(wtCall![wtCall!.indexOf('--project-dir') + 1]).toBe(wt)
+  expect(wtCall).toContain('--since')
+  expect(wtCall![wtCall!.indexOf('--since') + 1]).toBe(outerTree)
+  expect(wtCall).toContain('--files')
+  expect(wtCall).toContain(edited)
+
+  // A violating committed line on line 3 is caught while line 1 (pre-existing) stays ignored
+  const badLine = "it." + "only('committed-bug', () => {})\n"
+  writeFileSync(edited, preLine + '// one added line\n' + badLine)
+  expect(gitIn(wt, 'add', '-A').status).toBe(0)
+  expect(gitIn(wt, 'commit', '-qm', 'row violating commit').status).toBe(0)
+  const bad = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--constraints-only'])
+  expect(bad.status, bad.stdout + bad.stderr).toBe(1)
+  expect(bad.stdout).toContain('diff-scan: 2 added line(s) examined')
+  expect(bad.stdout).toContain('src/existing.test.ts:3: focused-or-skipped-test')
+  expect(bad.stdout).not.toContain('src/existing.test.ts:1:')
+}, 520_000)
+
+test('unrelated nested git repo has no merge-base with outer HEAD and falls back to its own HEAD', () => {
+  const p = project()
+  const preLine = "test." + "only('preexisting', () => {})\n"
+  const sub = join(p, 'unrelated-sub')
+  mkdirSync(sub, { recursive: true })
+  expect(gitIn(sub, 'init', '-q').status).toBe(0)
+  expect(gitIn(sub, 'config', 'user.email', 't@t').status).toBe(0)
+  expect(gitIn(sub, 'config', 'user.name', 't').status).toBe(0)
+  put(sub, { 'src/sub.test.ts': preLine })
+  expect(gitIn(sub, 'add', '-A').status).toBe(0)
+  expect(gitIn(sub, 'commit', '-qm', 'sub init').status).toBe(0)
+
+  const meta = mkTmp('wfc-unrelated-')
+  const stamp = join(meta, 'row.stamp')
+  const log = join(meta, 'row.log')
+  writeFileSync(stamp, '')
+  const past = new Date(Date.now() - 5_000)
+  utimesSync(stamp, past, past)
+
+  const edited = join(sub, 'src', 'sub.test.ts')
+  writeFileSync(edited, preLine + '// uncommitted line in unrelated repo\n')
+  writeLogWithEdit(log, edited)
+
+  const r = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--constraints-only'])
+  expect(r.status, r.stdout + r.stderr).toBe(0)
+  expect(r.stdout).toContain('diff-scan: 1 added line(s) examined')
+  expect(r.stdout).toContain('nested worktree unrelated-sub judged against own HEAD')
+  expect(r.stdout).not.toContain('focused-or-skipped-test')
+})
+
+
