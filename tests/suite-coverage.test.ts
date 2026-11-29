@@ -1,5 +1,6 @@
 import { test, expect } from "bun:test";
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 
 const ROOT = dirname(import.meta.dir);
@@ -89,10 +90,49 @@ test("every python suite outside tests/ is gated or declared not-gated with a re
   ).toEqual([]);
 });
 
+/** True when `entry` lives under a submodule that is not checked out in `root`.
+ *  `git worktree add` leaves submodule dirs empty without a `.git` entry, so their manifest
+ *  entries are absent only because the submodule is uninitialised, not because the file is gone. */
+function isInUninitSubmodule(entry: string, submodules: Set<string>, root = ROOT): boolean {
+  for (const sub of submodules) {
+    const prefix = sub.endsWith("/") ? sub : `${sub}/`;
+    if (entry !== sub && !entry.startsWith(prefix)) continue;
+    const subDir = join(root, sub);
+    if (!existsSync(join(subDir, ".git"))) return true;
+    try {
+      if (readdirSync(subDir).length === 0) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 test("a manifest never names a path that has gone", () => {
   const { gated, exempt } = manifestPaths();
-  const missing = [...gated, ...exempt.keys()].filter((p) => !existsSync(join(ROOT, p)));
+  const submodules = submodulePaths();
+  const missing = [...gated, ...exempt.keys()].filter(
+    (p) => !existsSync(join(ROOT, p)) && !isInUninitSubmodule(p, submodules),
+  );
   expect(missing, `manifest entries pointing at nothing: ${missing.join(", ")}`).toEqual([]);
+});
+
+test("isInUninitSubmodule skips uninitialised submodules but keeps initialised and non-submodule paths", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "suite-coverage-sub-"));
+  try {
+    mkdirSync(join(tmp, "skills/uninit"), { recursive: true });
+    mkdirSync(join(tmp, "skills/init"), { recursive: true });
+    writeFileSync(join(tmp, "skills/init/.git"), "gitdir: ../../.git/modules/skills/init\n");
+    const subs = new Set(["skills/uninit", "skills/init", "skills/absent"]);
+
+    expect(isInUninitSubmodule("skills/uninit/scripts/test_a.py", subs, tmp)).toBe(true);
+    expect(isInUninitSubmodule("skills/absent/scripts/test_a.py", subs, tmp)).toBe(true);
+    expect(isInUninitSubmodule("skills/init/scripts/test_missing.py", subs, tmp)).toBe(false);
+    expect(isInUninitSubmodule("skills/uninit-other/test_a.py", subs, tmp)).toBe(false);
+    expect(isInUninitSubmodule("skills/regular/test_a.py", subs, tmp)).toBe(false);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("every not-gated declaration carries a reason", () => {

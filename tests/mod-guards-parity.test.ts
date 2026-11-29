@@ -255,6 +255,8 @@ let baseRoot: string | null = null
  *   any payload carrying a session id.
  *   pgrep-self-match (2026-10-15): RULE 3 denies a name-selected kill of a shared runtime. Reach: a
  *   command RULE 3 flags.
+ *   image-read-guard (2026-11-28): .svg is XML markup, not raster pixels, so Read is allowed.
+ *   Reach: a Read on a .svg path (case-insensitive).
  */
 const CHANGED_SINCE_BASE: Record<string, (p: Record<string, unknown>) => boolean> = {
   'typst-convention-guard.ts': p =>
@@ -263,6 +265,10 @@ const CHANGED_SINCE_BASE: Record<string, (p: Record<string, unknown>) => boolean
   'pgrep-self-match.ts': p => {
     const c = (p.tool_input as Record<string, unknown> | undefined)?.command
     return typeof c === 'string' && analyze(c).sharedKills.length > 0
+  },
+  'image-read-guard.ts': p => {
+    const fp = (p.tool_input as Record<string, unknown> | undefined)?.file_path
+    return p.tool_name === 'Read' && typeof fp === 'string' && fp.toLowerCase().endsWith('.svg')
   },
 }
 const changedSinceBase = (r: Rec): boolean => CHANGED_SINCE_BASE[r.script]?.(JSON.parse(r.stdin)) ?? false
