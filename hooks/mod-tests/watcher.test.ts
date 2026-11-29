@@ -544,3 +544,68 @@ test('heartbeat: suppresses scheduled farm cron while farm run is in flight, pas
   expect(seen.submits).toEqual(['and? (farm alpha)'])
 })
 
+test('superseded work-loop (exit 9) with a newer live work-round: no death wake, /farm shows superseded, newer round wakes when done', async ($, on) => {
+  const R = '/w/.work/1128-doc-surfaces'
+  const tree: Tree = {
+    [`${dir(SID)}/800.ndjson`]: `farm: START work-loop cwd=/w out=${R}/loop.exit expect=1 t=${T0}\nfarm: DONE work-loop rc=9\n`,
+    [`${dir(SID)}/801.ndjson`]: `farm: START work-round cwd=/w out=${R}/result.json expect=1 t=${T0 + 60}\nfarm: CLAIM work-round path=${R}/result.json \n`,
+    [`${R}/loop.exit`]: '9\n',
+  }
+  const alive = [801]
+  const { seen, clock } = world(on, tree, {
+    alive,
+    mtimes: {
+      [`${dir(SID)}/800.ndjson`]: (T0 + 61) * 1000,
+      [`${dir(SID)}/801.ndjson`]: (T0 + 60) * 1000,
+      [`${R}/loop.exit`]: (T0 + 61) * 1000,
+    },
+  })
+  await start($)
+  await clock.settle()
+  await clock.advance(15_000)
+  expect(seen.submits).toEqual([])
+  const out = await $.command.run({ command: 'farm', args: '' })
+  expect(out.text).toMatch(/work 1128-doc-surfaces\s+superseded/)
+  expect(out.text).toMatch(/work 1128-doc-surfaces\s+running/)
+  expect(out.text).not.toContain('exit 9')
+  // Newer round finishes -> normal wake for the newer round only; superseded loop stays silent.
+  alive.length = 0
+  tree[`${dir(SID)}/801.ndjson`] += 'farm: DONE work-round ok\n'
+  tree[`${R}/result.json`] = '{"overallPass":true}'
+  await clock.advance(15_000)
+  expect(seen.submits.length).toBe(1)
+  expect(seen.submits[0]).toMatch(/^work 1128-doc-surfaces: round ok, .* · result \/w\/\.work\/1128-doc-surfaces\/result\.json$/)
+})
+
+test('superseded GONE work-round with a newer live work-round: no GONE wake', async ($, on) => {
+  const R = '/w/.work/1128-gone'
+  const tree: Tree = {
+    [`${dir(SID)}/810.ndjson`]: `farm: START work-round cwd=/w out=${R}/result.json expect=1 t=${T0}\n`,
+    [`${dir(SID)}/811.ndjson`]: `farm: START work-round cwd=/w out=${R}/result.json expect=1 t=${T0 + 60}\n`,
+  }
+  const { seen, clock } = world(on, tree, { alive: [811] })
+  await start($)
+  await clock.settle()
+  await clock.advance(15_000)
+  expect(seen.submits).toEqual([])
+  const out = await $.command.run({ command: 'farm', args: '' })
+  expect(out.text).toMatch(/work 1128-gone\s+superseded/)
+  expect(out.text).not.toContain('GONE')
+})
+
+test('work-loop exit 9 with no newer live round still wakes with death text', async ($, on) => {
+  const R = '/w/.work/1128-dead'
+  const tree: Tree = {
+    [`${dir(SID)}/820.ndjson`]: `farm: START work-loop cwd=/w out=${R}/loop.exit expect=1 t=${T0}\nfarm: DONE work-loop rc=9\n`,
+    [`${R}/loop.exit`]: '9\n',
+  }
+  const { seen, clock } = world(on, tree, { alive: [] })
+  await start($)
+  await clock.settle()
+  await clock.advance(15_000)
+  expect(seen.submits).toEqual([
+    `work 1128-dead: result.json unreadable, exit 9 (dispatch died with no verdict), 43m · result ${R}/result.json`,
+  ])
+})
+
+
