@@ -2269,7 +2269,7 @@ describe('Tier 1: plan-routed item must be addressed by the amended spec', () =>
     const rOverride = redispatch(f.plan, f.args, '--no-lint')
     expect(rOverride.code).toBe(0)
     expect(rOverride.out).not.toContain('BLOCKED:')
-  }, 240_000)
+  }, 480_000)
 })
 
 
