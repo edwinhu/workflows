@@ -33,6 +33,14 @@ beforeAll(() => {
   shBody('bare-exit2.sh', 'echo "check.sh: --test-cmd is required" >&2\nexit 2')
   shBody('cnc-exit0.sh', 'echo "COULD-NOT-CHECK: leg tests printed no count line"\nexit 0')
   shBody('cnc-exit1.sh', 'echo "COULD-NOT-CHECK: leg tests printed no count line" >&2\nexit 1')
+  shBody('replayed-cnc-exit1.sh', [
+    'echo "(fail) a gate: check cannot judge at baseline (exit 2): COULD-NOT-CHECK: leg tests printed no count line — fixture"',
+    'echo "  > bash scripts/cnc.sh -> 2 | COULD-NOT-CHECK: leg tests printed no count line"',
+    'echo "tests: 812 pass, 1 fail across 40 file(s) examined"',
+    'exit 1',
+  ].join('\n'))
+  shBody('prefixed-cnc-exit1.sh', 'echo "work-checks: COULD-NOT-CHECK mechanical:gate tests printed no count line"\nexit 1')
+  shBody('leg-cnc-exit1.sh', 'echo "package-spec COULD-NOT-CHECK: spec: missing manifest" >&2\nexit 1')
   shBody('vacuous-exit2.sh', 'echo "COULD-NOT-CHECK: leg lines examined 0 — vacuous: lines: 0 line(s) examined over 1 file(s)" >&2\nexit 2')
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -206,13 +214,19 @@ test('a mechanical check exiting 2 without COULD-NOT-CHECK text is still critica
 })
 
 test('a mechanical check printing COULD-NOT-CHECK with exit 0 or 1 is still a critical defect', () => {
-  for (const script of ['cnc-exit0.sh', 'cnc-exit1.sh']) {
+  for (const script of ['cnc-exit0.sh', 'cnc-exit1.sh', 'prefixed-cnc-exit1.sh', 'leg-cnc-exit1.sh']) {
     const p = plan({ mechanicalChecks: [{ name: 'gate', cmd: `bash scripts/${script}` }] })
     const r = preflight(p, opts({ only: 'mechanical' }))
     const d = r.defects.find(x => x.rule === 'gate-could-not-check')
     expect(d?.severity).toBe('critical')
-    expect(d?.message).toContain('COULD-NOT-CHECK:')
+    expect(d?.message).toContain('COULD-NOT-CHECK')
   }
+})
+
+test('COULD-NOT-CHECK replayed mid-line by a suite exiting 1 is not an audit line', () => {
+  const p = plan({ mechanicalChecks: [{ name: 'gate', cmd: 'bash scripts/replayed-cnc-exit1.sh' }] })
+  const r = preflight(p, opts({ only: 'mechanical' }))
+  expect(ruleset(r)).toEqual([])
 })
 
 test('a mechanical check that legitimately fails (exit 1) at baseline still passes preflight', () => {

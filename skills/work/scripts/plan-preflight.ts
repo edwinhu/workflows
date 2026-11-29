@@ -67,11 +67,17 @@ const run = (cmd: string, cwd: string, timeoutSec: number): { status: number | n
 const VACUOUS_ZERO = /\b(?:read|checked|examined|scanned)\s+0\s+(?:—|--|-)\s+vacuous\b/
 const NO_COUNT_LINE = /\bprinted no count line\b/
 
+/** The audit's own lines, as its emitters print them: bare `COULD-NOT-CHECK:` (leg_counts.py,
+ * work-checks.sh, bin/workflow-check), `work-checks: COULD-NOT-CHECK`, or package_check.py's
+ * `<leg> COULD-NOT-CHECK:`. Anchored, because a check that runs a test suite replays rendered
+ * findings that carry the marker mid-line. */
+const AUDIT_LINE = /^(?:[\w.-]+:? )?COULD-NOT-CHECK\b/
+
 const couldNotCheckLines = (output: string): string[] =>
   output
     .split(/\r?\n/)
     .map(l => l.trim())
-    .filter(l => l.includes('COULD-NOT-CHECK'))
+    .filter(l => AUDIT_LINE.test(l))
 
 const clipReason = (lines: string[]): string => {
   const picked = lines.join(' | ')
