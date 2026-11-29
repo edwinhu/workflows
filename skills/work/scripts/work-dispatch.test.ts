@@ -226,6 +226,127 @@ describe('the redCommand probe runs at dispatch, not a round later', () => {
     expect(Object.keys(a.redSuiteHashes)).toEqual(['scripts/check.sh'])
   })
 
+  // Observed 2026-11-28 (mail-bridge 1128-pimdir-parity-2): T4's only writablePath was also in
+  // redSuiteHashes because a redCommand named it; work-checks.sh failed CRITICAL after a full round.
+  test('red-suite file overlapping a task writablePath (exact path) refuses dispatch before spending', () => {
+    const f = fixture({
+      redCommand: 'unused',
+      tasks: [
+        { id: 'T1', name: 'one', work: 'fix src', writablePaths: ['src/'], refs: [],
+          redCommand: 'bash scripts/check.sh tests/gates/archive-removed.test.ts',
+          acceptance: '`bash scripts/check.sh tests/gates/archive-removed.test.ts` exits 0' },
+        { id: 'T4', name: 'four', work: 'update gate test', writablePaths: ['tests/gates/archive-removed.test.ts'], refs: [],
+          redDisposition: 'covered by T1', acceptance: '`bash scripts/check.sh` exits 0' },
+      ],
+    })
+    script(f.dir, 'check.sh', 'echo "1 failed"\nexit 1')
+    mkdirSync(join(f.dir, 'tests/gates'), { recursive: true })
+    writeFileSync(join(f.dir, 'tests/gates/archive-removed.test.ts'), 'test("x", () => {})\n')
+    const r = dispatch(f)
+    expect(r.code).toBe(3)
+    expect(r.out).toContain(
+      'red suite file tests/gates/archive-removed.test.ts is writable by T4: the gate pins its hash, so that task cannot edit it — drop it from the red suite (redCommand/redSuite) or make the task verify-only',
+    )
+    expect(existsSync(f.argsPath)).toBe(false)
+  })
+
+  test('red-suite file inside a directory writablePath refuses dispatch before spending', () => {
+    const f = fixture({
+      redCommand: 'unused',
+      tasks: [
+        { id: 'T1', name: 'one', work: 'fix src', writablePaths: ['src/'], refs: [],
+          redCommand: 'bash scripts/check.sh tests/gates/archive-removed.test.ts',
+          acceptance: '`bash scripts/check.sh tests/gates/archive-removed.test.ts` exits 0' },
+        { id: 'T4', name: 'four', work: 'update gate tests', writablePaths: ['tests/gates/'], refs: [],
+          redDisposition: 'covered by T1', acceptance: '`bash scripts/check.sh` exits 0' },
+      ],
+    })
+    script(f.dir, 'check.sh', 'echo "1 failed"\nexit 1')
+    mkdirSync(join(f.dir, 'tests/gates'), { recursive: true })
+    writeFileSync(join(f.dir, 'tests/gates/archive-removed.test.ts'), 'test("x", () => {})\n')
+    const r = dispatch(f)
+    expect(r.code).toBe(3)
+    expect(r.out).toContain(
+      'red suite file tests/gates/archive-removed.test.ts is writable by T4: the gate pins its hash, so that task cannot edit it — drop it from the red suite (redCommand/redSuite) or make the task verify-only',
+    )
+    expect(existsSync(f.argsPath)).toBe(false)
+  })
+
+  test('red_probe_gate (--red-probe) itself refuses exact, directory-writable, and directory-expanded red-suite overlaps', () => {
+    const dir = mkTmp('work-redprobe-overlap-')
+    scratch.push(dir)
+    script(dir, 'check.sh', 'echo "1 failed"\nexit 1')
+    mkdirSync(join(dir, 'tests/gates'), { recursive: true })
+    writeFileSync(join(dir, 'tests/gates/archive-removed.test.ts'), 'test("x", () => {})\n')
+    const probe = (argsObj: Record<string, unknown>) => {
+      const p = join(dir, 'args.json')
+      writeFileSync(p, JSON.stringify({ projectDir: dir, ...argsObj }, null, 2))
+      try {
+        const out = execFileSync('bash', [SCRIPT, '--red-probe', p], { encoding: 'utf8', cwd: dir })
+        return { code: 0, out }
+      } catch (e: any) {
+        return { code: e.status ?? -1, out: (e.stdout ?? '') + (e.stderr ?? '') }
+      }
+    }
+    const want = 'red suite file tests/gates/archive-removed.test.ts is writable by T4: the gate pins its hash, so that task cannot edit it — drop it from the red suite (redCommand/redSuite) or make the task verify-only'
+    // Exact path overlap
+    const exact = probe({
+      tasks: [
+        { id: 'T1', writablePaths: ['src/'], redCommand: 'bash scripts/check.sh tests/gates/archive-removed.test.ts' },
+        { id: 'T4', writablePaths: ['tests/gates/archive-removed.test.ts'] },
+      ],
+    })
+    expect(exact.code).toBe(3)
+    expect(exact.out).toContain(want)
+    // Directory writablePath containing the test file
+    const dirW = probe({
+      tasks: [
+        { id: 'T1', writablePaths: ['src/'], redCommand: 'bash scripts/check.sh tests/gates/archive-removed.test.ts' },
+        { id: 'T4', writablePaths: ['tests/'] },
+      ],
+    })
+    expect(dirW.code).toBe(3)
+    expect(dirW.out).toContain(want)
+    // Directory-expanded redCommand (`tests`) containing a file writable by T4
+    const dirExpanded = probe({
+      tasks: [
+        { id: 'T1', writablePaths: ['src/'], redCommand: 'bash scripts/check.sh tests' },
+        { id: 'T4', writablePaths: ['tests/gates/archive-removed.test.ts'] },
+      ],
+    })
+    expect(dirExpanded.code).toBe(3)
+    expect(dirExpanded.out).toContain(want)
+    // No overlap proceeds
+    const clean = probe({
+      tasks: [
+        { id: 'T1', writablePaths: ['src/'], redCommand: 'bash scripts/check.sh tests/gates/archive-removed.test.ts' },
+        { id: 'T4', writablePaths: ['lib/'] },
+      ],
+    })
+    expect(clean.code).toBe(0)
+  })
+
+  test('disjoint red-suite file and writablePaths proceed as before', () => {
+    const f = fixture({
+      redCommand: 'unused',
+      tasks: [
+        { id: 'T1', name: 'one', work: 'fix src', writablePaths: ['src/'], refs: [],
+          redCommand: 'bash scripts/check.sh tests/gates/archive-removed.test.ts',
+          acceptance: '`bash scripts/check.sh tests/gates/archive-removed.test.ts` exits 0' },
+        { id: 'T4', name: 'four', work: 'fix lib', writablePaths: ['lib/'], refs: [],
+          redDisposition: 'covered by T1', acceptance: '`bash scripts/check.sh` exits 0' },
+      ],
+    })
+    script(f.dir, 'check.sh', 'echo "1 failed"\nexit 1')
+    mkdirSync(join(f.dir, 'tests/gates'), { recursive: true })
+    writeFileSync(join(f.dir, 'tests/gates/archive-removed.test.ts'), 'test("x", () => {})\n')
+    const r = dispatch(f)
+    expect(r.code).toBe(0)
+    expect(existsSync(f.argsPath)).toBe(true)
+    const a = JSON.parse(readFileSync(f.argsPath, 'utf8'))
+    expect(Object.keys(a.redSuiteHashes).sort()).toEqual(['scripts/check.sh', 'tests/gates/archive-removed.test.ts'])
+  })
+
   // red-not-red moved from a dispatch refusal to the gate: the before-run is RECORDED in
   // args.redBefore and scored red-not-red by the gate, so the round launches but cannot pass red.
   test('exit 0 is reported as red-not-red and recorded in args.redBefore — the gate scores it', () => {
