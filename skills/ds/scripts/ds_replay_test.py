@@ -3,6 +3,7 @@
 Three fixture projects: replay exits 0 (PASS), replay exits 1 (FAIL), no replay command (FINDING, exit 0, lens judges).
 Run: python3 -m pytest skills/ds/scripts/ds_replay_test.py -q
 """
+import importlib.util
 import os
 import subprocess
 import sys
@@ -12,6 +13,17 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parent / "ds_replay.py"
 CHECK_SH = Path(__file__).resolve().parent / "check.sh"
+
+
+def _load_ds_replay():
+    spec = importlib.util.spec_from_file_location("ds_replay", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+ds_replay = _load_ds_replay()
 
 
 def project(tmp_path, plan_extra="", replay_rc=None, manifest=True):
@@ -60,6 +72,30 @@ def test_manifest_without_a_script_and_a_plan_that_declares_none_are_findings(tm
     assert "R1 FINDING: no replay command" in run(plan, proj).stdout
     plan, proj = project(tmp_path / "b", "Replay command: none\n", replay_rc=1)
     assert "R1 FINDING: no replay command" in run(plan, proj).stdout
+
+
+@pytest.mark.parametrize("value", [
+    "none (R1 judged by the lens against the recorded vintages).",
+    "None — no script",
+    "n/a; lens judges",
+    "none",
+])
+def test_annotated_none_declares_no_replay_command(tmp_path, value):
+    plan, proj = project(tmp_path, f"Replay command: {value}\n", replay_rc=1)
+    assert ds_replay.declared(plan) == (None, True)
+    r = run(plan, proj)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "R1 FINDING: no replay command" in r.stdout
+
+
+@pytest.mark.parametrize("cmd", [
+    "node replay.js",
+    "python scripts/replay.py",
+    "noxfile run",
+])
+def test_commands_starting_with_none_letters_still_declare_a_command(tmp_path, cmd):
+    plan, _ = project(tmp_path, f"Replay command: {cmd}\n", manifest=False)
+    assert ds_replay.declared(plan) == (cmd, True)
 
 
 def test_timeout_fails(tmp_path, monkeypatch):
