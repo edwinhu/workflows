@@ -2252,6 +2252,24 @@ describe('Tier 1: plan-routed item must be addressed by the amended spec', () =>
     expect(msg).toContain('amend one of them or route the item elsewhere')
     expect(readFileSync(f.args, 'utf8')).toBe(before)
   }, 240_000)
+
+  test('--no-lint skips the item-addressed Tier 1 check, and the refusal names the override', () => {
+    const f = selFixture()
+    syncAndArchive(f)
+    const routed = { failure: 'red:T2', ownerTask: 'plan', cause: 'c', fix: 'x' }
+    selResult(f.dir, [], { routes: [routed], planFindings: [routed] })
+    editPlanSpec(f.plan, s => { s.tasks[0].work = 'do part 1, AMENDED' })
+
+    const rRefuse = redispatch(f.plan, f.args)
+    expect(rRefuse.code).toBe(3)
+    const msg = rRefuse.stderr || rRefuse.out
+    expect(msg).toContain('the amended plan did not address them')
+    expect(msg).toContain(`Override (records nothing, gates nothing): work-redispatch.sh ${f.plan} ${f.args} --dispatch --no-lint`)
+
+    const rOverride = redispatch(f.plan, f.args, '--no-lint')
+    expect(rOverride.code).toBe(0)
+    expect(rOverride.out).not.toContain('BLOCKED:')
+  }, 240_000)
 })
 
 

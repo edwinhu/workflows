@@ -493,7 +493,7 @@ PY
       } >&2
       exit 3 ;;
   esac
-elif [ "$DISPATCH" = "--dispatch" ] && [ "$HASH_CHANGED" = 1 ] \
+elif [ "$DISPATCH" = "--dispatch" ] && [ "$HASH_CHANGED" = 1 ] && [ "$LINT" = 1 ] \
    && [ -n "$PREV_RESULT" ] && [ -f "$PREV_RESULT" ]; then
   PLAN_ADDRESSED=$(python3 - "$PREV_RESULT" "$STAGE" "$ARGS_ABS" "$OLD_HASH" "$RUN_DIR" <<'PY'
 import json, os, re, sys
@@ -804,6 +804,8 @@ PY
         printf 'counters above were NOT written, result.json is unrotated.\n'
         printf '%s\n' "$(printf '%s\n' "$PLAN_ADDRESSED" | tail -n +3)"
         printf 'Amend the named field(s), add/update a task covering a cited path, edit a cited/command file, or route each item elsewhere, then run this command again.\n'
+        printf 'Override (records nothing, gates nothing): work-redispatch.sh %s %s --dispatch --no-lint\n' \
+          "$PLAN_ABS" "$ARGS_ABS"
       } >&2
       exit 3 ;;
   esac
