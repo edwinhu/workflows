@@ -1,3 +1,5 @@
+// <!-- wc-probe: ignore-refs -->
+// Fixtures below are executed, not declared: the plans and lenses here are INPUT to work-redispatch.sh.
 /**
  * work-redispatch.sh re-syncs the plan's dispatch block into args.json.
  *
