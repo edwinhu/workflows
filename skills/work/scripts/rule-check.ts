@@ -428,6 +428,7 @@ function main() {
     if (!projectDir) { console.error('rule-check: --since scopes --project-dir; name it'); process.exit(1); }
     const ok = spawnSync('git', ['-C', projectDir, 'cat-file', '-e', `${since}^{tree}`]);
     if (ok.status !== 0) { console.error(`rule-check: --since ${since} is not a tree in ${projectDir}'s repo`); process.exit(1); }
+    process.env.WORK_RUN_BASELINE = since;
   }
   if (projectDir && since && namedFiles.length) {
     // --files with a baseline: the lines changed since it WITHIN the named files
