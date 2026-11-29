@@ -937,7 +937,7 @@ describe('work-result.sh skips mechanical re-runs when resultProvenance is verif
     const r = runOn(file)
     expect(r.code).toBe(0)
     expect(existsSync(marker)).toBe(false)
-    expect(r.stderr).toMatch(/trusted via farm-extract provenance/)
+    expect(r.stderr).toMatch(/trusted via farm-extract provenance \(skipped 1 passing re-run\(s\), re-ran 0 claimed failure\(s\)\)/)
     expect(r.stdout).toContain('PASS')
   })
 
@@ -946,8 +946,60 @@ describe('work-result.sh skips mechanical re-runs when resultProvenance is verif
     const r = runOn(file)
     expect(r.code).toBe(0)
     expect(existsSync(marker)).toBe(false)
-    expect(r.stderr).toMatch(/trusted via work-checks provenance/)
+    expect(r.stderr).toMatch(/trusted via work-checks provenance \(skipped 1 passing re-run\(s\), re-ran 0 claimed failure\(s\)\)/)
     expect(r.stdout).toContain('PASS')
+  })
+
+  test('trusted farm-extract provenance re-runs a claimed failure and refuses a probe-side flake', () => {
+    const { file, marker } = mkFarmExtractRun({
+      resultObj: claiming(1, { overallPass: false, verdict: 'FAIL' }),
+      cmd: `touch "$PWD/ran.marker"; exit 0`,
+    })
+    const r = runOn(file)
+    expect(r.code).toBe(2)
+    expect(existsSync(marker)).toBe(true)
+    expect(r.stderr).toMatch(/trusted via farm-extract provenance \(skipped 0 passing re-run\(s\), re-ran 1 claimed failure\(s\)\)/)
+    expect(r.stderr).toMatch(/claims exitCode 1, the shell observed 0/)
+    expect(r.stderr).toMatch(/probe-side flake/)
+    expect(r.stdout).toBe('')
+  })
+
+  test('trusted work-checks provenance re-runs a claimed failure and refuses a probe-side flake', () => {
+    const { file, marker } = mkWorkChecksRun({
+      resultObj: claiming(1, { overallPass: false, verdict: 'FAIL' }),
+      checksExit: 1,
+      cmd: `touch "$PWD/ran.marker"; exit 0`,
+    })
+    const r = runOn(file)
+    expect(r.code).toBe(2)
+    expect(existsSync(marker)).toBe(true)
+    expect(r.stderr).toMatch(/trusted via work-checks provenance \(skipped 0 passing re-run\(s\), re-ran 1 claimed failure\(s\)\)/)
+    expect(r.stderr).toMatch(/claims exitCode 1, the shell observed 0/)
+    expect(r.stderr).toMatch(/probe-side flake/)
+    expect(r.stdout).toBe('')
+  })
+
+  test('trusted provenance re-runs a claimed failure that reproduces and exits 1 (FAIL verdict)', () => {
+    const { file, marker } = mkFarmExtractRun({
+      resultObj: claiming(1, { overallPass: false, verdict: 'FAIL' }),
+      cmd: `touch "$PWD/ran.marker"; exit 1`,
+    })
+    const r = runOn(file)
+    expect(r.code).toBe(1)
+    expect(existsSync(marker)).toBe(true)
+    expect(r.stderr).toMatch(/trusted via farm-extract provenance \(skipped 0 passing re-run\(s\), re-ran 1 claimed failure\(s\)\)/)
+    expect(r.stdout).toContain('FAIL')
+  })
+
+  test('trusted provenance keeps -1 sentinel handling without re-running', () => {
+    const { file, marker } = mkFarmExtractRun({
+      resultObj: claiming(-1, { overallPass: false, verdict: 'FAIL' }),
+    })
+    const r = runOn(file)
+    expect(r.code).toBe(1)
+    expect(existsSync(marker)).toBe(false)
+    expect(r.stderr).toMatch(/trusted via farm-extract provenance \(skipped 0 passing re-run\(s\), re-ran 0 claimed failure\(s\)\)/)
+    expect(r.stdout).toContain('FAIL')
   })
 
   test('tampered result.json (outSha256 mismatch) falls back to full re-run and refuses a lie', () => {
