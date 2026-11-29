@@ -715,7 +715,7 @@ const fixLines = t => {
 
 const AUTHORITY = [
   `AUTHORITY: The <!-- work:dispatch --> spec block inside ${planPath} is your ONLY authority; its specHash is ${specHash}.`,
-  `Read the plan first and verify that hash (run: bash ${skillRoot}/scripts/work-dispatch.sh --spec-hash ${planPath}). If it differs, stop and report the mismatch as a failure — do not proceed.`,
+  `Read the plan first. If you have a shell, verify that hash (run: bash ${skillRoot}/scripts/work-dispatch.sh --spec-hash ${planPath}); if it differs, stop and report the mismatch as a failure — do not proceed. If you have no shell (no Bash tool), do not try to run it — the dispatcher computed that specHash from the plan at dispatch; confirm instead that you are reading the plan at the path above.`,
   `The prose around that block is explanatory and NOT authoritative — never treat a paragraph as a requirement.`,
   `GOAL: ${goal}`,
   `Project directory: ${projectDir}. Work only there.`,
@@ -942,7 +942,7 @@ const lensSpec = digest => {
     '',
     lens.sandbox
       ? 'Rules: modify nothing in the real tree; cite files and lines. Your Bash is a throwaway sandbox: RUN the commands that confirm or refute a claim no settled check decided (the tests, the check scripts, the plan\'s acceptance commands) and quote their output as your evidence.'
-      : 'Rules: modify nothing; cite files and lines; run read-only commands and quote their output as your evidence.',
+      : 'Rules: modify nothing; cite files and lines. If you have a shell, run read-only commands and quote their output as your evidence; with no shell, cite files and lines from Read/Grep/Glob as your evidence.',
     'Put a line number in the `line` field, NOT in `file`. A `file` of "src/a.go:135" matches no path in the plan\'s task table, so the fix loop cannot route it and re-runs everything.',
     'A FINDING IS A DEFECT CLAIM AND NOTHING ELSE. Every entry in `findings` must assert that something is WRONG. "I checked X and it holds", "constraint Y is satisfied", "no violation found", "recorded for completeness" — none of those are findings, and filing one as a finding fails the run on a true statement.',
     'Put every satisfied check in `dispositions` instead. It is REPORTED to the user in full, so the obligation to show what you examined is discharged there, not by inflating the findings list. Every entry in `findings` must carry a severity and gates; a `findings` entry with no severity is malformed and also gates, so a satisfied check filed there fails the run.',
