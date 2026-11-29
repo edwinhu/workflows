@@ -24,8 +24,9 @@
 # mechanical checks always judge the whole deliverable.
 #
 # Proven red survives FULL round >= 2 only for the same command: fixed code cannot reproduce RED.
-# Unchanged spec + planFindings refuses with exit 3 unless a failure is routed to a task; then the
-# plan items are reported and carried as carriedFindings and the round proceeds. All-plan routing after an amendment permits
+# Unchanged spec + planFindings refuses with exit 3 unless a failure is routed to a task and no
+# plan-routed item is a mechanical check; then the plan items are reported and carried as carriedFindings
+# and the round proceeds. All-plan routing after an amendment permits
 # onlyTasks: [] only when every task is carried. taskFixes delivers routed items to their implementers.
 #
 # From round 2, carriedFindings holds the previous verdict's blocking survivors, with evidenced
@@ -406,13 +407,15 @@ if [ "$OLD_HASH" = "$NEW_HASH" ]; then
 fi
 
 # Plan-owned findings cannot close under the same spec, but they block only a round with nothing else
-# to do. A failure the lens routed to a TASK closes by re-running that task, so plan-routed items beside
-# it are reported and carried — they gate the next verdict and reach human review through
-# carriedFindings — never a reason to withhold the task's fix. Otherwise refused before any mutation.
+# to do — except mechanical checks routed to the plan, which fail every round until the plan changes
+# them (refused even alongside task-routed failures unless --no-lint). A failure the lens routed to a
+# TASK closes by re-running that task, so non-mechanical plan-routed items beside it are reported and
+# carried — they gate the next verdict and reach human review through carriedFindings — never a reason
+# to withhold the task's fix. Otherwise refused before any mutation.
 if [ "$DISPATCH" = "--dispatch" ] && [ "$HASH_CHANGED" = 0 ] \
    && [ -n "$PREV_RESULT" ] && [ -f "$PREV_RESULT" ]; then
-  PLAN_ROUTED=$(python3 - "$PREV_RESULT" "$STAGE" <<'PY'
-import hashlib, json, sys
+  PLAN_ROUTED=$(python3 - "$PREV_RESULT" "$STAGE" "$LINT" <<'PY'
+import hashlib, json, re, sys
 try:
     with open(sys.argv[1]) as fh: r = json.load(fh)
 except (OSError, json.JSONDecodeError):
@@ -420,6 +423,7 @@ except (OSError, json.JSONDecodeError):
 items = r.get("planFindings")
 if not isinstance(items, list) or not items:
     raise SystemExit(0)
+lint_enabled = sys.argv[3] == "1"
 with open(sys.argv[2]) as fh:
     stage = json.load(fh)
 task_ids = {t.get("id") for t in stage.get("tasks") or [] if isinstance(t, dict)}
@@ -427,17 +431,34 @@ def owner(x):
     return x["ownerTask"].strip() if isinstance(x, dict) and isinstance(x.get("ownerTask"), str) else ""
 blocking = [f for f in r.get("findings") or [] if isinstance(f, dict) and f.get("severity") in ("critical", "major")]
 to_task = [x for x in list(r.get("routes") or []) + blocking if owner(x) in task_ids]
+MECH_RE = re.compile(r"^(plan:)?mechanical:([^\s(),;:`—–]+)")
+mech_items = []
 paths, lines = [], []
 for x in items:
     if not isinstance(x, dict):
+        raw = str(x)
         lines.append(f"  - {x}")
-        continue
-    what = x.get("title") or x.get("failure") or x.get("id") or "(unlabelled item)"
-    where = x.get("file") or ""
-    if where:
-        paths.append(str(where))
-    lines.append(f"  - {what}" + (f" [{where}]" if where else " (names no file)"))
+    else:
+        raw = str(x.get("failure") or x.get("title") or x.get("id") or "")
+        what = x.get("title") or x.get("failure") or x.get("id") or "(unlabelled item)"
+        where = x.get("file") or ""
+        if where:
+            paths.append(str(where))
+        lines.append(f"  - {what}" + (f" [{where}]" if where else " (names no file)"))
+    for part in re.split(r"\s+/\s+", raw.strip()):
+        m = MECH_RE.match(part.strip())
+        if m:
+            prefix = "plan:mechanical" if m.group(1) else "mechanical"
+            disp = f"{prefix}:{m.group(2)}"
+            if disp not in mech_items:
+                mech_items.append(disp)
 if to_task:
+    if lint_enabled and mech_items:
+        print("refuse_mech")
+        print(len(mech_items))
+        for disp in mech_items:
+            print(f"  - {disp}: a mechanical check routed to the plan fails every round until the plan changes it — amend the check (or route it to a task) and re-hash")
+        raise SystemExit(0)
     # Route-shaped items ({failure, cause, fix}) become carried claims. A blocking finding the plan
     # owns is already in the carry derived from `findings` above.
     carried = list(stage.get("carriedFindings") or [])
@@ -480,6 +501,18 @@ PY
 ) || die "cannot read the previous verdict's plan-routed items"
   case "${PLAN_ROUTED%%$'\n'*}" in
     report) printf '%s\n' "$PLAN_ROUTED" | tail -n +2 ;;
+    refuse_mech)
+      rm -f "$STAGE"
+      {
+        printf '\nBLOCKED: %s mechanical item(s) in %s are routed to the PLAN, and the spec hash is unchanged.\n' \
+          "$(printf '%s\n' "$PLAN_ROUTED" | sed -n 2p)" "$PREV_RESULT"
+        printf 'Nothing dispatched; the run stays armed. Nothing was spent: args.json is unchanged, the\n'
+        printf 'counters above were NOT written, result.json is unrotated.\n'
+        printf '%s\n' "$(printf '%s\n' "$PLAN_ROUTED" | tail -n +3)"
+        printf 'Override (records nothing, gates nothing): work-redispatch.sh %s %s --dispatch --no-lint\n' \
+          "$PLAN_ABS" "$ARGS_ABS"
+      } >&2
+      exit 3 ;;
     refuse)
       rm -f "$STAGE"
       {
