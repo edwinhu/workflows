@@ -150,7 +150,7 @@ function farm(rows: Record<string, unknown>[], draft?: string, env: Record<strin
   mkdirSync(cwd, { recursive: true }); mkdirSync(bin, { recursive: true })
   if (draft !== undefined) put(fixture, { 'draft.md': draft })
   const ran = join(root, 'ran')
-  writeFileSync(join(bin, 'claude-code'), `#!/usr/bin/env bash\n: > "${ran}"\n${draft !== undefined ? `mkdir -p out && cp ${fixture}/* out/\n` : ''}printf '{"type":"result","result":"done"}\\n'\n`)
+  writeFileSync(join(bin, 'claude-code'), `#!/usr/bin/env bash\n: > "${ran}"\n${draft !== undefined ? `mkdir -p out && cp ${fixture}/* out/\n` : ''}printf '{"type":"result","result":"${draft !== undefined ? 'wrote out/' : 'done'}"}\\n'\n`)
   chmodSync(join(bin, 'claude-code'), 0o755)
   const tasks = join(root, 'tasks.json'); writeFileSync(tasks, JSON.stringify(rows))
   const r = spawnSync('bash', [FARM, '--provider', 'claude', '--tasks', tasks, '--cwd', cwd], { encoding: 'utf8', timeout: 100_000, cwd: root,

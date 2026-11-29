@@ -221,6 +221,30 @@ def log_names_worktree(log_text: str, wt: Path, project: Path) -> bool:
     return False
 
 
+def log_names_path(log_text: str, path: Path, cwd: Path) -> bool:
+    """True if `log_text` mentions `path` or an ancestor dir strictly below `cwd` at path boundaries."""
+    cwd_real = cwd.resolve()
+    p_abs = path if path.is_absolute() else cwd_real / path
+    try:
+        rel = p_abs.relative_to(cwd_real)
+    except ValueError:
+        try:
+            p_abs = path.resolve()
+            rel = p_abs.relative_to(cwd_real)
+        except ValueError:
+            return False
+    cur = p_abs
+    for rel_cur in (rel, *rel.parents):
+        rel_s = rel_cur.as_posix()
+        if not rel_s or rel_s == ".":
+            break
+        for cand in (rel_s, str(cur)):
+            if re.search(r"(?<![A-Za-z0-9._/-])(?:\./)?" + re.escape(cand) + r"/?(?![A-Za-z0-9._/-])", log_text):
+                return True
+        cur = cur.parent
+    return False
+
+
 def worktree_creation_commit(wt: Path) -> str | None:
     """Oldest reflog commit of `wt`'s branch (or HEAD when detached), for a linked worktree."""
     if not (wt / ".git").is_file():
@@ -262,10 +286,13 @@ def touched(cwd: Path, stamp: Path, log: Path, expects: list[str]) -> list[Path]
     found: set[Path] = set()
     if stamp.exists():
         mark = stamp.stat().st_mtime
+        log_text = read_log_text(log)
         for p in walk(cwd):
             try:
                 if p.stat().st_mtime > mark:
-                    found.add(p)
+                    # Sibling rows share cwd; keep mtime-only hits only when this row's log names them.
+                    if not log_text or log_names_path(log_text, p, cwd):
+                        found.add(p)
             except OSError:
                 pass
     found |= {p if p.is_absolute() else cwd / p for p in logged_writes(log)}
