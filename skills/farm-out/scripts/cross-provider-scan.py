@@ -74,7 +74,47 @@ def matches_remote_blob(
     return any(line == target for line in r_check.stdout.decode("utf-8", "replace").splitlines())
 
 
+def worktree_creation_commit(wt_path: str) -> str:
+    """Oldest reflog commit of wt_path's branch (or HEAD when detached) for a linked worktree."""
+    if not os.path.isfile(os.path.join(wt_path, ".git")):
+        return ""
+    sym = git_out(wt_path, "symbolic-ref", "-q", "HEAD")
+    ref = sym if sym.startswith("refs/heads/") else "HEAD"
+    out = git_out(wt_path, "reflog", "show", "--format=%H %gs", ref)
+    if not out:
+        return ""
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    sha = lines[-1].split()[0]
+    return git_out(wt_path, "rev-parse", "--verify", "-q", f"{sha}^{{commit}}")
+
+
+def read_log_text(log_path: str) -> str:
+    try:
+        with open(log_path, "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read().replace("\\/", "/")
+    except OSError:
+        return ""
+
+
+def log_names_worktree(log_text: str, wt_path: str, cwd_real: str) -> bool:
+    """True if log_text mentions wt_path (cwd-relative or realpath) at path boundaries."""
+    if not log_text:
+        return False
+    wt_real = os.path.realpath(wt_path)
+    rel = os.path.relpath(wt_real, cwd_real).replace(os.sep, "/")
+    for cand in (rel, wt_real):
+        if cand and cand != ".":
+            if re.search(r"(?<![A-Za-z0-9._-])" + re.escape(cand) + r"(?![A-Za-z0-9._-])", log_text):
+                return True
+    return False
+
+
 def nested_scope(wt_path: str, parent_git: str, start_head: str) -> tuple[str, str, str]:
+    creation = worktree_creation_commit(wt_path)
+    if creation:
+        return (wt_path, wt_path, creation)
     wt_head = git_out(wt_path, "rev-parse", "--verify", "HEAD")
     if wt_head:
         if parent_git and start_head:
@@ -91,12 +131,15 @@ def main() -> int:
     cwd = sys.argv[1]
     stamp_path = sys.argv[2]
     start_head = sys.argv[3] if len(sys.argv) > 3 else ""
+    log_path = sys.argv[4] if len(sys.argv) > 4 else ""
 
     cwd_real = os.path.realpath(cwd)
     try:
         stamp_ns = os.stat(stamp_path).st_mtime_ns
     except OSError:
         return 0
+
+    log_text = read_log_text(log_path) if log_path else ""
 
     git_top = git_out(cwd_real, "rev-parse", "--show-toplevel") if start_head else ""
     git_real = os.path.realpath(git_top) if git_top else ""
@@ -120,8 +163,11 @@ def main() -> int:
                 kept.append(d)
                 scopes[child] = cur_scope
                 continue
-            # Pre-existing nested worktrees/repos stay pruned; walk only ones created this row.
+            # Pre-existing nested worktrees/repos stay pruned; walk only ones created this row
+            # and (when a row stream log is given) named in that row's own log.
             if dg_st.st_mtime_ns < stamp_ns:
+                continue
+            if log_path and not log_names_worktree(log_text, child, cwd_real):
                 continue
             kept.append(d)
             scopes[child] = nested_scope(child, git_real, start_head)

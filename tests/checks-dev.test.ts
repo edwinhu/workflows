@@ -302,7 +302,7 @@ test('committed change inside a nested worktree is judged against merge-base wit
   const clean = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--constraints-only'])
   expect(clean.status, clean.stdout + clean.stderr).toBe(0)
   expect(clean.stdout).toContain('diff-scan: 1 added line(s) examined')
-  expect(clean.stdout).toContain(`nested worktree committed-fix judged against merge-base ${outerHead.slice(0, 8)}`)
+  expect(clean.stdout).toContain(`nested worktree committed-fix judged against creation commit ${outerHead.slice(0, 8)}`)
   expect(clean.stdout).not.toContain('focused-or-skipped-test')
 
   // Rule-check receives --project-dir <wt> --since <merge-base tree> --files <edited> and WORK_RUN_BASELINE=<merge-base tree>
@@ -386,5 +386,125 @@ test('unrelated nested git repo has no merge-base with outer HEAD and falls back
   expect(r.stdout).toContain('nested worktree unrelated-sub judged against own HEAD')
   expect(r.stdout).not.toContain('focused-or-skipped-test')
 })
+
+test('worktree branched from an unpushed local branch is judged against its creation commit, not merge-base with outer HEAD', () => {
+  const p = project()
+  const preLine = "test." + "only('from-local-base', () => {})\n"
+  put(p, { '.gitignore': '.claude/worktrees/\n' })
+  expect(gitIn(p, 'add', '-A').status).toBe(0)
+  expect(gitIn(p, 'commit', '-qm', 'base').status).toBe(0)
+  const outerBranch = gitIn(p, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim()
+
+  // Create an unpushed local branch ahead of outer HEAD carrying a pre-existing violation
+  expect(gitIn(p, 'checkout', '-q', '-b', 'local-base').status).toBe(0)
+  put(p, { 'src/base.test.ts': preLine })
+  expect(gitIn(p, 'add', '-A').status).toBe(0)
+  expect(gitIn(p, 'commit', '-qm', 'local base commit').status).toBe(0)
+  const localBaseHead = gitIn(p, 'rev-parse', 'HEAD').stdout.trim()
+  expect(gitIn(p, 'checkout', '-q', outerBranch).status).toBe(0)
+
+  const meta = mkTmp('wfc-wt-local-')
+  const stamp = join(meta, 'row.stamp')
+  const log = join(meta, 'row.log')
+  writeFileSync(stamp, '')
+  const past = new Date(Date.now() - 5_000)
+  utimesSync(stamp, past, past)
+
+  const wt = join(p, '.claude', 'worktrees', 'from-local')
+  expect(gitIn(p, 'worktree', 'add', '-q', '-b', 'from-local', wt, 'local-base').status).toBe(0)
+  const edited = join(wt, 'src', 'base.test.ts')
+
+  // Clean committed addition on top of local-base: line 1 (from local-base) must NOT be flagged
+  writeFileSync(edited, preLine + '// clean line added by row\n')
+  expect(gitIn(wt, 'add', '-A').status).toBe(0)
+  expect(gitIn(wt, 'commit', '-qm', 'row clean commit').status).toBe(0)
+  writeLogWithEdit(log, edited)
+
+  const clean = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--constraints-only'])
+  expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+  expect(clean.stdout).toContain('diff-scan: 1 added line(s) examined')
+  expect(clean.stdout).toContain(`nested worktree from-local judged against creation commit ${localBaseHead.slice(0, 8)}`)
+  expect(clean.stdout).not.toContain('focused-or-skipped-test')
+
+  // Violating committed line added on top of local-base IS flagged (line 3), line 1 still ignored
+  const badLine = "it." + "only('row-bug', () => {})\n"
+  writeFileSync(edited, preLine + '// clean line added by row\n' + badLine)
+  expect(gitIn(wt, 'add', '-A').status).toBe(0)
+  expect(gitIn(wt, 'commit', '-qm', 'row bad commit').status).toBe(0)
+
+  const bad = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--constraints-only'])
+  expect(bad.status, bad.stdout + bad.stderr).toBe(1)
+  expect(bad.stdout).toContain('diff-scan: 2 added line(s) examined')
+  expect(bad.stdout).toContain('src/base.test.ts:3: focused-or-skipped-test')
+  expect(bad.stdout).not.toContain('src/base.test.ts:1:')
+}, 720_000)
+
+test('workflow-check ignores nested worktrees absent from the row log and scans ones named in the log', () => {
+  const p = project()
+  put(p, { '.gitignore': '.claude/worktrees/\n' })
+  expect(gitIn(p, 'add', '-A').status).toBe(0)
+  expect(gitIn(p, 'commit', '-qm', 'base').status).toBe(0)
+
+  const meta = mkTmp('wfc-wt-own-')
+  const stamp = join(meta, 'row.stamp')
+  const emptyLog = join(meta, 'empty.log')
+  const ownedLog = join(meta, 'owned.log')
+  writeFileSync(stamp, '')
+  writeFileSync(emptyLog, '')
+  const past = new Date(Date.now() - 5_000)
+  utimesSync(stamp, past, past)
+
+  const wt = join(p, '.claude', 'worktrees', 'other-row')
+  expect(gitIn(p, 'worktree', 'add', '-q', '-b', 'other-row', wt).status).toBe(0)
+  const badFile = join(wt, 'src', 'bad.test.ts')
+  mkdirSync(dirname(badFile), { recursive: true })
+  writeFileSync(badFile, "it." + "only('other-row-bug', () => {})\n")
+
+  // Not named in log (even if passed via --expect): pruned as unowned
+  const ignored = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', emptyLog, '--expect', badFile, '--constraints-only'])
+  expect(ignored.status, ignored.stdout + ignored.stderr).toBe(0)
+  expect(ignored.stdout).not.toContain('focused-or-skipped-test')
+
+  // Named in log: scanned and flagged
+  writeLogWithEdit(ownedLog, badFile)
+  const caught = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', ownedLog, '--constraints-only'])
+  expect(caught.status, caught.stdout + caught.stderr).toBe(1)
+  expect(caught.stdout).toContain('src/bad.test.ts:1: focused-or-skipped-test')
+}, 600_000)
+
+test('workflow-check falls back to merge-base when a nested worktree reflog is missing', () => {
+  const p = project()
+  const preLine = "test." + "only('preexisting', () => {})\n"
+  put(p, {
+    '.gitignore': '.claude/worktrees/\n',
+    'src/existing.test.ts': preLine,
+  })
+  expect(gitIn(p, 'add', '-A').status).toBe(0)
+  expect(gitIn(p, 'commit', '-qm', 'base').status).toBe(0)
+  const outerHead = gitIn(p, 'rev-parse', 'HEAD').stdout.trim()
+
+  const meta = mkTmp('wfc-wt-noreflog-')
+  const stamp = join(meta, 'row.stamp')
+  const log = join(meta, 'row.log')
+  writeFileSync(stamp, '')
+  const past = new Date(Date.now() - 5_000)
+  utimesSync(stamp, past, past)
+
+  const wt = join(p, '.claude', 'worktrees', 'no-reflog')
+  expect(gitIn(p, 'worktree', 'add', '-q', '-b', 'no-reflog', wt).status).toBe(0)
+  const edited = join(wt, 'src', 'existing.test.ts')
+  writeFileSync(edited, preLine + '// clean line\n')
+  expect(gitIn(wt, 'add', '-A').status).toBe(0)
+  expect(gitIn(wt, 'commit', '-qm', 'row commit').status).toBe(0)
+  // Remove reflogs to force merge-base fallback
+  expect(sh('rm', ['-rf', join(p, '.git', 'logs')]).status).toBe(0)
+  writeLogWithEdit(log, edited)
+
+  const r = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--constraints-only'])
+  expect(r.status, r.stdout + r.stderr).toBe(0)
+  expect(r.stdout).toContain('diff-scan: 1 added line(s) examined')
+  expect(r.stdout).toContain(`nested worktree no-reflog judged against merge-base ${outerHead.slice(0, 8)}`)
+  expect(r.stdout).not.toContain('focused-or-skipped-test')
+}, 600_000)
 
 
