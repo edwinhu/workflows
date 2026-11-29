@@ -231,16 +231,17 @@ test('names failing work runs by cause and farm rows by failure kind, truncating
   expect(findingLines[0]).toMatch(/\(\+\d+\)/)
   // Top 2: NOT CONVERGING (75m) names 1128-tasks-app
   expect(findingLines[1]).toBe('75m · 1x · wasted rounds — NOT CONVERGING: 1128-tasks-app (1 session)')
-  // Top 3: cross-provider farm rows (20m) names both release rows
-  expect(findingLines[2]).toBe('20m · 2x · farm rows failed — cross-provider: release-v6.68.1, release-v6.68.2 (1 session)')
-  // Top 4: REPORTED-not-refused (18m)
-  expect(findingLines[3]).toBe('18m · 1x · wasted rounds — REPORTED-not-refused: 1128-demo (1 session)')
-  // Top 5: REFUSED/flake (13m)
-  expect(findingLines[4]).toBe('13m · 1x · wasted rounds — REFUSED/flake: 1128-home-ui (1 session)')
-  // Top 6: expect missing farm row (4m)
-  expect(findingLines[5]).toBe('4m · 1x · farm rows failed — expect missing: demo-row (1 session)')
+  // Top 3: REPORTED-not-refused (18m)
+  expect(findingLines[2]).toBe('18m · 1x · wasted rounds — REPORTED-not-refused: 1128-demo (1 session)')
+  // Top 4: REFUSED/flake (13m)
+  expect(findingLines[3]).toBe('13m · 1x · wasted rounds — REFUSED/flake: 1128-home-ui (1 session)')
+  // Top 5: expect missing farm row (4m)
+  expect(findingLines[4]).toBe('4m · 1x · farm rows failed — expect missing: demo-row (1 session)')
+  // Top 6: cross-provider farm rows verified correct -> false_fail (2 turns, not 20m)
+  expect(findingLines[5]).toBe('2 turns · 2x · farm rows false-failed, later verified correct — cross-provider (1 session)')
 
   const report = readFileSync(outPath, 'utf8')
+  expect(report).toContain('farm rows false-failed, later verified correct — cross-provider: release-v6.68.1, release-v6.68.2')
   expect(report).not.toContain('1128-good')
 })
 
@@ -494,4 +495,113 @@ test('stdout enforces --top N, <= 90 chars per line, empty-friction message, and
   // Unreadable / missing root exits 2
   const badRes = runReview(['--root', join(dir, 'does-not-exist'), '--since', SINCE, '--out', join(dir, 'bad.md')])
   expect(badRes.status).toBe(2)
+})
+
+test('farm fail wakes verified correct land in false_fail (turns, no minutes) while wrong/absent stay in wasted:farm', () => {
+  const dir = mkTmp('trv-false-fail-')
+  const root = join(dir, 'projects')
+  const proj = join(root, 'proj-farm')
+  mkdirSync(proj, { recursive: true })
+
+  const outcomesPath = join(dir, 'farm-outcomes.jsonl')
+  writeJsonl(outcomesPath, [
+    // Row with direct correct verdict -> false_fail
+    {
+      type: 'row',
+      rowId: '20261128T190000Z-20-ff000001-0',
+      ts: T_IN_1,
+      cwd: '/home/eh/projects/workflows',
+      label: 'row-verified-correct',
+      ok: false,
+      failure: 'cross-provider: false positive on guard',
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190000Z-20-ff000001-0',
+      verdict: 'correct',
+      why: 'guard false positive',
+      ts: T_IN_2,
+    },
+    // Row with wrong then correct -> last verdict is correct -> false_fail
+    {
+      type: 'row',
+      rowId: '20261128T190100Z-21-ff000002-0',
+      ts: T_IN_1,
+      cwd: '/home/eh/projects/workflows',
+      label: 'row-wrong-then-correct',
+      ok: false,
+      failure: 'cross-provider: another false positive',
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190100Z-21-ff000002-0',
+      verdict: 'wrong',
+      why: 'auto [script/gemini-4-neon]: cross-provider: another false positive',
+      ts: T_IN_1,
+      auto: true,
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190100Z-21-ff000002-0',
+      verdict: 'correct',
+      why: 're-checked and verified clean',
+      ts: T_IN_3,
+    },
+    // Row with wrong verdict -> stays in wasted:farm
+    {
+      type: 'row',
+      rowId: '20261128T190200Z-22-ww000001-0',
+      ts: T_IN_1,
+      cwd: '/home/eh/projects/workflows',
+      label: 'row-genuinely-wrong',
+      ok: false,
+      failure: 'cross-provider: real leak',
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190200Z-22-ww000001-0',
+      verdict: 'wrong',
+      why: 'real cross-provider leak',
+      ts: T_IN_2,
+    },
+    // Row with no verdict -> stays in wasted:farm
+    {
+      type: 'row',
+      rowId: '20261128T190300Z-23-nn000001-0',
+      ts: T_IN_1,
+      cwd: '/home/eh/projects/workflows',
+      label: 'row-no-verdict',
+      ok: false,
+      failure: 'cross-provider: unreviewed',
+    },
+  ])
+
+  writeJsonl(join(proj, 'abcd9999-0000-0000-0000-000000000000.jsonl'), [
+    wakeRec(T_IN_2, 'farm row-verified-correct: fail, 12m · report /tmp/r1.md'),
+    wakeRec(T_IN_2, 'farm row-wrong-then-correct: fail, 11m · report /tmp/r2.md'),
+    wakeRec(T_IN_2, 'farm row-genuinely-wrong: fail, 5m · report /tmp/r3.md'),
+    wakeRec(T_IN_2, 'farm row-no-verdict: fail, 4m · report /tmp/r4.md'),
+  ])
+
+  const outPath = join(dir, 'report.md')
+  const res = runReview([
+    '--root', root,
+    '--since', SINCE,
+    '--until', UNTIL,
+    '--outcomes', outcomesPath,
+    '--top', '10',
+    '--out', outPath,
+  ])
+  expect(res.status).toBe(0)
+
+  const report = readFileSync(outPath, 'utf8')
+  // Wasted farm cluster has only the wrong + absent rows (5m + 4m = 9m, NOT 32m)
+  expect(report).toMatch(/\| \d+ \| wasted_round \| 9m \| 2 \| 1 \| farm rows failed — cross-provider: row-genuinely-wrong, row-no-verdict \|/)
+  // False-fail cluster has the two correct-verdict rows, counted in turns (2 turns, no minutes)
+  expect(report).toMatch(/\| \d+ \| false_fail \| 2 turns \| 2 \| 1 \| farm rows false-failed, later verified correct — cross-provider: row-verified-correct, row-wrong-then-correct \|/)
+
+  const stdoutLines = res.stdout.trim().split('\n')
+  const findingLines = stdoutLines.slice(0, -1)
+  expect(findingLines[0]).toContain('9m · 2x · farm rows failed — cross-provider:')
+  expect(findingLines.some((l) => l.startsWith('2 turns · 2x · farm rows false-failed, later verified correct — cross-provider'))).toBe(true)
 })
