@@ -324,7 +324,7 @@ test('worktree branched from an unpushed local branch carrying v1/messages is no
   const mainBranch = git(r.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
   git(r.cwd, 'checkout', '-q', '-b', 'local-unpushed')
   mkdirSync(join(r.cwd, 'tests'), { recursive: true })
-  writeFileSync(join(r.cwd, 'tests', 'transcript-review.test.ts'), 'const url = "/v1/messages"\n')
+  writeFileSync(join(r.cwd, 'tests', 'transcript-review.test.ts'), 'fetch("/v1/messages")\n')
   git(r.cwd, 'add', '-A')
   git(r.cwd, 'commit', '-q', '-m', 'add local test with v1/messages')
   git(r.cwd, 'checkout', '-q', mainBranch)
@@ -346,7 +346,7 @@ test('worktree branched from an unpushed local branch carrying v1/messages is no
 
   // Adding a new v1/messages line on top of the unpushed local branch IS flagged
   const bad = r.run(
-    `git worktree add -q -b wt-local-bad .claude/worktrees/wt-local-bad local-unpushed && printf 'const u2 = "/v1/messages"\\n' >> .claude/worktrees/wt-local-bad/tests/transcript-review.test.ts && git -C .claude/worktrees/wt-local-bad commit -q -am "add leak"`
+    `git worktree add -q -b wt-local-bad .claude/worktrees/wt-local-bad local-unpushed && printf 'fetch("/v1/messages")\\n' >> .claude/worktrees/wt-local-bad/tests/transcript-review.test.ts && git -C .claude/worktrees/wt-local-bad commit -q -am "add leak"`
   )
   expect(bad.row?.ok, bad.res.stderr).toBe(false)
   expect(bad.row?.crossProvider).toBe(true)
@@ -446,3 +446,84 @@ test('gitignored file inside a row-owned nested worktree is not flagged, while a
   expect(caught.row?.failure).toContain('.claude/worktrees/wt-untracked/new.py')
   expect(caught.row?.failure).toContain('v1/messages')
 })
+
+test('test file adding a string literal fixture with v1/messages is not flagged', () => {
+  const r = rig({
+    gitFiles: {
+      'tests/sample.test.ts': 'export const ok = true\n',
+    },
+  })
+  const { res, row } = r.run(`printf 'const fx = "https://x/v1/messages"\\n' >> tests/sample.test.ts`)
+  expect(row?.ok, res.stderr).toBe(true)
+  expect(row?.crossProvider).toBe(false)
+  expect(row?.failure).toBeUndefined()
+})
+
+test('test file passing a v1/messages literal directly to fetch() is flagged', () => {
+  const r = rig({
+    gitFiles: {
+      'tests/sample.test.ts': 'export const ok = true\n',
+    },
+  })
+  const { res, row } = r.run(`printf 'fetch("https://api.anthropic.com/v1/messages")\\n' >> tests/sample.test.ts`)
+  expect(row?.ok, res.stderr).toBe(false)
+  expect(row?.crossProvider).toBe(true)
+  expect(row?.exit).toBe(1)
+  expect(row?.failure).toContain('cross-provider:')
+  expect(row?.failure).toContain('tests/sample.test.ts')
+  expect(row?.failure).toContain('v1/messages')
+})
+
+test('non-test src/x.ts adding a v1/messages string literal is still flagged', () => {
+  const r = rig({
+    gitFiles: {
+      'src/x.ts': 'export const ok = true\n',
+    },
+  })
+  const { res, row } = r.run(`printf 'const fx = "https://x/v1/messages"\\n' >> src/x.ts`)
+  expect(row?.ok, res.stderr).toBe(false)
+  expect(row?.crossProvider).toBe(true)
+  expect(row?.exit).toBe(1)
+  expect(row?.failure).toContain('cross-provider:')
+  expect(row?.failure).toContain('src/x.ts')
+  expect(row?.failure).toContain('v1/messages')
+})
+
+test('test file reading process.env.ANTHROPIC_AUTH_TOKEN outside a literal is flagged', () => {
+  const r = rig({
+    gitFiles: {
+      'tests/sample.test.ts': 'export const ok = true\n',
+    },
+  })
+  const { res, row } = r.run(`printf 'const tok = process.env.ANTHROPIC_AUTH_TOKEN\\n' >> tests/sample.test.ts`)
+  expect(row?.ok, res.stderr).toBe(false)
+  expect(row?.crossProvider).toBe(true)
+  expect(row?.exit).toBe(1)
+  expect(row?.failure).toContain('cross-provider:')
+  expect(row?.failure).toContain('tests/sample.test.ts')
+  expect(row?.failure).toContain('ANTHROPIC_AUTH_TOKEN')
+})
+
+test('python test file ignores fixture strings and comments but flags direct requests.post calls', () => {
+  const r = rig({
+    gitFiles: {
+      'tests/test_sample.py': 'OK = True\n',
+    },
+  })
+  const fixture = r.run(
+    `printf 'FX = """https://x/v1/messages"""\\n# ANTHROPIC_AUTH_TOKEN\\n' >> tests/test_sample.py`
+  )
+  expect(fixture.row?.ok, fixture.res.stderr).toBe(true)
+  expect(fixture.row?.crossProvider).toBe(false)
+  expect(fixture.row?.failure).toBeUndefined()
+
+  const call = r.run(
+    `printf 'requests.post("https://api.anthropic.com/v1/messages")\\n' >> tests/test_sample.py`
+  )
+  expect(call.row?.ok, call.res.stderr).toBe(false)
+  expect(call.row?.crossProvider).toBe(true)
+  expect(call.row?.exit).toBe(1)
+  expect(call.row?.failure).toContain('tests/test_sample.py')
+  expect(call.row?.failure).toContain('v1/messages')
+})
+
