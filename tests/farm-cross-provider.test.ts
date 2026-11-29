@@ -44,7 +44,11 @@ cat > /dev/null
 if [ -n "\${STUB_CMD:-}" ]; then
   bash -c "$STUB_CMD"
 fi
-printf '%s\\n' '{"type":"assistant","message":{"id":"m1","model":"gemini-stub","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{}}]}}'
+if [ "\${STUB_OMIT_CMD:-0}" = "1" ]; then
+  printf '%s\\n' '{"type":"assistant","message":{"id":"m1","model":"gemini-stub","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{}}]}}'
+else
+  python3 -c 'import json, os; print(json.dumps({"type":"assistant","message":{"id":"m1","model":"gemini-stub","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":os.environ.get("STUB_LOG_CMD") or os.environ.get("STUB_CMD","")}}]}}))'
+fi
 printf '%s\\n' '{"type":"result","subtype":"success","result":"done"}'
 `)
   chmodSync(stub, 0o755)
@@ -59,12 +63,17 @@ printf '%s\\n' '{"type":"result","subtype":"success","result":"done"}'
     CLAUDE_CODE_SESSION_ID: '',
   }
 
-  const run = (stubCmd: string) => {
+  const run = (stubCmd: string, opts: { omitFromLog?: boolean; logCmd?: string } = {}) => {
     const tasks = join(root, 'tasks.json')
     writeFileSync(tasks, JSON.stringify([{ label: 'r', workflow: 'none', prompt: 'do work' }]))
     const res = spawnSync('bash', [FARM, '--provider', 'gemini', '--tasks', tasks, '--cwd', cwd], {
       encoding: 'utf8',
-      env: { ...env, STUB_CMD: stubCmd },
+      env: {
+        ...env,
+        STUB_CMD: stubCmd,
+        STUB_OMIT_CMD: opts.omitFromLog ? '1' : '0',
+        STUB_LOG_CMD: opts.logCmd ?? '',
+      },
       timeout: SPAWN_MS,
     })
     let out: any = null
@@ -305,3 +314,135 @@ test('row-created worktree checked out at an upstream ref with v1/messages is no
   expect(row?.crossProvider).toBe(false)
   expect(row?.failure).toBeUndefined()
 }, 360_000)
+
+test('worktree branched from an unpushed local branch carrying v1/messages is not flagged, while an added line on top is', () => {
+  const r = rig({
+    gitFiles: {
+      'README.md': '# repo\n',
+    },
+  })
+  const mainBranch = git(r.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
+  git(r.cwd, 'checkout', '-q', '-b', 'local-unpushed')
+  mkdirSync(join(r.cwd, 'tests'), { recursive: true })
+  writeFileSync(join(r.cwd, 'tests', 'transcript-review.test.ts'), 'const url = "/v1/messages"\n')
+  git(r.cwd, 'add', '-A')
+  git(r.cwd, 'commit', '-q', '-m', 'add local test with v1/messages')
+  git(r.cwd, 'checkout', '-q', mainBranch)
+
+  // Clean worktree branched from unpushed local branch (plus a benign edit)
+  const clean = r.run(
+    `git worktree add -q -b wt-local-ok .claude/worktrees/wt-local-ok local-unpushed && printf '// benign\\n' >> .claude/worktrees/wt-local-ok/tests/transcript-review.test.ts && git -C .claude/worktrees/wt-local-ok commit -q -am "benign"`
+  )
+  expect(clean.row?.ok, clean.res.stderr).toBe(true)
+  expect(clean.row?.crossProvider).toBe(false)
+  expect(clean.row?.failure).toBeUndefined()
+
+  // Detached worktree from unpushed local branch: clean edit is not flagged
+  const detachedClean = r.run(
+    `git worktree add -q --detach .claude/worktrees/wt-detach-ok local-unpushed && printf '// benign\\n' >> .claude/worktrees/wt-detach-ok/tests/transcript-review.test.ts`
+  )
+  expect(detachedClean.row?.ok, detachedClean.res.stderr).toBe(true)
+  expect(detachedClean.row?.crossProvider).toBe(false)
+
+  // Adding a new v1/messages line on top of the unpushed local branch IS flagged
+  const bad = r.run(
+    `git worktree add -q -b wt-local-bad .claude/worktrees/wt-local-bad local-unpushed && printf 'const u2 = "/v1/messages"\\n' >> .claude/worktrees/wt-local-bad/tests/transcript-review.test.ts && git -C .claude/worktrees/wt-local-bad commit -q -am "add leak"`
+  )
+  expect(bad.row?.ok, bad.res.stderr).toBe(false)
+  expect(bad.row?.crossProvider).toBe(true)
+  expect(bad.row?.exit).toBe(1)
+  expect(bad.row?.failure).toContain('cross-provider:')
+  expect(bad.row?.failure).toContain('.claude/worktrees/wt-local-bad/tests/transcript-review.test.ts')
+  expect(bad.row?.failure).toContain('v1/messages')
+}, 480_000)
+
+test('worktree created during the row but absent from the row log is ignored, while one named in the log is scanned', () => {
+  const r = rig({
+    gitFiles: {
+      'client.ts': 'export const ok = true\n',
+    },
+  })
+
+  // Simulate a concurrent row creating .claude/worktrees/sibling while this row's log only names sibling-other
+  const ignored = r.run(
+    `git worktree add -q -b sibling .claude/worktrees/sibling HEAD && printf 'const u = "/v1/messages"\\n' >> .claude/worktrees/sibling/client.ts`,
+    { logCmd: 'echo working in .claude/worktrees/sibling-other' },
+  )
+  expect(ignored.row?.ok, ignored.res.stderr).toBe(true)
+  expect(ignored.row?.crossProvider).toBe(false)
+  expect(ignored.row?.failure).toBeUndefined()
+
+  // A worktree created during the row AND named in the row's log IS scanned and flagged
+  const caught = r.run(
+    `git worktree add -q -b owned .claude/worktrees/owned HEAD && printf 'const u = "/v1/messages"\\n' >> .claude/worktrees/owned/client.ts`,
+  )
+  expect(caught.row?.ok, caught.res.stderr).toBe(false)
+  expect(caught.row?.crossProvider).toBe(true)
+  expect(caught.row?.failure).toContain('.claude/worktrees/owned/client.ts')
+  expect(caught.row?.failure).toContain('v1/messages')
+}, 360_000)
+
+test('worktree with missing reflog still falls back to merge-base and flags added v1/messages', () => {
+  const r = rig({
+    gitFiles: {
+      'client.ts': 'export const ok = true\n',
+    },
+  })
+  const { res, row } = r.run(
+    `git worktree add -q -b wt-noreflog .claude/worktrees/wt-noreflog HEAD && printf 'const u = "/v1/messages"\\n' >> .claude/worktrees/wt-noreflog/client.ts && git -C .claude/worktrees/wt-noreflog commit -q -am "add leak" && rm -rf .git/logs`
+  )
+  expect(row?.ok, res.stderr).toBe(false)
+  expect(row?.crossProvider).toBe(true)
+  expect(row?.failure).toContain('.claude/worktrees/wt-noreflog/client.ts')
+  expect(row?.failure).toContain('v1/messages')
+}, 360_000)
+
+test('gitignored __pycache__/x.pyc carrying added v1/messages is not flagged, while an untracked non-ignored file is', () => {
+  const r = rig({
+    gitFiles: {
+      '.gitignore': '__pycache__/\n',
+      'README.md': '# repo\n',
+    },
+  })
+
+  const ignored = r.run(
+    `mkdir -p pkg/__pycache__ && printf 'v1/messages ANTHROPIC_AUTH_TOKEN\\n' > pkg/__pycache__/x.pyc`
+  )
+  expect(ignored.row?.ok, ignored.res.stderr).toBe(true)
+  expect(ignored.row?.crossProvider).toBe(false)
+  expect(ignored.row?.failure).toBeUndefined()
+
+  const caught = r.run(`printf 'v1/messages\\n' > pkg/untracked.py`)
+  expect(caught.row?.ok, caught.res.stderr).toBe(false)
+  expect(caught.row?.crossProvider).toBe(true)
+  expect(caught.row?.exit).toBe(1)
+  expect(caught.row?.failure).toContain('cross-provider:')
+  expect(caught.row?.failure).toContain('pkg/untracked.py')
+  expect(caught.row?.failure).toContain('v1/messages')
+})
+
+test('gitignored file inside a row-owned nested worktree is not flagged, while an untracked non-ignored file in that worktree is', () => {
+  const r = rig({
+    gitFiles: {
+      '.gitignore': '__pycache__/\n.claude/worktrees/\n',
+      'README.md': '# repo\n',
+    },
+  })
+
+  const ignored = r.run(
+    `git worktree add -q -b wt-ign .claude/worktrees/wt-ign HEAD && mkdir -p .claude/worktrees/wt-ign/__pycache__ && printf 'v1/messages\\n' > .claude/worktrees/wt-ign/__pycache__/x.pyc`
+  )
+  expect(ignored.row?.ok, ignored.res.stderr).toBe(true)
+  expect(ignored.row?.crossProvider).toBe(false)
+  expect(ignored.row?.failure).toBeUndefined()
+
+  const caught = r.run(
+    `git worktree add -q -b wt-untracked .claude/worktrees/wt-untracked HEAD && printf 'v1/messages\\n' > .claude/worktrees/wt-untracked/new.py`
+  )
+  expect(caught.row?.ok, caught.res.stderr).toBe(false)
+  expect(caught.row?.crossProvider).toBe(true)
+  expect(caught.row?.exit).toBe(1)
+  expect(caught.row?.failure).toContain('cross-provider:')
+  expect(caught.row?.failure).toContain('.claude/worktrees/wt-untracked/new.py')
+  expect(caught.row?.failure).toContain('v1/messages')
+})
