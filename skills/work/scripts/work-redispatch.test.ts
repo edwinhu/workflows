@@ -1,3 +1,5 @@
+// <!-- wc-probe: ignore-refs -->
+// Fixtures below are executed, not declared: the plans and lenses here are INPUT to work-redispatch.sh.
 /**
  * work-redispatch.sh re-syncs the plan's dispatch block into args.json.
  *
@@ -476,6 +478,72 @@ describe('the tier-1 plan gate on re-dispatch', () => {
     const r = redispatch(f.plan, f.args, '--no-lint')
     expect(r.code).toBe(0)
     expect(readArgs(f.args).rounds).toBe(2)
+  })
+})
+
+/**
+ * work-dispatch.sh expands `lens: {preset}` and `authorityExtra: {preset}` through expand-presets.py
+ * before plan-lint and args.json. The re-sync compared the plan's RAW preset form against those
+ * expanded args, "synced" the unexpanded object in, and plan-lint refused it as a lens with no
+ * finding condition (run 1128-doc-surface-followups, round 2, unchanged spec hash).
+ */
+describe('presets in the plan are expanded before the re-sync compares them', () => {
+  const PLUGIN_ROOT = join(import.meta.dir, '..', '..', '..')
+  const expand = (a: unknown) => JSON.parse(execFileSync('python3',
+    [join(import.meta.dir, 'expand-presets.py'), '--plugin-root', PLUGIN_ROOT],
+    { input: JSON.stringify(a), encoding: 'utf8' }))
+
+  function presetFixture(extra = 'Also raise MAJOR when the README is stale.') {
+    const f = gateFixture()
+    const block = JSON.parse(readFileSync(f.plan, 'utf8').match(/<!-- work:dispatch\n([\s\S]*?)\n-->/)![1])
+    const planArgs = { ...block.args,
+      lens: { preset: 'dev', refs: [join(f.dir, 'scripts', 'check.sh')], extra },
+      authorityExtra: { preset: 'dev' } }
+    const write = (a: typeof planArgs) => writeFileSync(f.plan, `# Plan\n\n## Run sizing\n\n` +
+      `<!-- work:dispatch\n${JSON.stringify({ runId: 'gate-run', args: a }, null, 2)}\n-->\n`)
+    write(planArgs)
+    // args.json as work-dispatch.sh builds it: expanded.
+    writeFileSync(f.args, JSON.stringify({ ...expand(planArgs), planPath: f.plan, specHash: '0'.repeat(64), rounds: 1 }, null, 2) + '\n')
+    priorResult(f.dir)
+    return { ...f, planArgs, write }
+  }
+  const syncedLine = (out: string) => out.split('\n').find(l => l.startsWith('synced from plan')) ?? ''
+
+  test('an unchanged preset plan re-dispatches without syncing lens or authorityExtra', () => {
+    const f = presetFixture()
+    const r = redispatch(f.plan, f.args)
+    expect(r.out).not.toMatch(/lens-missing-condition/)
+    expect(r.code).toBe(0)
+    expect(syncedLine(r.out)).not.toMatch(/lens|authorityExtra/)
+    const a = readArgs(f.args)
+    expect(typeof a.lens.prompt).toBe('string')
+    expect(a.lens.prompt).toContain('Also raise MAJOR when the README is stale.')
+    expect('preset' in a.lens).toBe(false)
+    expect(typeof a.authorityExtra).toBe('string')
+  })
+
+  test('an edited lens extra syncs, and the synced lens is expanded', () => {
+    const f = presetFixture()
+    f.write({ ...f.planArgs, lens: { ...f.planArgs.lens, extra: 'AMENDED: raise MAJOR on a missing changelog.' } })
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(0)
+    expect(syncedLine(r.out)).toMatch(/\blens\b/)
+    expect(syncedLine(r.out)).not.toMatch(/authorityExtra/)
+    const a = readArgs(f.args)
+    expect(typeof a.lens.prompt).toBe('string')
+    expect(a.lens.prompt).toContain('AMENDED: raise MAJOR on a missing changelog.')
+    expect(a.lens.prompt).not.toContain('README is stale')
+    expect('preset' in a.lens).toBe(false)
+  })
+
+  test('an unresolvable preset refuses the re-dispatch, names it, and leaves args.json untouched', () => {
+    const f = presetFixture()
+    f.write({ ...f.planArgs, lens: { ...f.planArgs.lens, preset: 'no-such-workflow' } })
+    const before = readFileSync(f.args, 'utf8')
+    const r = redispatch(f.plan, f.args, '--no-lint')
+    expect(r.code).not.toBe(0)
+    expect(r.out).toContain('no-such-workflow')
+    expect(readFileSync(f.args, 'utf8')).toBe(before)
   })
 })
 

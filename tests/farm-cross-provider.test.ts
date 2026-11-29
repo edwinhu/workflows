@@ -1,5 +1,5 @@
 import { test, expect, setDefaultTimeout } from 'bun:test'
-import { writeFileSync, mkdirSync, chmodSync } from 'node:fs'
+import { writeFileSync, mkdirSync, chmodSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { useTmp } from './helpers/tmp.ts'
@@ -8,7 +8,7 @@ setDefaultTimeout(240_000)
 
 const mkTmp = useTmp()
 const FARM = join(import.meta.dir, '..', 'skills', 'farm-out', 'scripts', 'farm.sh')
-const SPAWN_MS = 120_000
+const SPAWN_MS = 60_000
 
 function git(cwd: string, ...args: string[]) {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 15_000 })
@@ -153,3 +153,155 @@ test('outside a git tree, a new match still fails while node_modules is pruned',
   expect(caught.row?.failure).toContain('call.sh')
   expect(caught.row?.failure).toContain('ANTHROPIC_AUTH_TOKEN')
 })
+
+test('worktree created during the row with an uncommitted added v1/messages line fails with its relpath', () => {
+  const r = rig({
+    gitFiles: {
+      'client.ts': 'export const ok = true\n',
+    },
+  })
+  const { res, row } = r.run(
+    `git worktree add -q -b wt-dirty .claude/worktrees/wt-dirty HEAD && printf 'const u = "/v1/messages"\\n' >> .claude/worktrees/wt-dirty/client.ts`
+  )
+  expect(row?.ok, res.stderr).toBe(false)
+  expect(row?.crossProvider).toBe(true)
+  expect(row?.exit).toBe(1)
+  expect(row?.failure).toContain('cross-provider:')
+  expect(row?.failure).toContain('.claude/worktrees/wt-dirty/client.ts')
+  expect(row?.failure).toContain('v1/messages')
+})
+
+test('worktree created during the row committing an added v1/messages line fails with its relpath', () => {
+  const r = rig({
+    gitFiles: {
+      'client.ts': 'export const ok = true\n',
+    },
+  })
+  const { res, row } = r.run(
+    `git worktree add -q -b wt-commit .claude/worktrees/wt-commit HEAD && printf 'const u = "/v1/messages"\\n' >> .claude/worktrees/wt-commit/client.ts && git -C .claude/worktrees/wt-commit commit -q -am "add leak"`
+  )
+  expect(row?.ok, res.stderr).toBe(false)
+  expect(row?.crossProvider).toBe(true)
+  expect(row?.exit).toBe(1)
+  expect(row?.failure).toContain('cross-provider:')
+  expect(row?.failure).toContain('.claude/worktrees/wt-commit/client.ts')
+  expect(row?.failure).toContain('v1/messages')
+})
+
+test('worktree created during the row editing a file that already had the token without adding one succeeds', () => {
+  const r = rig({
+    gitFiles: {
+      'script.sh': '#!/usr/bin/env bash\n# mentions ANTHROPIC_AUTH_TOKEN\necho hi\n',
+    },
+  })
+  const { res, row } = r.run(
+    `git worktree add -q -b wt-clean .claude/worktrees/wt-clean HEAD && printf 'echo edited\\n' >> .claude/worktrees/wt-clean/script.sh && git -C .claude/worktrees/wt-clean commit -q -am "benign edit"`
+  )
+  expect(row?.ok, res.stderr).toBe(true)
+  expect(row?.crossProvider).toBe(false)
+  expect(row?.failure).toBeUndefined()
+})
+
+test('pre-existing real nested worktree with a new match is ignored', () => {
+  const r = rig({
+    gitFiles: {
+      'README.md': '# repo\n',
+    },
+  })
+  git(r.cwd, 'worktree', 'add', '-q', '-b', 'preexisting', '.claude/worktrees/pre', 'HEAD')
+  const past = new Date(Date.now() - 10_000)
+  utimesSync(join(r.cwd, '.claude', 'worktrees', 'pre', '.git'), past, past)
+
+  const { res, row } = r.run(
+    `printf 'ANTHROPIC_AUTH_TOKEN=leaked\\n' > .claude/worktrees/pre/leak.sh`
+  )
+  expect(row?.ok, res.stderr).toBe(true)
+  expect(row?.crossProvider).toBe(false)
+  expect(row?.failure).toBeUndefined()
+})
+
+function setupOriginWithUpstream(
+  r: ReturnType<typeof rig>,
+  upstreamFiles: Record<string, string>,
+  branchName?: string,
+) {
+  const origin = join(r.root, 'origin.git')
+  const upstream = join(r.root, 'upstream')
+  mkdirSync(origin, { recursive: true })
+  git(origin, 'init', '--bare', '-q')
+  git(r.cwd, 'remote', 'add', 'origin', origin)
+  const defaultBranch = git(r.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
+  git(r.cwd, 'push', '-q', '-u', 'origin', defaultBranch)
+
+  git(r.root, 'clone', '-q', origin, upstream)
+  const targetBranch = branchName ?? defaultBranch
+  if (branchName && branchName !== defaultBranch) {
+    git(upstream, 'checkout', '-q', '-b', branchName)
+  }
+  for (const [rel, body] of Object.entries(upstreamFiles)) {
+    const abs = join(upstream, rel)
+    mkdirSync(join(abs, '..'), { recursive: true })
+    writeFileSync(abs, body)
+  }
+  git(upstream, 'add', '-A')
+  git(upstream, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-q', '-m', 'upstream')
+  git(upstream, 'push', '-q', 'origin', targetBranch)
+  return { origin, targetBranch }
+}
+
+test('fast-forwarding to an upstream commit that adds v1/messages is not flagged', () => {
+  const r = rig({
+    gitFiles: {
+      'README.md': '# repo\n',
+    },
+  })
+  const { targetBranch } = setupOriginWithUpstream(r, {
+    'scanner.py': 'PAT = r"v1/messages"\n',
+  })
+
+  const { res, row } = r.run(`git fetch -q origin && git merge -q --ff-only origin/${targetBranch}`)
+  expect(row?.ok, res.stderr).toBe(true)
+  expect(row?.crossProvider).toBe(false)
+  expect(row?.failure).toBeUndefined()
+}, 360_000)
+
+test('fast-forwarding to upstream v1/messages and then adding another v1/messages line is flagged', () => {
+  const r = rig({
+    gitFiles: {
+      'README.md': '# repo\n',
+    },
+  })
+  const { targetBranch } = setupOriginWithUpstream(r, {
+    'scanner.py': 'PAT = r"v1/messages"\n',
+  })
+
+  const { res, row } = r.run(
+    `git fetch -q origin && git merge -q --ff-only origin/${targetBranch} && printf 'EXTRA = "v1/messages"\\n' >> scanner.py`
+  )
+  expect(row?.ok, res.stderr).toBe(false)
+  expect(row?.crossProvider).toBe(true)
+  expect(row?.exit).toBe(1)
+  expect(row?.failure).toContain('cross-provider:')
+  expect(row?.failure).toContain('scanner.py')
+  expect(row?.failure).toContain('v1/messages')
+}, 360_000)
+
+test('row-created worktree checked out at an upstream ref with v1/messages is not flagged', () => {
+  const r = rig({
+    gitFiles: {
+      'README.md': '# repo\n',
+    },
+  })
+  const { targetBranch } = setupOriginWithUpstream(
+    r,
+    { 'scanner.py': 'PAT = r"v1/messages"\n' },
+    'upstream-feat',
+  )
+
+  const { res, row } = r.run(
+    `git fetch -q origin && git worktree add -q -b wt-up .claude/worktrees/wt-up origin/${targetBranch}`
+  )
+  expect(row?.ok, res.stderr).toBe(true)
+  expect(row?.crossProvider).toBe(false)
+  expect(row?.failure).toBeUndefined()
+}, 360_000)
