@@ -270,7 +270,7 @@ fi
 # ---------------------------------------------------------------- the red-gate probe, executed here
 # Runs each active task's redCommand ONCE — this IS the round's red-before; no agent re-runs it — and
 # classifies the outcome:
-#   exit 0 before the work         -> red-not-red; reported, and the round launches: the gate reads it
+#   exit 0 before the work         -> red-not-red; refuse (carried proven red-green pairs are not probed)
 #   127 / missing runner / pytest 4|5 / no test output at all -> could-not-run; not a verdict, refuse
 #   non-zero WITH a real test result -> genuine RED, proceed
 # Writes into the args file, in place: `redBefore` {id: {exitCode, output}} (exit -1 = could not run,
@@ -570,7 +570,7 @@ def classify(cmd, code, out):
     return "red", "non-zero with a real test result"
 
 
-before, refusals, not_red = {}, [], []
+before, refusals = {}, []
 for t in gated:
     cmd, tid = t["redCommand"], t.get("id", "(unnamed)")
     code, out = red_runs[tid]
@@ -580,20 +580,15 @@ for t in gated:
     before[tid] = {"exitCode": -1 if verdict == "could-not-run" else code,
                    "output": "\n".join(out.splitlines()[-TAIL:])}
     print(f"  red-probe {tid}: {verdict} (exit {shown}) — {why}{acc_note(tid)}")
-    if verdict == "red-not-red":
-        not_red.append(tid)
-    elif verdict != "red":
+    if verdict != "red":
         refusals.append((tid, verdict, shown, why, cmd, out[-800:].strip()))
 
-save(before, hashes, accepted)
-print(f"  red-suite: {len(hashes)} file(s) hashed; redBefore recorded for {len(before)} task(s)")
-acc_report()
-if not_red:
-    print(f"  red-probe: REPORTED, not refused — {', '.join(not_red)} already exit 0 before the work, so "
-          "the round will score them red-not-red. Launching anyway.")
 if not refusals or record_only:
+    save(before, hashes, accepted)
+    print(f"  red-suite: {len(hashes)} file(s) hashed; redBefore recorded for {len(before)} task(s)")
+    acc_report()
     if refusals:
-        print(f"  red-probe: record-only — {len(refusals)} could-not-run probe(s) recorded as exit -1, not refused")
+        print(f"  red-probe: record-only — {len(refusals)} probe(s) recorded, not refused")
     raise SystemExit(0)
 
 w = sys.stderr
@@ -603,6 +598,11 @@ for tid, verdict, shown, why, cmd, tail in refusals:
     print(f"\n  {tid}: {verdict} (exit {shown}) — {why}", file=w)
     print(f"    command: {cmd}", file=w)
     print("    output:  " + (tail.replace("\n", "\n             ") if tail else "(nothing)"), file=w)
+    if verdict == "red-not-red":
+        print("    fix:     already passes before the work — if the work is genuinely done, give the task "
+              "redDisposition; if a previous round already made this pass, its red-green pair was not "
+              "proven — disposition the task; otherwise make the redCommand fail on the missing "
+              "behaviour (a stub, or a test the current tree fails), then re-hash", file=w)
 print("\nwork would have reached the same verdict a round later, after paying for the implementers,"
       "\nverifiers, lenses and mechanical checks. Run the command by hand to see what it needs, fix it"
       "\nin the plan, and re-hash.", file=w)
