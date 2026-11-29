@@ -3,7 +3,7 @@ import { dirname, join } from "path";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, statSync, readdirSync, rmSync, lstatSync } from "fs";
 import { tmpdir } from "os";
 // @ts-ignore — plain ES module
-import { register, _reset, DENY_MESSAGE, looksLikeDocument } from "../hooks/bulk-guard.mjs";
+import { register, _reset, DENY_MESSAGE, looksLikeDocument, agentLoop } from "../hooks/bulk-guard.mjs";
 
 setDefaultTimeout(120_000)
 
@@ -243,6 +243,58 @@ test("per-item agent loops are denied; single agent calls are not", async () => 
     `for s in a b; do echo gemini-vertex $s; done`,
   ])
     expect((await h.call({ tool: "Bash", command: c })).deny).toBeUndefined();
+});
+
+test("agentLoop: non-dispatching farm/work-dispatch modes and cat/tee heredoc prose are allowed", () => {
+  // (a) farm.sh --verdict only records a label, never dispatches an agent
+  expect(
+    agentLoop(
+      `for i in 0 1 2 3; do bash ~/.claude/skills/workflows/skills/farm-out/scripts/farm.sh --verdict 20261122T020140Z-3324121-1ba2bedb-$i correct "rows complete" 2>&1 | tail -1; done`,
+    ),
+  ).toBe(false);
+  expect(
+    agentLoop(
+      `grep -o 'ROW x [^ ]*' log | awk '{print $3}' | xargs -I{} bash ~/.claude/skills/workflows/skills/farm-out/scripts/farm.sh --verdict {} correct "ok"`,
+    ),
+  ).toBe(false);
+  // work-dispatch.sh non-dispatching / read-only modes
+  for (const flag of [
+    "--print",
+    "--abandon",
+    "--loops",
+    "--spec-hash",
+    "--scaffold",
+    "--stray",
+    "--covers",
+    "--red-summary",
+    "--scored-fingerprints",
+  ]) {
+    expect(agentLoop(`for p in a.md b.md; do bash work-dispatch.sh ${flag} "$p"; done`)).toBe(false);
+  }
+  // (b) cat/tee heredoc bodies are literal text, not shell loops
+  expect(
+    agentLoop(
+      `cat > ~/.claude/projects/x/memory/delegate-parallel-jobs.md <<'EOF'\nRemember: for each job do X then done, and gemini is default.\nEOF`,
+    ),
+  ).toBe(false);
+  expect(
+    agentLoop(
+      `cat > scratchpad/e20.prompt.txt <<'EOF'\nExample loop:\nfor f in filings/*.txt; do claude -p "extract $f"; done\nEOF`,
+    ),
+  ).toBe(false);
+  expect(
+    agentLoop(
+      `tee notes.md <<'EOF'\nfor f in filings/*.txt; do claude -p "extract $f"; done\nEOF`,
+    ),
+  ).toBe(false);
+
+  // Real per-item agent loops stay denied
+  expect(agentLoop(`for f in filings/*.txt; do claude -p "extract $f"; done`)).toBe(true);
+  expect(agentLoop(`ls | xargs -I{} bash farm.sh --tasks {}.json`)).toBe(true);
+  expect(
+    agentLoop(`bash <<'EOF'\nfor f in filings/*.txt; do claude -p "extract $f"; done\nEOF`),
+  ).toBe(true);
+  expect(agentLoop(`for r in a b; do bash work-dispatch.sh --dispatch $r; done`)).toBe(true);
 });
 
 const LOOP_PY = `import anthropic, glob

@@ -186,8 +186,52 @@ export function readerCandidates(cmd) {
 // A directory name alone never makes a data/code file (.json, .parquet, .py, ...) a document.
 export const looksLikeDocument = (p) => DOC_EXT.test(p) || (DOC_DIR.test(p) && !DATA_EXT.test(p));
 
+// Non-dispatching farm/work-dispatch flags record labels or inspect plans without starting agents.
 const AGENT_CALL =
-  /(^|[\s;&|(`"'])((\S*\/)?claude\s+([^\n;|&]*\s)?(-p|--print)\b|(\S*\/)?codex\s+exec\b|(\S*\/)?gemini(\s|$|["'])|(\S*\/)?agy\s+([^\n;|&]*\s)?-p\b|(\S*\/)?(farm|farm-team|work-dispatch)\.sh\b)/;
+  /(^|[\s;&|(`"'])((\S*\/)?claude\s+([^\n;|&]*\s)?(-p|--print)\b|(\S*\/)?codex\s+exec\b|(\S*\/)?gemini(\s|$|["'])|(\S*\/)?agy\s+([^\n;|&]*\s)?-p\b|(\S*\/)?farm\.sh\b(?![^\n;|&)`]*[ \t]--verdict\b(?!-))|(\S*\/)?farm-team\.sh\b|(\S*\/)?work-dispatch\.sh\b(?![^\n;|&)`]*[ \t]--(?:print|abandon|loops|spec-hash|scaffold|stray|covers|red-summary|scored-fingerprints)\b(?!-)))/;
+
+// Heredoc bodies written via cat or tee are literal text data, not executable shell loops.
+function stripDataHeredocs(cmd) {
+  const lines = cmd.split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    out.push(line);
+    const m = line.match(/(^|[^<])<<(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z0-9_.-]+))/);
+    if (!m) continue;
+    const stripTabs = m[2] === "-";
+    const delim = m[3] ?? m[4] ?? m[5];
+    const before = line.slice(0, m.index + m[1].length);
+    const after = line.slice(m.index + m[0].length);
+    const segs = shellSegments(before);
+    const cw = segs.length ? commandWord(segs[segs.length - 1]) : null;
+    const isDataWrite =
+      cw &&
+      (cw.word === "cat" || cw.word === "tee") &&
+      !/\|\s*(?:env\s+)?(?:\S*\/)?(?:(?:ba|z|da|k|a)?sh|python\d*)\b/.test(after);
+    const body = [];
+    let closed = false;
+    while (i + 1 < lines.length) {
+      i++;
+      const l = lines[i];
+      if ((stripTabs ? l.replace(/^\t+/, "") : l) === delim) {
+        closed = true;
+        out.push(l);
+        break;
+      }
+      body.push(l);
+    }
+    if (!isDataWrite || !closed) {
+      if (closed) {
+        const end = out.pop();
+        out.push(...body, end);
+      } else {
+        out.push(...body);
+      }
+    }
+  }
+  return out.join("\n");
+}
 
 /** Loop bodies of a shell command: for/while/until … do … done, xargs/parallel args, find -exec. */
 export function shellLoopBodies(cmd) {
@@ -199,7 +243,7 @@ export function shellLoopBodies(cmd) {
 }
 
 /** Rule 2b: a loop that starts a model agent once per item. */
-export const agentLoop = (cmd) => shellLoopBodies(cmd).some((b) => AGENT_CALL.test(b));
+export const agentLoop = (cmd) => shellLoopBodies(stripDataHeredocs(cmd)).some((b) => AGENT_CALL.test(b));
 
 // ── rule 3: model API inside a loop ─────────────────────────────────────────────────────────
 const PROVIDER =
