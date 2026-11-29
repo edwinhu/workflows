@@ -2065,7 +2065,8 @@ describe('Tier 1: plan-routed item must be addressed by the amended spec', () =>
     const r = redispatch(f.plan, f.args)
     expect(r.code).toBe(3)
     expect(r.stderr || r.out).toContain('BLOCKED:')
-    expect(r.stderr || r.out).toContain('mechanical:dev: the plan changed but mechanicalChecks[dev] did not — amend that field or route the item elsewhere')
+    expect(r.stderr || r.out).toContain('mechanical:dev: the plan changed but mechanicalChecks[dev] did not,')
+    expect(r.stderr || r.out).toContain('amend one of them or route the item elsewhere')
     expect(readFileSync(f.args, 'utf8')).toBe(before)
     expect(existsSync(join(f.dir, 'result-round1.json'))).toBe(false)
   }, 240_000)
@@ -2101,7 +2102,7 @@ describe('Tier 1: plan-routed item must be addressed by the amended spec', () =>
     const rRefuse = redispatch(fRefuse.plan, fRefuse.args)
     expect(rRefuse.code).toBe(3)
     expect(rRefuse.stderr || rRefuse.out).toContain('red:T2: the plan changed but')
-    expect(rRefuse.stderr || rRefuse.out).toContain('amend that field or route the item elsewhere')
+    expect(rRefuse.stderr || rRefuse.out).toContain('amend one of them or route the item elsewhere')
     expect(readFileSync(fRefuse.args, 'utf8')).toBe(before)
 
     const fPass = selFixture()
@@ -2169,6 +2170,85 @@ describe('Tier 1: plan-routed item must be addressed by the amended spec', () =>
     const r = redispatch(f.plan, f.args)
     expect(r.code).toBe(0)
     expect(r.out).not.toContain('BLOCKED:')
+  }, 240_000)
+
+  test('mechanical item citing tests/x.test.ts + new task covering tests/ proceeds', () => {
+    const f = selFixture()
+    editPlanSpec(f.plan, s => { s.mechanicalChecks = [{ name: 'dev', cmd: 'bun test' }] })
+    const a = readArgs(f.args)
+    a.mechanicalChecks = [{ name: 'dev', cmd: 'bun test' }]
+    writeFileSync(f.args, JSON.stringify(a, null, 2) + '\n')
+    syncAndArchive(f)
+    const routed = {
+      failure: 'mechanical:dev — leg tests exit=1: tests/x.test.ts "fails" (src/app.ts:42)',
+      ownerTask: 'plan', cause: 'test fails', fix: 'add task for test',
+    }
+    selResult(f.dir, [], {
+      mechFailed: [{ name: 'dev', exitCode: 1 }],
+      routes: [routed], planFindings: [routed],
+    })
+    redScript(f.dir, 'red6.sh', 'echo "1 failed"\nexit 1')
+    editPlanSpec(f.plan, s => {
+      s.tasks.push({
+        id: 'T6', name: 'fix tests/x.test.ts', work: 'fix test',
+        writablePaths: ['tests/'], refs: [],
+        redCommand: 'bash scripts/red6.sh', acceptance: '`bash scripts/red6.sh` exits 0',
+      })
+    })
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(0)
+    expect(r.out).not.toContain('BLOCKED:')
+  }, 240_000)
+
+  test('acceptance:T1 with acceptanceCmd naming tests/a.test.ts proceeds when that file is newer than the prior result', () => {
+    const f = selFixture()
+    mkdirSync(join(f.dir, 'tests'), { recursive: true })
+    const testFile = join(f.dir, 'tests/a.test.ts')
+    writeFileSync(testFile, '// test\n')
+    editPlanSpec(f.plan, s => { s.tasks[0].acceptanceCmd = 'bun test tests/a.test.ts' })
+    const a = readArgs(f.args)
+    a.tasks[0].acceptanceCmd = 'bun test tests/a.test.ts'
+    writeFileSync(f.args, JSON.stringify(a, null, 2) + '\n')
+    syncAndArchive(f)
+    const routed = { failure: 'acceptance:T1', ownerTask: 'plan', cause: 'test bug', fix: 'fix test' }
+    selResult(f.dir, [], { routes: [routed], planFindings: [routed] })
+    const t0 = 1_700_000_000
+    utimesSync(f.result, t0, t0)
+    utimesSync(testFile, t0 + 60, t0 + 60)
+    editPlanSpec(f.plan, s => { s.tasks[1].work = 'do part 2, AMENDED' })
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(0)
+    expect(r.out).not.toContain('BLOCKED:')
+  }, 240_000)
+
+  test('acceptance:T1 with acceptanceCmd naming tests/a.test.ts is refused when that file is older than the prior result', () => {
+    const f = selFixture()
+    mkdirSync(join(f.dir, 'tests'), { recursive: true })
+    const testFile = join(f.dir, 'tests/a.test.ts')
+    writeFileSync(testFile, '// test\n')
+    editPlanSpec(f.plan, s => { s.tasks[0].acceptanceCmd = 'bun test tests/a.test.ts' })
+    const a = readArgs(f.args)
+    a.tasks[0].acceptanceCmd = 'bun test tests/a.test.ts'
+    writeFileSync(f.args, JSON.stringify(a, null, 2) + '\n')
+    syncAndArchive(f)
+    const routed = { failure: 'acceptance:T1', ownerTask: 'plan', cause: 'test bug', fix: 'fix test' }
+    selResult(f.dir, [], { routes: [routed], planFindings: [routed] })
+    const t0 = 1_700_000_000
+    utimesSync(f.result, t0, t0)
+    utimesSync(testFile, t0 - 60, t0 - 60)
+    editPlanSpec(f.plan, s => { s.tasks[1].work = 'do part 2, AMENDED' })
+    const before = readFileSync(f.args, 'utf8')
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(3)
+    const msg = r.stderr || r.out
+    expect(msg).toContain('BLOCKED:')
+    expect(msg).toContain('acceptance:T1: the plan changed but T1.acceptance/acceptanceCmd did not')
+    expect(msg).toContain('tests/a.test.ts')
+    expect(msg).toContain('amend one of them or route the item elsewhere')
+    expect(readFileSync(f.args, 'utf8')).toBe(before)
   }, 240_000)
 })
 
