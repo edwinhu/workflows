@@ -35,6 +35,9 @@ fi
 # the fixture rows of farm-bgjob.test.ts would read it as their own. None reaches the suite.
 while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^(FARM|GRIND)_' || true)
 export TMPDIR="$run_tmp" FARM_OUTCOMES="$run_tmp/farm-outcomes.jsonl"
+# Teaching's gates (gate-vacuity runs them) source leg-counts.sh via workflows-capability-root, the MAIN
+# checkout; point them at this tree's copy, as canary.sh does for teaching's suite.
+export LEG_COUNTS_PY="$PWD/skills/work/scripts/leg_counts.py"
 # No test reads the real OpenRouter balance: every interactive SessionStart spawn would, and a low
 # account would then change what those tests see. tests/openrouter-credits.test.ts points at its stubs.
 export OPENROUTER_CREDITS_URL=off

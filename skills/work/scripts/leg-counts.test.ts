@@ -283,6 +283,43 @@ describe('legcount_recap keeps failing leg findings in work-checks 60-line tail'
     expect(m.legs.find((l: any) => l.name === 'A')?.examined).toBe(1)
   })
 
+  test('a failing leg leaves no recap file when the caller exits without legcount_recap', () => {
+    const dir = mkTmp('leg-recap-noexit-')
+    const tmp = join(dir, 'tmp'); mkdirSync(tmp)
+    const script = join(dir, 'check.sh')
+    writeFileSync(script, [
+      '#!/usr/bin/env bash',
+      `. "${LEG_COUNTS_SH}"`,
+      'leg_a() { echo "A: 1 file(s) examined"; echo "FINDING-MARKER"; return 1; }',
+      'legcount_run A leg_a',
+      'exit "$LEG_STATUS"',
+      '',
+    ].join('\n'))
+    const r = spawnSync('bash', [script], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, TMPDIR: tmp } })
+    expect(r.status).toBe(1)
+    expect(readdirSync(tmp)).toEqual([])
+  })
+
+  test('legcount_recap prints the failing leg after a passing one and leaves nothing behind', () => {
+    const dir = mkTmp('leg-recap-direct-')
+    const tmp = join(dir, 'tmp'); mkdirSync(tmp)
+    const script = join(dir, 'check.sh')
+    writeFileSync(script, [
+      '#!/usr/bin/env bash',
+      `. "${LEG_COUNTS_SH}"`,
+      'leg_a() { echo "A: 1 file(s) examined"; echo "first finding"; echo "second finding" >&2; return 1; }',
+      'leg_b() { echo "B: 2 file(s) examined"; return 0; }',
+      'legcount_run A leg_a; legcount_run B leg_b',
+      'legcount_recap 2>recap.txt; legcount_recap 2>>recap.txt',
+      '',
+    ].join('\n'))
+    const r = spawnSync('bash', [script], { encoding: 'utf8', timeout: 30_000, cwd: dir, env: { ...process.env, TMPDIR: tmp } })
+    expect(r.status).toBe(0)
+    expect(readFileSync(join(dir, 'recap.txt'), 'utf8')).toBe(
+      '── failing legs (recap) ──\n── A exit=1 ──\n  first finding\n  second finding\n')
+    expect(readdirSync(tmp)).toEqual([])
+  })
+
   test('no recap text is printed when every leg passes', () => {
     const dir = mkTmp('leg-recap-pass-')
     const script = join(dir, 'check.sh')
