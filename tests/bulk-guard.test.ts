@@ -3,7 +3,7 @@ import { dirname, join } from "path";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, statSync, readdirSync, rmSync, lstatSync } from "fs";
 import { tmpdir } from "os";
 // @ts-ignore — plain ES module
-import { register, _reset, DENY_MESSAGE } from "../hooks/bulk-guard.mjs";
+import { register, _reset, DENY_MESSAGE, looksLikeDocument } from "../hooks/bulk-guard.mjs";
 
 setDefaultTimeout(120_000)
 
@@ -72,7 +72,7 @@ let docDir: string;
 function filings(n: number, bytes = 50_000, ext = "txt", dir = "filings") {
   docDir = mkdtempSync(join(SCRATCH, `${dir}-`));
   return Array.from({ length: n }, (_, i) => {
-    const p = join(docDir, `doc${String(i).padStart(2, "0")}.${ext}`);
+    const p = join(docDir, `doc${String(i).padStart(2, "0")}${ext ? `.${ext}` : ""}`);
     writeFileSync(p, `ACME CORP ${i}\n` + "x".repeat(bytes));
     return p;
   });
@@ -115,11 +115,22 @@ test("small files and non-document names are not counted", async () => {
   for (const p of code) expect((await h.call({ tool: "Read", file_path: p })).deny).toBeUndefined();
 });
 
-test("a path under edgar/ counts whatever its extension", async () => {
+test("a path under edgar/ counts when extensionless, not when it has a data extension", async () => {
   const h = harness();
-  const docs = filings(10, 50_000, "dat", "edgar");
+  const data = filings(12, 50_000, "json", "edgar");
+  for (const p of data) expect((await h.call({ tool: "Read", file_path: p })).deny).toBeUndefined();
+  const docs = filings(10, 50_000, "", "edgar");
   for (const p of docs.slice(0, 9)) await h.call({ tool: "Read", file_path: p });
   expect((await h.call({ tool: "Read", file_path: docs[9] })).deny).toBe(DENY_MESSAGE);
+});
+
+test("looksLikeDocument: DOC_DIR requires no extension or DOC_EXT", () => {
+  expect(looksLikeDocument(".work/1124-slc-edgar-fill/raw.json")).toBe(false);
+  expect(looksLikeDocument("data/raw/panel.parquet")).toBe(false);
+  expect(looksLikeDocument("edgar/0000950123-24-001234")).toBe(true);
+  expect(looksLikeDocument("filings/x.txt")).toBe(true);
+  expect(looksLikeDocument("sec_filings/*")).toBe(true);
+  expect(looksLikeDocument("notes/raw.htm")).toBe(true);
 });
 
 test("cat, sed -n, head, pdftotext and python one-liners count; relative paths resolve", async () => {
