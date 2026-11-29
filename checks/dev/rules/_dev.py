@@ -2,8 +2,14 @@
 import os
 import re
 import subprocess
+import sys
 
 from _common import _read
+
+_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..', '_lib')
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+from changed import baseline  # noqa: E402  # the run's scope: WORK_RUN_BASELINE, else HEAD
 
 SUBJECT = 'one code change (its diff, tests and scripts)'
 MAX_ITEMS = 60      # per inventory list; the state must stay well inside rule-check's 60000 chars
@@ -56,21 +62,23 @@ def _touches(h, ranges):
 
 
 def hunks(abs_path, ranges=None):
-    """[{start, removed:[(n,text)], added:[(n,text)]}] against HEAD. An untracked or new file is
-    one hunk of all-added lines; a file git cannot see is None. `ranges` (scope()) keeps the hunks
-    it touches, and of an untracked file's one hunk only the lines inside it: a round's ranges are
-    its own diff, so this narrows only the per-edit mod's call, to the lines the edit wrote."""
+    """[{start, removed:[(n,text)], added:[(n,text)]}] against WORK_RUN_BASELINE (when a valid tree
+    sha) or HEAD. An untracked or new file (absent from that baseline) is one hunk of all-added
+    lines; a file git cannot see is None. `ranges` (scope()) keeps the hunks it touches, and of an
+    untracked file's one hunk only the lines inside it: a round's ranges are its own diff, so this
+    narrows only the per-edit mod's call, to the lines the edit wrote."""
     root = _root(abs_path)
     lines = _read(abs_path)
     if root is None or lines is None:
         return None
     rel = os.path.relpath(os.path.abspath(abs_path), root)
-    tracked = subprocess.run(['git', '-C', root, 'cat-file', '-e', f'HEAD:{rel}'],
+    ref = baseline() or 'HEAD'
+    tracked = subprocess.run(['git', '-C', root, 'cat-file', '-e', f'{ref}:{rel}'],
                              capture_output=True).returncode == 0
     if not tracked:
         added = [(i + 1, t) for i, t in enumerate(lines) if ranges is None or _within(i + 1, ranges)]
         return [{'start': 1, 'removed': [], 'added': added}]
-    diff = subprocess.run(['git', '-C', root, 'diff', '--no-color', '-U0', 'HEAD', '--', rel],
+    diff = subprocess.run(['git', '-C', root, 'diff', '--no-color', '-U0', ref, '--', rel],
                           capture_output=True, text=True, errors='replace').stdout
     out, cur, old_n, new_n = [], None, 0, 0
     for ln in diff.splitlines():

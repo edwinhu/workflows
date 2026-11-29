@@ -120,3 +120,36 @@ def test_plan_constraint_flags_bad_and_passes_good(tmp_path, name, bad, good, fr
     rg = _run(name, tmp_path, plan=pg)
     assert rg.returncode == 0, f"{name} must pass the good plan:\n{rg.stdout}{rg.stderr}"
     assert _examined(rg) >= 1, rg.stdout
+
+
+@pytest.mark.parametrize("snippet", [
+    "Pull 2 GB of data.",
+    "Pull 2GB of data.",
+    "Pull ~1.5 TB of data.",
+    "Pull (800 MB) of data.",
+    "Pull 2B trades.",
+    "Pull ~150M rows.",
+    "Pull 60 million rows.",
+])
+def test_data_pull_profile_triggers_on_freestanding_quantities(tmp_path, snippet):
+    p = tmp_path / "plan.md"
+    p.write_text(f"# Plan\n{snippet}\n")
+    r = _run("ds-data-pull-profile", tmp_path, plan=p)
+    assert r.returncode == 1, f"expected trigger on {snippet!r}:\n{r.stdout}{r.stderr}"
+    assert _examined(r) >= 1 and "Data Pull Profile" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("snippet", [
+    "Output at /tmp/workflows-test.NY2gBg/clean.parquet",
+    "Output at /data/run2gb/out.parquet",
+    "Using identifier v2gb for schema",
+    "Using version x.2GB in config",
+    "Column aB2b rows are dropped",
+    "Column aB60 million rows are dropped",
+])
+def test_data_pull_profile_ignores_embedded_size_or_row_tokens(tmp_path, snippet):
+    p = tmp_path / "plan.md"
+    p.write_text(f"# Plan\n{snippet}\n")
+    r = _run("ds-data-pull-profile", tmp_path, plan=p)
+    assert r.returncode == 0, f"unexpected trigger on {snippet!r}:\n{r.stdout}{r.stderr}"
+    assert _examined(r) >= 1, r.stdout

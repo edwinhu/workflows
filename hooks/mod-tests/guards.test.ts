@@ -33,11 +33,13 @@ function world(on: Parameters<Parameters<typeof test>[1]>[1], tree: Tree, env: R
   on('tool.call', () => ({ result: 'ran' }))
 }
 
-test('an image Read is denied with the original-case path and the look-at script', async ($, on) => {
+test('an image Read is denied with the original-case path and the look-at script; .svg is allowed', async ($, on) => {
   world(on, {})
   const r = await $.tool.call({ tool: 'Read', file_path: '/w/Shot.PNG' })
   expect(r.deny).toContain('--file "/w/Shot.PNG"')
   expect(r.deny).toContain('/skills/look-at/scripts/look_at.sh')
+  expect(await $.tool.call({ tool: 'Read', file_path: '/w/logo.svg' })).toEqual({ result: 'ran' })
+  expect(await $.tool.call({ tool: 'Read', file_path: '/w/Logo.SVG' })).toEqual({ result: 'ran' })
 })
 
 test('a self-matching pkill is denied; a bracketed one runs', async ($, on) => {

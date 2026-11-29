@@ -5,6 +5,7 @@
 # Sourced by the dev, ds, writing and workshop check.sh here and, through scripts/checks/leg-counts.sh,
 # by the teaching plugin's notes, slides and exams check.sh.
 LEG_COUNTS_PY="${LEG_COUNTS_PY:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/leg_counts.py}"
+LEG_RECAP_FILE=""
 
 # legcount_run LEG CMD... — run one leg, replay its stdout and stderr, and leave its verdict in
 # LEG_STATUS: the command's own exit, raised to 2 when it printed no count line for LEG or a bare zero.
@@ -18,7 +19,25 @@ legcount_run() {
   if [ "$LEG_STATUS" -lt 2 ] && ! python3 "$LEG_COUNTS_PY" audit --leg "$leg" "$o" "$e"; then
     LEG_STATUS=2
   fi
+  if [ "$LEG_STATUS" -ne 0 ]; then
+    [ -n "${LEG_RECAP_FILE:-}" ] || LEG_RECAP_FILE="$(mktemp "${TMPDIR:-/tmp}/leg-recap.XXXXXX")"
+    {
+      printf '── %s exit=%s ──\n' "$leg" "$LEG_STATUS"
+      awk '/^[[:space:]]*$/{next} !/^COULD-NOT-CHECK:/ && /^[[:alnum:]_-]+: (.*[^[:alnum:]_])?[0-9]+ [^0-9,:]+ (read|checked|examined|scanned)([^[:alnum:]_]|$)/{next} {print "  " $0; if(++n>=20) exit}' "$o" "$e"
+    } >> "$LEG_RECAP_FILE"
+  fi
   rm -f "$o" "$e"
+}
+
+# legcount_recap — print failing legs' head lines to stderr so work-checks' 60-line tail keeps why an earlier leg failed.
+legcount_recap() {
+  [ -n "${LEG_RECAP_FILE:-}" ] || return 0
+  if [ -s "$LEG_RECAP_FILE" ]; then
+    printf '── failing legs (recap) ──\n' >&2
+    cat "$LEG_RECAP_FILE" >&2
+  fi
+  rm -f "$LEG_RECAP_FILE"
+  LEG_RECAP_FILE=""
 }
 
 # legcount_cmd LEG DIR CMD [COUNT_RE] — a project's own command as a leg: its output on stderr, then

@@ -16,6 +16,8 @@ from pathlib import Path
 
 DECLARED = re.compile(r"^\s*(?:[-*]\s+)?\**Replay command\**\s*:\**\s*(.+?)\s*$", re.I)
 NONE = {"none", "n/a", "na", "no", "-"}
+# Plans often annotate "none" with a reason (e.g. "none (R1 judged by lens)"); require a boundary so commands like node/noxfile still run.
+NONE_RE = re.compile(r"^(?:" + "|".join(re.escape(w) for w in sorted(NONE, key=len, reverse=True)) + r")(?:$|[\s(—\-;,.:])", re.I)
 SKIP = {".git", ".pixi", "node_modules", "__pycache__", "scratch"}
 
 
@@ -24,7 +26,7 @@ def declared(plan):
         m = DECLARED.match(line)
         if m:
             cmd = m.group(1).strip().strip("`").strip()
-            return None if cmd.lower() in NONE else cmd, True
+            return None if NONE_RE.match(cmd) else cmd, True
     return None, False
 
 

@@ -43,14 +43,34 @@ RUNS_LITERAL = re.compile(
     r'\b(exec|execSync|execFile|execFileSync|spawn|spawnSync|system)\s*\(|Bun\.spawn|\$`|subprocess\.|os\.(system|popen)')
 # outside a literal these are names (a variable called curl, an endpoint field), not calls
 BARE_NAME = re.compile(r'^(curl|wget|endpoint|_URL)$')
+URL_ASSIGN = re.compile(
+    r'^\s*(?:(?:export\s+)?(?:const|let|var)\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?!=)')
 JS_EXT = re.compile(r'\.(c|m)?(j|t)sx?$')
 PY_EXT = re.compile(r'\.py$')
 REGEX_PREV = set('(,=:[!&|?{};+-*%<>~^')
+REGEX_KW = {'return', 'case', 'throw', 'typeof', 'void', 'in', 'of', 'delete', 'yield', 'await', 'else'}
+# identifiers before `(` that are syntax, test/assertion helpers, string utilities or loggers, not calls
+# that could issue a request or pass a URL to code under test
+JS_NON_CALL = {
+    'if', 'while', 'for', 'switch', 'catch', 'with', 'return', 'throw', 'typeof', 'void', 'await',
+    'yield', 'case', 'of', 'in', 'delete', 'else', 'new', 'function', 'class', 'import', 'export',
+    'from', 'as', 'extends', 'test', 'it', 'describe', 'expect', 'toBe', 'toEqual', 'toStrictEqual',
+    'toContain', 'toMatch', 'toStartWith', 'toEndWith', 'toThrow', 'join', 'concat', 'split', 'replace',
+    'replaceAll', 'startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'match', 'search',
+    'RegExp', 'log', 'warn', 'error', 'info', 'debug',
+}
+PY_NON_CALL = {
+    'if', 'elif', 'while', 'for', 'return', 'yield', 'assert', 'raise', 'del', 'in', 'not', 'and',
+    'or', 'is', 'lambda', 'with', 'except', 'match', 'case', 'def', 'class', 'import', 'from', 'as',
+    'await', 'assertEqual', 'assertNotEqual', 'assertIn', 'assertNotIn', 'assertRegex', 'join', 'split',
+    'replace', 'startswith', 'endswith', 'find', 'index', 'format', 'compile', 'print',
+}
+CLOSE_TO_OPEN = {')': ('(', 'call'), ']': ('[',), '}': ('{',)}
 
 
 def _js_literals(s):
-    """Outermost string/template literal spans [a, b) of JS/TS source; a template's ${...} is inside it."""
-    n, spans = len(s), []
+    """Outermost string/template literal spans (a, b, in_call_arg) of JS/TS source."""
+    n, spans, stack = len(s), [], []
 
     def string(i, q):
         while i < n:
@@ -92,28 +112,43 @@ def _js_literals(s):
         return i
 
     def code(i, nested):
-        depth, prev = 0, ''
+        depth, prev, prev_tok = 0, '', ''
         while i < n:
             c = s[i]
             if c in '\'"`':
                 j = string(i + 1, c) if c != '`' else template(i + 1)
                 if not nested:
-                    spans.append((i, j))
-                i, prev = j, 'x'; continue
+                    spans.append((i, j, bool(stack) and stack[-1] == 'call'))
+                i, prev, prev_tok = j, 'x', ''; continue
             if s.startswith('//', i):
                 j = s.find('\n', i); i = n if j < 0 else j; continue
             if s.startswith('/*', i):
                 j = s.find('*/', i + 2); i = n if j < 0 else j + 2; continue
-            if c == '/' and (prev == '' or prev in REGEX_PREV):
-                i, prev = regex(i + 1), 'x'; continue
+            if c == '/' and (prev == '' or prev in REGEX_PREV or prev_tok in REGEX_KW):
+                i, prev, prev_tok = regex(i + 1), 'x', ''; continue
             if nested and c == '{':
                 depth += 1
             elif nested and c == '}':
                 if depth == 0:
                     return i + 1
                 depth -= 1
+            if s.startswith('=>', i):
+                i += 2; prev, prev_tok = '=>', ''; continue
+            if c.isalpha() or c in '_$':
+                j = i + 1
+                while j < n and (s[j].isalnum() or s[j] in '_$'):
+                    j += 1
+                prev, prev_tok, i = 'id', s[i:j], j; continue
+            if not nested:
+                if c == '(':
+                    is_call = (prev == 'id' and prev_tok not in JS_NON_CALL) or prev in (')', ']', '>')
+                    stack.append('call' if is_call else '(')
+                elif c in '[{':
+                    stack.append(c)
+                elif c in ')]}' and stack and stack[-1] in CLOSE_TO_OPEN[c]:
+                    stack.pop()
             if not c.isspace():
-                prev = c
+                prev, prev_tok = c, ''
             i += 1
         return n
 
@@ -122,8 +157,8 @@ def _js_literals(s):
 
 
 def _py_literals(s):
-    """String literal spans [a, b) of Python source, triple-quoted ones across lines."""
-    n, spans, i = len(s), [], 0
+    """String literal spans (a, b, in_call_arg) of Python source, triple-quoted ones across lines."""
+    n, spans, stack, i, prev, prev_tok = len(s), [], [], 0, '', ''
     while i < n:
         c = s[i]
         if c == '#':
@@ -139,8 +174,22 @@ def _py_literals(s):
                 if len(q) == 1 and s[j] == '\n':
                     break
                 j += 1
-            spans.append((i, min(j, n)))
-            i = j; continue
+            spans.append((i, min(j, n), bool(stack) and stack[-1] == 'call'))
+            i, prev, prev_tok = j, 'x', ''; continue
+        if c.isalpha() or c == '_':
+            j = i + 1
+            while j < n and (s[j].isalnum() or s[j] == '_'):
+                j += 1
+            prev, prev_tok, i = 'id', s[i:j], j; continue
+        if c == '(':
+            is_call = (prev == 'id' and prev_tok not in PY_NON_CALL) or prev in (')', ']')
+            stack.append('call' if is_call else '(')
+        elif c in '[{':
+            stack.append(c)
+        elif c in ')]}' and stack and stack[-1] in CLOSE_TO_OPEN[c]:
+            stack.pop()
+        if not c.isspace():
+            prev, prev_tok = c, ''
         i += 1
     return spans
 
@@ -167,6 +216,17 @@ def _enclosing(spans, a, b):
     return None
 
 
+def _referenced_url_hosts(t, line_start, spans, url_vars):
+    """Non-local hosts from url_vars whose identifier appears outside string literals on line t."""
+    found = []
+    for name, (_, var_hosts) in url_vars.items():
+        for vm in re.finditer(rf'\b{re.escape(name)}\b', t):
+            if spans is None or _enclosing(spans, line_start + vm.start(), line_start + vm.end()) is None:
+                found.extend(var_hosts)
+                break
+    return found
+
+
 def evidence(files, plan_lines=None):
     calls, servers, examined, n_lines = [], [], [], 0
     for rel, a in files:
@@ -179,25 +239,47 @@ def evidence(files, plan_lines=None):
         n_lines += len(lines)
         text = '\n'.join(lines)
         spans = _literal_spans(rel, text)
+        url_vars = {}  # var_name -> (indent, hosts) for non-local URL data literals
         offset = 0
         for i, t in enumerate(lines):
             n = i + 1
             line_start, offset = offset, offset + len(t) + 1
+            stripped = t.lstrip()
+            indent = len(t) - len(stripped)
+            if stripped and indent == 0 and stripped[0] not in ')}]#/':
+                url_vars = {k: v for k, v in url_vars.items() if v[0] == 0}
             if LOCAL_SERVER.search(t):
                 servers.append({'file': rel, 'line': n, 'text': clip(t)})
-            encl = []
+            matches = []
             for m in CALL.finditer(t):
                 e = None if spans is None else _enclosing(spans, line_start + m.start(), line_start + m.end())
                 if spans is not None and e is None and BARE_NAME.match(m.group(0)):
                     continue
-                encl.append(e)
-            if not encl:
+                matches.append((m, e))
+            am = URL_ASSIGN.match(t)
+            if not matches:
+                if am:
+                    url_vars.pop(am.group(1), None)
                 continue
             hosts = HOST.findall(t)
-            inside = all(e is not None for e in encl)
+            inside = all(e is not None for _, e in matches)
             source = (inside and not RUNS_LITERAL.search(t)
-                      and all(SRC_CALL.search(text[e[0]:e[1]]) for e in encl))
+                      and all(SRC_CALL.search(text[e[0]:e[1]]) for _, e in matches))
             local = bool(hosts) and all(LOCAL_HOST.match(h) for h in hosts)
+            if am:
+                if hosts and not local and not source:
+                    url_vars[am.group(1)] = (indent, hosts)
+                else:
+                    url_vars.pop(am.group(1), None)
+            # a bare URL string literal not passed as an argument to any call (assignment, array, join)
+            # is data, not a call site; if assigned to a var, url_vars still catches a later fetch(var)
+            if (spans is not None and inside and not RUNS_LITERAL.search(t)
+                    and all(m.group(0).startswith(('http://', 'https://')) for m, _ in matches)
+                    and not any(e[2] for _, e in matches)):
+                continue
+            if not inside and not hosts and url_vars:
+                hosts = _referenced_url_hosts(t, line_start, spans, url_vars)
+                local = bool(hosts) and all(LOCAL_HOST.match(h) for h in hosts)
             mentions_local = bool(re.search(r'localhost|127\.0\.0\.1|\bport\b', t))
             env = bool(re.search(r'process\.env|os\.environ|getenv|\$\{?[A-Z_]+_URL', t))
             calls.append({'file': rel, 'line': n, 'text': clip(t),

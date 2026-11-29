@@ -6,7 +6,7 @@ import type { Guard } from './core.ts'
 
 const IMAGE_EXTENSIONS = [
   '.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif',
-  '.gif', '.bmp', '.tiff', '.tif', '.ico', '.svg',
+  '.gif', '.bmp', '.tiff', '.tif', '.ico',
 ]
 
 export const imageReadGuard: Guard = async (payload, io) => {
