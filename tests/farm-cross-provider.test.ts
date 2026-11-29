@@ -396,3 +396,53 @@ test('worktree with missing reflog still falls back to merge-base and flags adde
   expect(row?.failure).toContain('.claude/worktrees/wt-noreflog/client.ts')
   expect(row?.failure).toContain('v1/messages')
 }, 360_000)
+
+test('gitignored __pycache__/x.pyc carrying added v1/messages is not flagged, while an untracked non-ignored file is', () => {
+  const r = rig({
+    gitFiles: {
+      '.gitignore': '__pycache__/\n',
+      'README.md': '# repo\n',
+    },
+  })
+
+  const ignored = r.run(
+    `mkdir -p pkg/__pycache__ && printf 'v1/messages ANTHROPIC_AUTH_TOKEN\\n' > pkg/__pycache__/x.pyc`
+  )
+  expect(ignored.row?.ok, ignored.res.stderr).toBe(true)
+  expect(ignored.row?.crossProvider).toBe(false)
+  expect(ignored.row?.failure).toBeUndefined()
+
+  const caught = r.run(`printf 'v1/messages\\n' > pkg/untracked.py`)
+  expect(caught.row?.ok, caught.res.stderr).toBe(false)
+  expect(caught.row?.crossProvider).toBe(true)
+  expect(caught.row?.exit).toBe(1)
+  expect(caught.row?.failure).toContain('cross-provider:')
+  expect(caught.row?.failure).toContain('pkg/untracked.py')
+  expect(caught.row?.failure).toContain('v1/messages')
+})
+
+test('gitignored file inside a row-owned nested worktree is not flagged, while an untracked non-ignored file in that worktree is', () => {
+  const r = rig({
+    gitFiles: {
+      '.gitignore': '__pycache__/\n.claude/worktrees/\n',
+      'README.md': '# repo\n',
+    },
+  })
+
+  const ignored = r.run(
+    `git worktree add -q -b wt-ign .claude/worktrees/wt-ign HEAD && mkdir -p .claude/worktrees/wt-ign/__pycache__ && printf 'v1/messages\\n' > .claude/worktrees/wt-ign/__pycache__/x.pyc`
+  )
+  expect(ignored.row?.ok, ignored.res.stderr).toBe(true)
+  expect(ignored.row?.crossProvider).toBe(false)
+  expect(ignored.row?.failure).toBeUndefined()
+
+  const caught = r.run(
+    `git worktree add -q -b wt-untracked .claude/worktrees/wt-untracked HEAD && printf 'v1/messages\\n' > .claude/worktrees/wt-untracked/new.py`
+  )
+  expect(caught.row?.ok, caught.res.stderr).toBe(false)
+  expect(caught.row?.crossProvider).toBe(true)
+  expect(caught.row?.exit).toBe(1)
+  expect(caught.row?.failure).toContain('cross-provider:')
+  expect(caught.row?.failure).toContain('.claude/worktrees/wt-untracked/new.py')
+  expect(caught.row?.failure).toContain('v1/messages')
+})
