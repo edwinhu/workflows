@@ -322,7 +322,12 @@ def score_rules(wf: str, files: list[Path], project: Path, plan: Path | None, by
         cmd += ["--project-dir", str(project), "--since", since, "--files", *map(str, files)]
     else:
         cmd += ["--project", project.name, "--files", *map(str, files)]
-    env = {k: v for k, v in os.environ.items() if k != "WORK_RUN_BASELINE"} if clear_baseline else None
+    if since:
+        env = {**os.environ, "WORK_RUN_BASELINE": since}
+    elif clear_baseline:
+        env = {k: v for k, v in os.environ.items() if k != "WORK_RUN_BASELINE"}
+    else:
+        env = None
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, env=env, check=False)
     except (subprocess.TimeoutExpired, OSError) as e:

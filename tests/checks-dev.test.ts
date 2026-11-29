@@ -305,22 +305,45 @@ test('committed change inside a nested worktree is judged against merge-base wit
   expect(clean.stdout).toContain(`nested worktree committed-fix judged against merge-base ${outerHead.slice(0, 8)}`)
   expect(clean.stdout).not.toContain('focused-or-skipped-test')
 
-  // Rule-check receives --project-dir <wt> --since <merge-base tree> --files <edited> for the nested worktree group
+  // Rule-check receives --project-dir <wt> --since <merge-base tree> --files <edited> and WORK_RUN_BASELINE=<merge-base tree>
   const argsFile = join(meta, 'rc-args.jsonl')
   const rcStub = join(meta, 'rc-record.sh')
-  writeFileSync(rcStub, `#!/usr/bin/env bash\npython3 -c 'import json,sys; open(sys.argv[1],"a").write(json.dumps(sys.argv[2:])+"\\n")' ${JSON.stringify(argsFile)} "$@"\necho '{"verdicts":[{"rule":"NET","p":0.01,"verdict":"MET"}],"unavailable":[]}'\n`)
+  writeFileSync(rcStub, `#!/usr/bin/env bash\npython3 -c 'import json,os,sys; open(sys.argv[1],"a").write(json.dumps({"argv":sys.argv[2:],"baseline":os.environ.get("WORK_RUN_BASELINE")})+"\\n")' ${JSON.stringify(argsFile)} "$@"\necho '{"verdicts":[{"rule":"NET","p":0.01,"verdict":"MET"}],"unavailable":[]}'\n`)
   chmodSync(rcStub, 0o755)
   const rulesRes = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--rules-only'], { DOMAIN_GATE_RULE_CHECK: rcStub })
   expect(rulesRes.status, rulesRes.stdout + rulesRes.stderr).toBe(0)
-  const rcCalls = readFileSync(argsFile, 'utf8').trim().split('\n').map(l => JSON.parse(l) as string[])
-  const wtCall = rcCalls.find(argv => argv.includes(wt))
+  const rcCalls = readFileSync(argsFile, 'utf8').trim().split('\n').map(l => JSON.parse(l) as { argv: string[]; baseline: string | null })
+  const wtCall = rcCalls.find(c => c.argv.includes(wt))
   expect(wtCall, JSON.stringify(rcCalls)).toBeDefined()
-  expect(wtCall).toContain('--project-dir')
-  expect(wtCall![wtCall!.indexOf('--project-dir') + 1]).toBe(wt)
-  expect(wtCall).toContain('--since')
-  expect(wtCall![wtCall!.indexOf('--since') + 1]).toBe(outerTree)
-  expect(wtCall).toContain('--files')
-  expect(wtCall).toContain(edited)
+  expect(wtCall!.argv).toContain('--project-dir')
+  expect(wtCall!.argv[wtCall!.argv.indexOf('--project-dir') + 1]).toBe(wt)
+  expect(wtCall!.argv).toContain('--since')
+  expect(wtCall!.argv[wtCall!.argv.indexOf('--since') + 1]).toBe(outerTree)
+  expect(wtCall!.argv).toContain('--files')
+  expect(wtCall!.argv).toContain(edited)
+  expect(wtCall!.baseline).toBe(outerTree)
+
+  // _dev.py hunks()/added_lines() honour WORK_RUN_BASELINE (1 added line, not 0); without it, behaviour is unchanged (0 over wt HEAD)
+  const devProbe = [
+    'import json, sys',
+    `sys.path.insert(0, ${JSON.stringify(join(ROOT, 'checks', '_jev'))})`,
+    `sys.path.insert(0, ${JSON.stringify(join(ROOT, 'checks', 'dev', 'rules'))})`,
+    'from _dev import hunks, added_lines',
+    'p = sys.argv[1]',
+    'print(json.dumps({"hunks": hunks(p), "added": sorted(added_lines(p))}))',
+  ].join('\n')
+  const withBase = sh('python3', ['-c', devProbe, edited], { WORK_RUN_BASELINE: outerTree })
+  expect(withBase.status, withBase.stdout + withBase.stderr).toBe(0)
+  const withBaseData = JSON.parse(withBase.stdout)
+  expect(withBaseData.added).toEqual([2])
+  expect(withBaseData.hunks).toHaveLength(1)
+  expect(withBaseData.hunks[0].added).toEqual([[2, '// one added line']])
+
+  const noBase = sh('python3', ['-c', devProbe, edited], { WORK_RUN_BASELINE: '' })
+  expect(noBase.status, noBase.stdout + noBase.stderr).toBe(0)
+  const noBaseData = JSON.parse(noBase.stdout)
+  expect(noBaseData.added).toEqual([])
+  expect(noBaseData.hunks).toEqual([])
 
   // A violating committed line on line 3 is caught while line 1 (pre-existing) stays ignored
   const badLine = "it." + "only('committed-bug', () => {})\n"
@@ -332,7 +355,7 @@ test('committed change inside a nested worktree is judged against merge-base wit
   expect(bad.stdout).toContain('diff-scan: 2 added line(s) examined')
   expect(bad.stdout).toContain('src/existing.test.ts:3: focused-or-skipped-test')
   expect(bad.stdout).not.toContain('src/existing.test.ts:1:')
-}, 520_000)
+}, 720_000)
 
 test('unrelated nested git repo has no merge-base with outer HEAD and falls back to its own HEAD', () => {
   const p = project()
