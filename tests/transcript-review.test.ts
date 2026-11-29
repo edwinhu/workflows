@@ -17,6 +17,7 @@ const SPAWN_TIMEOUT = 15_000
 const T_BEFORE = '2026-11-28T17:00:00.000Z'
 const T_IN_1 = '2026-11-28T19:00:00.000Z'
 const T_IN_2 = '2026-11-28T19:05:00.000Z'
+const T_IN_3 = '2026-11-28T19:10:00.000Z'
 const T_AFTER = '2026-11-28T23:30:00.000Z'
 const SINCE = '2026-11-28T18:30:00Z'
 const UNTIL = '2026-11-28T22:00:00Z'
@@ -63,7 +64,7 @@ function runReview(args: string[]) {
   })
 }
 
-test('clusters allowlist refusals, working-tree refusals, image-guard refusals, and subagents', () => {
+test('clusters allowlist refusals, folds non-command allowlist keys into (unparsed), and handles guards + subagents', () => {
   const dir = mkTmp('trv-guards-')
   const root = join(dir, 'projects')
   const projA = join(root, 'proj-alpha')
@@ -72,9 +73,9 @@ test('clusters allowlist refusals, working-tree refusals, image-guard refusals, 
   mkdirSync(subDir, { recursive: true })
   mkdirSync(projB, { recursive: true })
 
-  const allowlistMsg =
+  const mkAllow = (tok: string) =>
     'PreToolUse:Bash hook error: This project sets `farmOutOnly` in /w/.claude-workflows.json. ' +
-    'Refused: `sqlite3` is not on the read allowlist, so this thread cannot run it here.'
+    `Refused: \`${tok}\` is not on the read allowlist, so this thread cannot run it here.`
   const worktreeMsg =
     'PreToolUse:Bash hook error: This project sets `farmOutOnly` in /w/.claude-workflows.json. ' +
     'Refused: `git merge-tree` changes the working tree of /w'
@@ -84,11 +85,18 @@ test('clusters allowlist refusals, working-tree refusals, image-guard refusals, 
 
   writeJsonl(join(projA, 'aaaa1111-0000-0000-0000-000000000000.jsonl'), [
     toolUseRec(T_IN_1, 'u1', 'Bash', { command: 'sqlite3 db.sqlite .tables' }),
-    toolErrorRec(T_IN_1, 'u1', allowlistMsg),
+    toolErrorRec(T_IN_1, 'u1', mkAllow('sqlite3')),
     toolUseRec(T_IN_1, 'u2', 'Read', { file_path: '/w/a.png' }),
     toolErrorRec(T_IN_1, 'u2', imgPngMsg),
     toolUseRec(T_IN_2, 'u3', 'Bash', { command: 'git merge-tree HEAD main' }),
     toolErrorRec(T_IN_2, 'u3', worktreeMsg),
+    // Non-command allowlist tokens -> all fold into allowlist refused (unparsed)
+    toolErrorRec(T_IN_2, 'u4', mkAllow(':')),
+    toolErrorRec(T_IN_2, 'u5', mkAllow('')),
+    toolErrorRec(T_IN_2, 'u6', mkAllow('\\n')),
+    toolErrorRec(T_IN_2, 'u7', mkAllow('FARM_OUT_CHILD')),
+    toolErrorRec(T_IN_2, 'u8', mkAllow('FOO=bar')),
+    toolErrorRec(T_IN_2, 'u9', mkAllow('$U')),
   ])
 
   // Subagent under aaaa1111 adds another png refusal (attributed to parent session aaaa1111)
@@ -100,7 +108,7 @@ test('clusters allowlist refusals, working-tree refusals, image-guard refusals, 
   // Second session in projB hits both sqlite3 allowlist and png image guard
   writeJsonl(join(projB, 'bbbb2222-0000-0000-0000-000000000000.jsonl'), [
     toolUseRec(T_IN_1, 'b1', 'Bash', { command: 'sqlite3 other.db' }),
-    toolErrorRec(T_IN_1, 'b1', allowlistMsg),
+    toolErrorRec(T_IN_1, 'b1', mkAllow('sqlite3')),
     toolUseRec(T_IN_2, 'b2', 'Read', { file_path: '/w/c.png' }),
     toolErrorRec(T_IN_2, 'b2', imgPngMsg),
   ])
@@ -113,59 +121,170 @@ test('clusters allowlist refusals, working-tree refusals, image-guard refusals, 
   expect(report).toContain('look-at image guard (.png)')
   expect(report).toContain('allowlist refused `sqlite3`')
   expect(report).toContain('working-tree refused `git merge-tree`')
+  expect(report).toContain('allowlist refused (unparsed)')
+  expect(report).not.toContain('allowlist refused `:`')
+  expect(report).not.toContain('allowlist refused `FARM_OUT_CHILD`')
+  expect(report).not.toContain('allowlist refused `\\n`')
+  expect(report).not.toContain('allowlist refused `$U`')
+  expect(report).not.toContain('allowlist refused `FOO=bar`')
   // Citations from two distinct sessions for sqlite3 and png
   expect(report).toContain('`proj-alpha/aaaa1111:2`')
   expect(report).toContain('`proj-beta/bbbb2222:2`')
 
   const stdoutLines = res.stdout.trim().split('\n')
-  expect(stdoutLines[0]).toBe('3 turns · 3x · look-at image guard (.png) (2 sessions)')
-  expect(stdoutLines[1]).toBe('2 turns · 2x · allowlist refused `sqlite3` (2 sessions)')
-  expect(stdoutLines[2]).toBe('1 turn · 1x · working-tree refused `git merge-tree` (1 session)')
+  expect(stdoutLines[0]).toBe('6 turns · 6x · allowlist refused (unparsed) (1 session)')
+  expect(stdoutLines[1]).toBe('3 turns · 3x · look-at image guard (.png) (2 sessions)')
+  expect(stdoutLines[2]).toBe('2 turns · 2x · allowlist refused `sqlite3` (2 sessions)')
+  expect(stdoutLines[3]).toBe('1 turn · 1x · working-tree refused `git merge-tree` (1 session)')
   expect(stdoutLines[stdoutLines.length - 1]).toBe(`report: ${outPath}`)
 })
 
-test('joins watcher wake lines to loop.log (REPORTED, not refused) and ignores PASS wakes', () => {
+test('names failing work runs by cause and farm rows by failure kind, truncating id lists with (+N) <= 90 chars', () => {
   const dir = mkTmp('trv-wake-')
   const root = join(dir, 'projects')
   const proj = join(root, 'proj-work')
-  const workDir = join(dir, 'repo', '.work', '1128-demo')
   mkdirSync(proj, { recursive: true })
-  mkdirSync(workDir, { recursive: true })
 
-  writeFileSync(
-    join(workDir, 'loop.log'),
-    [
-      'work-loop: round 1 of 4',
-      '  red-probe: REPORTED, not refused — T2 already exit 0 before the work.',
-      'work-loop: FAIL on round 1',
-    ].join('\n') + '\n',
-    'utf8',
-  )
+  const mkWork = (name: string, logLines: string[]) => {
+    const workDir = join(dir, 'repo', '.work', name)
+    mkdirSync(workDir, { recursive: true })
+    writeFileSync(join(workDir, 'loop.log'), logLines.join('\n') + '\n', 'utf8')
+    return join(workDir, 'result.json')
+  }
 
-  const resultJson = join(workDir, 'result.json')
+  const rPlan1 = mkWork('1128-writes', ['BLOCKED: gate failed', 'routed to the PLAN'])
+  const rPlan2 = mkWork('1128-pimdir-parity-2', ['BLOCKED: gate failed', 'routed to the PLAN'])
+  const rPlan3 = mkWork('1128-doc-surface-followups', ['BLOCKED: gate failed', 'routed to the PLAN'])
+  const rDemo = mkWork('1128-demo', ['red-probe: REPORTED, not refused — T2 already exit 0'])
+  const rNc = mkWork('1128-tasks-app', ['NOT CONVERGING', 'REPORTED, not refused', 'routed to the PLAN'])
+  const rRef = mkWork('1128-home-ui', ['REFUSED — flake'])
+
+  const outcomesPath = join(dir, 'farm-outcomes.jsonl')
+  writeJsonl(outcomesPath, [
+    {
+      type: 'row',
+      rowId: '20261128T190000Z-10-aaaa1111-0',
+      ts: T_IN_1,
+      cwd: '/home/eh/projects/workflows',
+      label: 'release-v6.68.1',
+      ok: false,
+      failure: 'cross-provider: skills/a.py added v1/messages',
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190000Z-10-aaaa1111-0',
+      verdict: 'correct',
+      why: 'false positive',
+      ts: T_IN_2,
+    },
+    {
+      type: 'row',
+      rowId: '20261128T190100Z-11-bbbb2222-0',
+      ts: T_IN_1,
+      cwd: '/home/eh/projects/workflows',
+      label: 'release-v6.68.2',
+      ok: false,
+      failure: 'cross-provider: skills/b.py added v1/messages',
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190100Z-11-bbbb2222-0',
+      verdict: 'correct',
+      why: 'false positive',
+      ts: T_IN_2,
+    },
+  ])
+
   writeJsonl(join(proj, 'cccc3333-0000-0000-0000-000000000000.jsonl'), [
-    wakeRec(T_IN_1, `work 1128-demo: FAIL, exit 3 (redispatch refused), 18m · result ${resultJson}`),
-    wakeRec(T_IN_2, `work 1128-good: PASS, exit 0 (gate passed), 25m · result ${resultJson}`),
-    wakeRec(T_IN_2, 'farm demo-row: fail, 4m · report /tmp/r.md MISSING'),
+    wakeRec(T_IN_1, `work 1128-writes: FAIL, exit 3 (blocked), 30m · result ${rPlan1}`),
+    wakeRec(T_IN_1, `work 1128-pimdir-parity-2: FAIL, exit 3 (blocked), 38m · result ${rPlan2}`),
+    wakeRec(T_IN_1, `work 1128-doc-surface-followups: FAIL, exit 3 (blocked), 36m · result ${rPlan3}`),
+    wakeRec(T_IN_1, `work 1128-tasks-app: FAIL, exit 3 (not converging), 1h15m · result ${rNc}`),
+    wakeRec(T_IN_1, `work 1128-demo: FAIL, exit 3 (redispatch refused), 18m · result ${rDemo}`),
+    wakeRec(T_IN_1, `work 1128-home-ui: FAIL, exit 3 (refused), 13m · result ${rRef}`),
+    wakeRec(T_IN_2, `work 1128-good: PASS, exit 0 (gate passed), 25m · result ${rDemo}`),
+    wakeRec(T_IN_2, 'farm release-v6.68.1: fail, 14m · report /tmp/r1.md'),
+    wakeRec(T_IN_2, 'farm release-v6.68.2: fail, 6m · report /tmp/r2.md'),
+    wakeRec(T_IN_2, 'farm demo-row: fail, 4m · report /tmp/r3.md MISSING'),
+  ])
+
+  const outPath = join(dir, 'report.md')
+  const res = runReview([
+    '--root', root,
+    '--since', SINCE,
+    '--until', UNTIL,
+    '--outcomes', outcomesPath,
+    '--top', '10',
+    '--out', outPath,
+  ])
+  expect(res.status).toBe(0)
+
+  const stdoutLines = res.stdout.trim().split('\n')
+  const findingLines = stdoutLines.slice(0, -1)
+  for (const line of findingLines) {
+    expect(line.length).toBeLessThanOrEqual(90)
+  }
+
+  // Top 1: routed to PLAN (104m) names run ids and truncates overflow with (+N)
+  expect(findingLines[0]).toContain('wasted rounds — routed to PLAN:')
+  expect(findingLines[0]).toContain('1128-writes')
+  expect(findingLines[0]).toMatch(/\(\+\d+\)/)
+  // Top 2: NOT CONVERGING (75m) names 1128-tasks-app
+  expect(findingLines[1]).toBe('75m · 1x · wasted rounds — NOT CONVERGING: 1128-tasks-app (1 session)')
+  // Top 3: cross-provider farm rows (20m) names both release rows
+  expect(findingLines[2]).toBe('20m · 2x · farm rows failed — cross-provider: release-v6.68.1, release-v6.68.2 (1 session)')
+  // Top 4: REPORTED-not-refused (18m)
+  expect(findingLines[3]).toBe('18m · 1x · wasted rounds — REPORTED-not-refused: 1128-demo (1 session)')
+  // Top 5: REFUSED/flake (13m)
+  expect(findingLines[4]).toBe('13m · 1x · wasted rounds — REFUSED/flake: 1128-home-ui (1 session)')
+  // Top 6: expect missing farm row (4m)
+  expect(findingLines[5]).toBe('4m · 1x · farm rows failed — expect missing: demo-row (1 session)')
+
+  const report = readFileSync(outPath, 'utf8')
+  expect(report).not.toContain('1128-good')
+})
+
+test('excludes test-runner and canary Bash output from tool_error clusters while counting them separately', () => {
+  const dir = mkTmp('trv-testrunner-')
+  const root = join(dir, 'projects')
+  const proj = join(root, 'proj-tests')
+  mkdirSync(proj, { recursive: true })
+
+  writeJsonl(join(proj, 'abcd1234-0000-0000-0000-000000000000.jsonl'), [
+    toolUseRec(T_IN_1, 't1', 'Bash', { command: 'bun test tests/foo.test.ts' }),
+    toolErrorRec(T_IN_1, 't1', 'Exit code 1\nbun test v1.4.2 (744846f84)\n\n 6 pass\n 2 fail\nRan 8 tests across 1 file. [1.20s]'),
+    toolUseRec(T_IN_1, 't2', 'Bash', { command: 'pytest tests/' }),
+    toolErrorRec(T_IN_1, 't2', 'Exit code 1\n============================= test session starts ==============================\n2 failed, 5 passed in 1.23s'),
+    toolUseRec(T_IN_1, 't3', 'Bash', { command: 'npx vitest run' }),
+    toolErrorRec(T_IN_1, 't3', 'Exit code 1\n FAIL  src/foo.test.ts\nTest Files  1 failed (1)\n     Tests  1 failed | 3 passed (4)'),
+    toolUseRec(T_IN_1, 't4', 'Bash', { command: 'cargo test' }),
+    toolErrorRec(T_IN_1, 't4', 'Exit code 101\nrunning 5 tests\ntest result: FAILED. 4 passed; 1 failed; 0 ignored'),
+    toolUseRec(T_IN_1, 't5', 'Bash', { command: 'go test ./...' }),
+    toolErrorRec(T_IN_1, 't5', 'Exit code 1\n--- FAIL: TestWidget (0.01s)\nFAIL\tgithub.com/acme/pkg\t0.021s'),
+    toolUseRec(T_IN_1, 't6', 'Bash', { command: 'scripts/canary.sh --run' }),
+    toolErrorRec(T_IN_1, 't6', 'Exit code 1\ncanary: checkout /tmp/w (df38fd05)\ncanary: FAIL — failures listed above'),
+    // One genuine non-test-runner Bash error that MUST still be ranked
+    toolUseRec(T_IN_2, 't7', 'Bash', { command: 'rg foo /no/such/path' }),
+    toolErrorRec(T_IN_2, 't7', 'Exit code 2\nrg: /no/such/path: No such file or directory (os error 2)'),
   ])
 
   const outPath = join(dir, 'report.md')
   const res = runReview(['--root', root, '--since', SINCE, '--until', UNTIL, '--top', '5', '--out', outPath])
   expect(res.status).toBe(0)
 
-  const report = readFileSync(outPath, 'utf8')
-  expect(report).toContain('wasted work round: REPORTED, not refused')
-  expect(report).toContain('1128-demo (18m)')
-  expect(report).toContain('wasted farm row: fail')
-  expect(report).not.toContain('1128-good')
-
   const stdoutLines = res.stdout.trim().split('\n')
-  expect(stdoutLines[0]).toBe('18m · 1x · wasted work round: REPORTED, not refused (1 session)')
-  expect(stdoutLines[1]).toBe('4m · 1x · wasted farm row: fail (1 session)')
-  expect(stdoutLines[2]).toBe(`report: ${outPath}`)
+  expect(stdoutLines.length).toBe(2) // 1 real error + report line
+  expect(stdoutLines[0]).toContain('rg: _: No such file or directory')
+  expect(stdoutLines[1]).toBe(`report: ${outPath}`)
+
+  const report = readFileSync(outPath, 'utf8')
+  expect(report).toContain('Clusters found: 1')
+  expect(report).toMatch(/Test-runner \/ canary errors excluded.*6 turns \(1 session\)/)
+  expect(report).not.toContain('bun test v')
+  expect(report).not.toContain('canary: checkout')
 })
 
-test('clusters wrong farm verdicts and auto-labelled row failures via --outcomes with deduplication', () => {
+test('farm_wrong uses last verdict per rowId so later corrected verdicts do not count as wrong', () => {
   const dir = mkTmp('trv-outcomes-')
   const root = join(dir, 'projects')
   mkdirSync(root, { recursive: true })
@@ -179,6 +298,71 @@ test('clusters wrong farm verdicts and auto-labelled row failures via --outcomes
       verdict: 'wrong',
       why: 'old failure before window',
       ts: T_BEFORE,
+    },
+    // Row(ok=false) + verdict(wrong) + LATER verdict(correct) -> MUST NOT count
+    {
+      type: 'row',
+      rowId: '20261128T190000Z-100-corr0001-0',
+      ts: T_IN_1,
+      cwd: '/home/eh/projects/workflows',
+      label: 'fix-corrected-1',
+      ok: false,
+      failure: 'dev constraint gate failed (workflow-check dev): sibling worktree',
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190000Z-100-corr0001-0',
+      verdict: 'wrong',
+      why: 'auto [script/gemini-4-neon]: dev constraint gate failed (workflow-check dev): sibling worktree',
+      ts: T_IN_1,
+      auto: true,
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190000Z-100-corr0001-0',
+      verdict: 'correct',
+      why: '103/103 tests pass re-run by lead',
+      ts: T_IN_2,
+    },
+    // Row(ok=false) + LATER verdict(correct) without intermediate wrong -> MUST NOT count
+    {
+      type: 'row',
+      rowId: '20261128T190000Z-100-corr0002-0',
+      ts: T_IN_1,
+      cwd: '/home/eh/projects/workflows',
+      label: 'fix-corrected-2',
+      ok: false,
+      failure: 'cross-provider: false positive',
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190000Z-100-corr0002-0',
+      verdict: 'correct',
+      why: 'verified clean',
+      ts: T_IN_2,
+    },
+    // Verdict(correct) + LATER verdict(wrong) -> MUST count (last verdict wins)
+    {
+      type: 'row',
+      rowId: '20261128T190000Z-100-rev00001-0',
+      ts: T_IN_1,
+      cwd: '/home/eh/projects/workflows',
+      label: 'fix-reverted',
+      ok: true,
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190000Z-100-rev00001-0',
+      verdict: 'correct',
+      why: 'looked ok initially',
+      ts: T_IN_1,
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190000Z-100-rev00001-0',
+      verdict: 'wrong',
+      why: 'expect missing: /tmp/c.md',
+      ts: T_IN_3,
     },
     // Paired row(ok=false) + verdict(wrong) with same rowId -> counted ONCE
     {
@@ -196,15 +380,6 @@ test('clusters wrong farm verdicts and auto-labelled row failures via --outcomes
       verdict: 'wrong',
       why: 'auto [script/gemini-4-neon]: expect missing: /tmp/a.md',
       ts: T_IN_1,
-      auto: true,
-    },
-    // Second row with same normalized failure
-    {
-      type: 'verdict',
-      rowId: '20261128T190500Z-102-ef567890-0',
-      verdict: 'wrong',
-      why: 'auto [script/claude-sonnet-5-5]: expect missing: /tmp/b.md',
-      ts: T_IN_2,
       auto: true,
     },
     // Passing row + right verdict (ignored)
@@ -236,11 +411,16 @@ test('clusters wrong farm verdicts and auto-labelled row failures via --outcomes
   ])
   expect(res.status).toBe(0)
   const stdoutLines = res.stdout.trim().split('\n')
-  expect(stdoutLines[0]).toBe('2 rows · 2x · farm wrong: expect missing: _ (2 sessions)')
+  expect(stdoutLines[0]).toContain('2 rows · 2x ·')
+  expect(stdoutLines[0]).toContain('expect missing')
+  expect(stdoutLines[0]).toContain('fix-a')
+  expect(stdoutLines[0]).toContain('fix-reverted')
   expect(stdoutLines[1]).toBe(`report: ${outPath}`)
 
   const report = readFileSync(outPath, 'utf8')
   expect(report).not.toContain('old failure before window')
+  expect(report).not.toContain('fix-corrected-1')
+  expect(report).not.toContain('fix-corrected-2')
 })
 
 test('window filter ignores out-of-window errors and canary projects are skipped', () => {
