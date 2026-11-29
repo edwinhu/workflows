@@ -181,7 +181,9 @@ export function readerCandidates(cmd) {
 }
 
 /** A path is a document candidate by its name; size is checked separately. */
-export const looksLikeDocument = (p) => DOC_EXT.test(p) || DOC_DIR.test(p);
+// A directory name alone never makes a typed data/code file (.json, .parquet, .py, ...) a document.
+export const looksLikeDocument = (p) =>
+  DOC_EXT.test(p) || (DOC_DIR.test(p) && !/\.[^.]+$/.test(p.slice(p.lastIndexOf("/") + 1)));
 
 const AGENT_CALL =
   /(^|[\s;&|(`"'])((\S*\/)?claude\s+([^\n;|&]*\s)?(-p|--print)\b|(\S*\/)?codex\s+exec\b|(\S*\/)?gemini(\s|$|["'])|(\S*\/)?agy\s+([^\n;|&]*\s)?-p\b|(\S*\/)?(farm|farm-team|work-dispatch)\.sh\b)/;
