@@ -1,10 +1,23 @@
 """Contract tests for arm.sh, run hermetically: state lives under a temp TMPDIR, the clock is AFK_NOW."""
+from datetime import datetime, timedelta
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
 ARM = Path(__file__).parent / "arm.sh"
+
+
+def expected_stamp(now: str, ceiling_minutes: int) -> str:
+    h, m = map(int, now.split(":"))
+    dt = datetime.now().replace(hour=h, minute=m, second=0, microsecond=0) + timedelta(minutes=ceiling_minutes)
+    return dt.strftime("%Y-%m-%dT%H:%M")
+
+
+def afk_until_line(stdout: str) -> str | None:
+    m = re.search(r"^afk until (\d{4}-\d\d-\d\dT\d\d:\d\d)$", stdout, re.MULTILINE)
+    return m.group(1) if m else None
 
 
 def arm(tmp_path, *args, now="14:00", strict=False, sid_env=None):
@@ -23,7 +36,8 @@ def state(tmp_path, sid):
 def test_daytime_arm_runs_until_1800(tmp_path):
     p = arm(tmp_path, "s1", "write", "the", "report", now="14:00")
     assert p.returncode == 0
-    assert p.stdout == "afk hold armed until 18:00 (1500 rounds); release: work-hold.sh --disarm\n"
+    assert p.stdout.splitlines()[0] == "afk hold armed until 18:00 (1500 rounds); release: work-hold.sh --disarm"
+    assert afk_until_line(p.stdout) == expected_stamp("14:00", 240)
     s = state(tmp_path, "s1")
     assert s["origin"] == "afk" and s["maxRounds"] == 1500 and s["ceilingMinutes"] == 240
     assert s["goal"].startswith("Afk mandate: write the report. Met only when")
@@ -111,7 +125,8 @@ def test_live_grind_refuses(tmp_path):
     p = arm(tmp_path, "s1", strict=True)
     assert p.returncode == 3
     assert f"afk: a grind loop this session launched is live (pid {os.getpid()})." in p.stdout
-    assert p.stdout.rstrip().endswith("Not armed.")
+    assert "Not armed." in p.stdout
+    assert afk_until_line(p.stdout) == expected_stamp("14:00", 240)
     assert not (tmp_path / "work-hold-s1.json").exists()
 
 
@@ -124,3 +139,26 @@ def test_finished_grind_does_not_block(tmp_path):
     live_grind(tmp_path, "s1", done=True)
     p = arm(tmp_path, "s1")
     assert "afk hold armed until 18:00" in p.stdout
+
+
+def test_afk_until_stamp_on_every_path(tmp_path):
+    # Overnight arm -> next day 09:00
+    p = arm(tmp_path, "s-night", now="23:00")
+    assert afk_until_line(p.stdout) == expected_stamp("23:00", 600)
+    # 60-minute floor near ceiling
+    p = arm(tmp_path, "s-floor-day", now="17:50")
+    assert afk_until_line(p.stdout) == expected_stamp("17:50", 60)
+    p = arm(tmp_path, "s-floor-am", now="08:30")
+    assert afk_until_line(p.stdout) == expected_stamp("08:30", 60)
+    # Already-armed path
+    p = arm(tmp_path, "s-night", now="23:15")
+    assert afk_until_line(p.stdout) == expected_stamp("23:15", 585)
+    # Queued-behind path
+    foreign = {"check": "", "goal": "other goal", "startedAt": 4_000_000_000, "ceilingMinutes": 120,
+               "maxRounds": 4, "rounds": 0}
+    (tmp_path / "work-hold-s-q.json").write_text(json.dumps(foreign))
+    p = arm(tmp_path, "s-q", "night work", now="23:00")
+    assert afk_until_line(p.stdout) == expected_stamp("23:00", 600)
+    # Early refusal (bad session id)
+    p = arm(tmp_path, "", now="23:00")
+    assert afk_until_line(p.stdout) == expected_stamp("23:00", 600)

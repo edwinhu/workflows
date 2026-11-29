@@ -24,10 +24,12 @@ the Recommended branch, state the choice in one line, and keep going.
 </EXTREMELY-IMPORTANT>
 
 1. **Heartbeat.** CronCreate `7 * * * *`, recurring, unless CronList shows one, with this prompt,
-   fixed for the night: `and? (afk: <short objective> — if the queue is empty, start the largest open
-   item you can move without the user)`. State that changes overnight goes in the morning report,
-   never in the cron prompt. Never CronDelete it: CronDelete is in `permissions.ask`, so the session
-   blocks on a prompt nobody answers and the heartbeat cannot fire meanwhile.
+   fixed for the night: `and? (afk until <the stamp arm.sh printed>: <short objective> — if the queue
+   is empty, start the largest open item you can move without the user)`. The watcher drops this
+   heartbeat once that time passes, so it ends with the window; once the user is back, CronDelete it.
+   State that changes overnight goes in the morning report, never in the cron prompt. Never CronDelete
+   it: CronDelete is in `permissions.ask`, so the session blocks on a prompt nobody answers and the
+   heartbeat cannot fire meanwhile.
 2. **Branches.** Take the Recommended one instead of AskUserQuestion.
 3. **Commit locally.** Explicit paths. Never push, never delete data.
 4. **Work the queue.** Everything queued or implied before sign-off, then the largest open item you found.
