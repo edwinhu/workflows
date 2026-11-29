@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Flag cross-provider token occurrences added during a gemini/codex row."""
+import collections
+import os
+import re
+import stat
+import subprocess
+import sys
+
+PAT = re.compile(rb"v1/messages|ANTHROPIC_AUTH_TOKEN")
+TOKENS = (b"v1/messages", b"ANTHROPIC_AUTH_TOKEN")
+GIT_TIMEOUT = 10
+
+
+def git_run(
+    repo: str,
+    *args: str,
+    input_bytes: bytes | None = None,
+) -> subprocess.CompletedProcess[bytes] | None:
+    try:
+        return subprocess.run(
+            ["git", "-C", repo, *args],
+            input=input_bytes,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=GIT_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def git_out(repo: str, *args: str) -> str:
+    r = git_run(repo, *args)
+    return r.stdout.decode("utf-8", "replace").strip() if (r and r.returncode == 0) else ""
+
+
+def get_remote_refs(git_repo: str, cache: dict[str, list[str]]) -> list[str]:
+    refs = cache.get(git_repo)
+    if refs is None:
+        out = git_out(git_repo, "for-each-ref", "--format=%(refname)", "refs/remotes/")
+        refs = [line for line in out.splitlines() if line]
+        cache[git_repo] = refs
+    return refs
+
+
+def matches_remote_blob(
+    git_repo: str,
+    rel_git: str,
+    content: bytes,
+    refs_cache: dict[str, list[str]],
+) -> bool:
+    """True if content matches the blob at rel_git on any remote-tracking ref."""
+    if "\n" in rel_git:
+        return False
+    refs = get_remote_refs(git_repo, refs_cache)
+    if not refs:
+        return False
+    r_hash = git_run(git_repo, "hash-object", "--no-filters", "--stdin", input_bytes=content)
+    if not r_hash or r_hash.returncode != 0:
+        return False
+    blob_oid = r_hash.stdout.decode("utf-8", "replace").strip()
+    if not blob_oid:
+        return False
+    batch_in = "".join(f"{ref}:{rel_git}\n" for ref in refs).encode("utf-8")
+    r_check = git_run(
+        git_repo,
+        "cat-file",
+        "--batch-check=%(objecttype) %(objectname)",
+        input_bytes=batch_in,
+    )
+    if not r_check or r_check.returncode != 0:
+        return False
+    target = f"blob {blob_oid}"
+    return any(line == target for line in r_check.stdout.decode("utf-8", "replace").splitlines())
+
+
+def nested_scope(wt_path: str, parent_git: str, start_head: str) -> tuple[str, str, str]:
+    wt_head = git_out(wt_path, "rev-parse", "--verify", "HEAD")
+    if wt_head:
+        if parent_git and start_head:
+            mb = git_out(parent_git, "merge-base", wt_head, start_head)
+            if mb:
+                return (wt_path, parent_git, mb)
+        return (wt_path, wt_path, wt_head)
+    return ("", "", "")
+
+
+def main() -> int:
+    if len(sys.argv) < 3:
+        return 0
+    cwd = sys.argv[1]
+    stamp_path = sys.argv[2]
+    start_head = sys.argv[3] if len(sys.argv) > 3 else ""
+
+    cwd_real = os.path.realpath(cwd)
+    try:
+        stamp_ns = os.stat(stamp_path).st_mtime_ns
+    except OSError:
+        return 0
+
+    git_top = git_out(cwd_real, "rev-parse", "--show-toplevel") if start_head else ""
+    git_real = os.path.realpath(git_top) if git_top else ""
+
+    root_scope = (git_real, git_real, start_head) if (git_real and start_head) else ("", "", "")
+    scopes: dict[str, tuple[str, str, str]] = {cwd_real: root_scope}
+
+    remote_refs_cache: dict[str, list[str]] = {}
+    hits: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(cwd_real, topdown=True, followlinks=False):
+        cur_scope = scopes.pop(dirpath, root_scope)
+        kept: list[str] = []
+        for d in sorted(dirnames):
+            if d in (".git", "node_modules"):
+                continue
+            child = os.path.join(dirpath, d)
+            dot_git = os.path.join(child, ".git")
+            try:
+                dg_st = os.lstat(dot_git)
+            except OSError:
+                kept.append(d)
+                scopes[child] = cur_scope
+                continue
+            # Pre-existing nested worktrees/repos stay pruned; walk only ones created this row.
+            if dg_st.st_mtime_ns < stamp_ns:
+                continue
+            kept.append(d)
+            scopes[child] = nested_scope(child, git_real, start_head)
+        dirnames[:] = kept
+
+        tree_root, git_repo, base_rev = cur_scope
+        for fn in sorted(filenames):
+            fpath = os.path.join(dirpath, fn)
+            try:
+                st = os.lstat(fpath)
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode) or st.st_mtime_ns < stamp_ns:
+                continue
+            try:
+                with open(fpath, "rb") as fh:
+                    cur = fh.read()
+            except OSError:
+                continue
+            now_c = collections.Counter(PAT.findall(cur))
+            if not now_c:
+                continue
+            prev_c: collections.Counter[bytes] = collections.Counter()
+            rel_git = ""
+            if tree_root and git_repo and base_rev:
+                cand = os.path.relpath(fpath, tree_root).replace(os.sep, "/")
+                if not cand.startswith("../"):
+                    rel_git = cand
+                    r = git_run(git_repo, "show", f"{base_rev}:{rel_git}")
+                    if r and r.returncode == 0:
+                        prev_c = collections.Counter(PAT.findall(r.stdout))
+            added = [t.decode() for t in TOKENS if now_c[t] > prev_c[t]]
+            if added:
+                if git_repo and rel_git and matches_remote_blob(git_repo, rel_git, cur, remote_refs_cache):
+                    continue
+                rel_cwd = os.path.relpath(fpath, cwd_real).replace(os.sep, "/")
+                hits.append(f"{rel_cwd} added {', '.join(added)}")
+
+    if hits:
+        sys.stdout.write("cross-provider: " + "; ".join(hits))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
