@@ -1841,7 +1841,7 @@ describe('the real 1002-notes-18-repair-b verdict: a task-routed fix beside plan
     'r18-style': 'That same command names no failing leg other than `hierarchy`.',
   }
 
-  function realRun(opts: { acceptance: 'real' | 'amended'; dropTaskRoute?: boolean }) {
+  function realRun(opts: { acceptance: 'real' | 'amended'; dropTaskRoute?: boolean; dropMechPlan?: boolean }) {
     const dir = mkTmp('work-redispatch-n18-')
     scratch.push(dir)
     redScript(dir, 'check.sh', 'echo "1 failed"\nexit 1')
@@ -1863,6 +1863,7 @@ describe('the real 1002-notes-18-repair-b verdict: a task-routed fix beside plan
     // The red record's command is the round's own redCommand, so it stays a valid (if unproven) record.
     for (const x of r.red) x.command = 'bash scripts/check.sh'
     if (opts.dropTaskRoute) r.routes = r.routes.filter((x: any) => x.ownerTask === 'plan')
+    if (opts.dropMechPlan) r.planFindings = r.planFindings.filter((x: any) => !String(x.failure || '').startsWith('mechanical:'))
     writeFileSync(join(dir, 'result.json'), JSON.stringify(r, null, 2) + '\n')
     return { dir, plan, args }
   }
@@ -1874,11 +1875,19 @@ describe('the real 1002-notes-18-repair-b verdict: a task-routed fix beside plan
       .toEqual([['rules:jev-notes-rules — owner unrouted (route it)', 'r18-cover']])
   })
 
-  test('the task-routed fix dispatches; the plan items are reported and carried, not blocking', () => {
+  test('the real fixture includes plan-routed mechanical:notes-mech, so unchanged-hash redispatch refuses at Tier 1', () => {
     const f = realRun({ acceptance: 'amended' })
     const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(3)
+    expect(r.out).toContain('BLOCKED:')
+    expect(r.out).toContain('mechanical:notes-mech: a mechanical check routed to the plan fails every round until the plan changes it')
+  }, 180_000)
+
+  test('without a plan-routed mechanical item, the task-routed fix dispatches and task-scoped plan items are reported and carried', () => {
+    const f = realRun({ acceptance: 'amended', dropMechPlan: true })
+    const r = redispatch(f.plan, f.args)
     expect(r.code).toBe(0)
-    expect(r.out).toContain('3 item(s) routed to the PLAN, which no task can close — REPORTED, not blocking')
+    expect(r.out).toContain('2 item(s) routed to the PLAN, which no task can close — REPORTED, not blocking')
     expect(r.out).toContain('r18-cover <- rules:jev-notes-rules')
     expect(r.out).not.toContain('BLOCKED')
     const a = readArgs(f.args)
@@ -1889,7 +1898,7 @@ describe('the real 1002-notes-18-repair-b verdict: a task-routed fix beside plan
     // Carried: they gate the next verdict as plan-owned claims and reach human review from there.
     const plan = (a.carriedFindings ?? []).filter((c: any) => c.ownerTask === 'plan')
     expect(plan.map((c: any) => c.title)).toEqual([
-      'red:r18-style — owner r18-style', 'mechanical:notes-mech — owner r18-align', 'verify:r18-style — owner r18-style'])
+      'red:r18-style — owner r18-style', 'verify:r18-style — owner r18-style'])
     expect(plan.every((c: any) => c.severity === 'major' && c.detail.includes('Fix: '))).toBe(true)
     expect(a.freezeFindingSet).toBe(true)
   }, 180_000)
@@ -1909,7 +1918,7 @@ describe('the real 1002-notes-18-repair-b verdict: a task-routed fix beside plan
   // Item 19: the verify:r18-style route exists because the acceptance asks the verifier for a lens
   // verdict. Unamended, that wording is now refused at Tier 1, before a round is spent on it.
   test('the plan as written is refused at Tier 1 for acceptance clauses naming a lens verdict', () => {
-    const f = realRun({ acceptance: 'real' })
+    const f = realRun({ acceptance: 'real', dropMechPlan: true })
     const r = redispatch(f.plan, f.args)
     expect(r.code).toBe(3)
     expect(r.out).toContain('acceptance-names-a-verdict  [task r18-cover]')
@@ -2270,6 +2279,118 @@ describe('Tier 1: plan-routed item must be addressed by the amended spec', () =>
     expect(rOverride.code).toBe(0)
     expect(rOverride.out).not.toContain('BLOCKED:')
   }, 480_000)
+})
+
+describe('Tier 1: unchanged plan refuses when any plan-routed item is a mechanical check', () => {
+  const mechSpecHash = (plan: string) =>
+    execFileSync('bash', [join(import.meta.dir, 'work-dispatch.sh'), '--spec-hash', plan],
+      { encoding: 'utf8', timeout: 60_000 }).trim()
+
+  const syncMechHash = (f: { plan: string; args: string }) => {
+    const h = mechSpecHash(f.plan)
+    const a = readArgs(f.args)
+    a.specHash = h
+    writeFileSync(f.args, JSON.stringify(a, null, 2) + '\n')
+  }
+
+  const setDevCheck = (f: { plan: string; args: string }) => {
+    const raw = readFileSync(f.plan, 'utf8')
+    const m = raw.match(/(<!--\s*work:dispatch\s*\n)([\s\S]*?)(\n-->)/)!
+    const block = JSON.parse(m[2])
+    block.args.mechanicalChecks = [{ name: 'dev', cmd: 'bun test' }]
+    writeFileSync(f.plan, raw.replace(m[0], `${m[1]}${JSON.stringify(block, null, 2)}${m[3]}`))
+    const a = readArgs(f.args)
+    a.mechanicalChecks = [{ name: 'dev', cmd: 'bun test' }]
+    writeFileSync(f.args, JSON.stringify(a, null, 2) + '\n')
+  }
+
+  test('unchanged hash + plan-routed mechanical:dev + task-routed failures is refused naming mechanical:dev', () => {
+    const f = selFixture()
+    setDevCheck(f)
+    syncMechHash(f)
+    const mechPlan = {
+      failure: 'mechanical:dev (check.sh exit 2, `COULD-NOT-CHECK: leg tests printed no count line`)',
+      ownerTask: 'plan', cause: 'cmd prints no count', fix: 'wrap cmd',
+    }
+    const taskRoute = { failure: 'red:T5', ownerTask: 'T5', cause: 'bug', fix: 'fix T5' }
+    selResult(f.dir, ['T5'], {
+      mechFailed: [{ name: 'dev', exitCode: 2 }],
+      routes: [mechPlan, taskRoute],
+      planFindings: [mechPlan],
+    })
+    const before = readFileSync(f.args, 'utf8')
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(3)
+    expect(r.out).toContain('BLOCKED:')
+    expect(r.out).toContain(
+      'mechanical:dev: a mechanical check routed to the plan fails every round until the plan changes it — amend the check (or route it to a task) and re-hash',
+    )
+    expect(r.out).toContain(`Override (records nothing, gates nothing): work-redispatch.sh ${f.plan} ${f.args} --dispatch --no-lint`)
+    expect(readFileSync(f.args, 'utf8')).toBe(before)
+    expect(readArgs(f.args).rounds).toBe(1)
+    expect(existsSync(join(f.dir, 'result-round1.json'))).toBe(false)
+  }, 240_000)
+
+  test('unchanged hash + plan-routed plan:mechanical:dev + task-routed failures is refused naming plan:mechanical:dev', () => {
+    const f = selFixture()
+    setDevCheck(f)
+    syncMechHash(f)
+    const mechPlan = { failure: 'plan:mechanical:dev', ownerTask: 'plan', cause: 'cmd broken', fix: 'amend cmd' }
+    const taskRoute = { failure: 'red:T5', ownerTask: 'T5', cause: 'bug', fix: 'fix T5' }
+    selResult(f.dir, ['T5'], {
+      mechFailed: [{ name: 'dev', exitCode: 2 }],
+      routes: [mechPlan, taskRoute],
+      planFindings: [mechPlan],
+    })
+    const before = readFileSync(f.args, 'utf8')
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(3)
+    expect(r.out).toContain('BLOCKED:')
+    expect(r.out).toContain(
+      'plan:mechanical:dev: a mechanical check routed to the plan fails every round until the plan changes it — amend the check (or route it to a task) and re-hash',
+    )
+    expect(readFileSync(f.args, 'utf8')).toBe(before)
+  }, 240_000)
+
+  test('unchanged hash + plan-routed red:T2 + task-routed failures proceeds as today', () => {
+    const f = selFixture()
+    syncMechHash(f)
+    const planItem = { failure: 'red:T2', ownerTask: 'plan', cause: 'test bug', fix: 'amend red' }
+    const taskRoute = { failure: 'red:T5', ownerTask: 'T5', cause: 'bug', fix: 'fix T5' }
+    selResult(f.dir, ['T5'], {
+      routes: [planItem, taskRoute],
+      planFindings: [planItem],
+    })
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).toBe(0)
+    expect(r.out).not.toContain('BLOCKED:')
+    expect(r.out).toContain('REPORTED, not blocking')
+    expect(only(f.args)).toEqual(['T5'])
+  }, 240_000)
+
+  test('--no-lint skips the unchanged-hash mechanical refusal and proceeds', () => {
+    const f = selFixture()
+    setDevCheck(f)
+    syncMechHash(f)
+    const mechPlan = {
+      failure: 'mechanical:dev (check.sh exit 2, `COULD-NOT-CHECK: leg tests printed no count line`)',
+      ownerTask: 'plan', cause: 'cmd prints no count', fix: 'wrap cmd',
+    }
+    const taskRoute = { failure: 'red:T5', ownerTask: 'T5', cause: 'bug', fix: 'fix T5' }
+    selResult(f.dir, ['T5'], {
+      mechFailed: [{ name: 'dev', exitCode: 2 }],
+      routes: [mechPlan, taskRoute],
+      planFindings: [mechPlan],
+    })
+
+    const r = redispatch(f.plan, f.args, '--no-lint')
+    expect(r.code).toBe(0)
+    expect(r.out).not.toContain('BLOCKED:')
+    expect(r.out).toContain('REPORTED, not blocking')
+  }, 240_000)
 })
 
 
