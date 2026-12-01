@@ -492,6 +492,8 @@ Never call any model API (no requests to ANTHROPIC_BASE_URL or any /v1/ endpoint
   if [ "$provider" = "gemini" ] || [ "$provider" = "codex" ]; then
     cp_start_head=$(git -C "$CWD" rev-parse --verify HEAD 2>/dev/null || true)
   fi
+  local row_base=""
+  row_base=$(bash "$PLUGIN_ROOT/skills/work/scripts/tree-snapshot.sh" "$CWD" 2>/dev/null || true)
   touch "$log.stamp"
   
   # Keep stderr: a provider that dies (proxy down, model rejected, auth stale) writes
@@ -782,6 +784,7 @@ PY
   local gate_out="" gate_wf="${FARM_ROW_WORKFLOW:-}"
   if [ -n "$gate_wf" ]; then
     local -a gate_args=("$gate_wf" --cwd "$CWD" --stamp "$log.stamp" --log "$log")
+    [ -n "$row_base" ] && gate_args+=(--since "$row_base")
     for _e in "${real_expects[@]:-}"; do [ -n "$_e" ] && gate_args+=(--expect "$_e"); done
     if ! gate_out=$(python3 "$PLUGIN_ROOT/bin/workflow-check" "${gate_args[@]}" 2>&1); then
       failure="${failure:+$failure; }$gate_wf constraint gate failed (workflow-check $gate_wf): $(printf '%s' "$gate_out" | head -n 40)"
