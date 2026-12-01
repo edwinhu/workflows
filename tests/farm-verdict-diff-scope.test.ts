@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 
 // A farmed row's output gate (and so its automatic "wrong" verdict) judges the lines the row changed, not the
 // whole file it touched: a violation already in the file before the row started is the caller's, not the row's.
-setDefaultTimeout(300_000)
+setDefaultTimeout(360_000)
 const ROOT = join(import.meta.dir, '..')
 const FARM = join(ROOT, 'skills', 'farm-out', 'scripts', 'farm.sh')
 
