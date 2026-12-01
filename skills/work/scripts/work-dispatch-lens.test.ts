@@ -160,7 +160,7 @@ const readJson = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
 /** The provider-constrained answer for each lensProvider under provider-chain.json. */
 const LENS = {
   codex: { provider: 'codex', model: 'gpt-6.1-sol', kind: 'review', candidate: 'sol', source: 'table' },
-  gemini: { provider: 'gemini', model: 'gemini-3.8-flash-high', kind: 'review', candidate: 'flash38', source: 'table' },
+  gemini: { provider: 'gemini', model: 'gemini-3.8-flash-tiered', kind: 'review', candidate: 'flash38', source: 'table' },
   claude: { provider: 'claude', model: 'claude-sonnet-5-5', kind: 'review', candidate: 'sonnet', source: 'table' },
 } as const
 
@@ -204,7 +204,7 @@ function dispatch(f: { dir: string; plan: string }, flags: string[] = [], extra:
 }
 
 describe('work-dispatch.sh, no --provider: lensProvider constrains the review row', () => {
-  const KIND_MODEL = { codex: 'gpt-6.1-sol', gemini: 'gemini-3.8-flash-high', claude: 'claude-sonnet-5-5' } as const
+  const KIND_MODEL = { codex: 'gpt-6.1-sol', gemini: 'gemini-3.8-flash-tiered', claude: 'claude-sonnet-5-5' } as const
   for (const p of ['codex', 'gemini', 'claude'] as const) {
     test(`lensProvider ${p}: kindModels.review is ${KIND_MODEL[p]}, decisions.review is the constrained call's output`, async () => {
       const f = dispatchFixture({ lensProvider: p })
@@ -250,7 +250,7 @@ describe('work-dispatch.sh with --provider', () => {
     expect('lensModel' in a).toBe(false)
   })
 
-  test('and a gemini lensProvider: args.lens.model is gemini-3.8-flash-high, no args.lensModel', async () => {
+  test('and a gemini lensProvider: args.lens.model is gemini-3.8-flash-tiered, no args.lensModel', async () => {
     const f = dispatchFixture({ lensProvider: 'gemini' })
     const r = await dispatch(f, ['--provider', 'codex'])
     expect(r.code).toBe(0)
@@ -260,7 +260,7 @@ describe('work-dispatch.sh with --provider', () => {
     const a = readJson(f.argsPath)
     expect(a.routing).toEqual({ source: 'flag', provider: 'codex', lens: JSON.parse(log[0].stdout) })
     expect(a.lens).toEqual({ ...PLAN_LENS, model: JSON.parse(log[0].stdout).model })
-    expect(a.lens.model).toBe('gemini-3.8-flash-high')
+    expect(a.lens.model).toBe('gemini-3.8-flash-tiered')
     expect('lensModel' in a).toBe(false)
   })
 
@@ -378,13 +378,13 @@ describe('work-redispatch.sh, no --provider: lensProvider constrains the review 
     expect('model' in readJson(f.args).lens).toBe(false)
   })
 
-  test('lensProvider gemini: kindModels.review gemini-3.8-flash-high', async () => {
+  test('lensProvider gemini: kindModels.review gemini-3.8-flash-tiered', async () => {
     const f = redispatchFixture({ lensProvider: 'gemini' })
     const r = await redispatch(f)
     expect(r.code).toBe(0)
     expectRoundCalls(calls(f.log), 'gemini')
     const routing = readJson(f.args).routing
-    expect(routing.kindModels.review).toBe('gemini-3.8-flash-high')
+    expect(routing.kindModels.review).toBe('gemini-3.8-flash-tiered')
     expectConstrained(routing.decisions.review, LENS.gemini)
     expect('model' in readJson(f.args).lens).toBe(false)
   })
@@ -404,7 +404,7 @@ describe('work-redispatch.sh with --provider', () => {
     const a = readJson(f.args)
     expect(a.routing).toEqual({ source: 'flag', provider: 'codex', lens: decision })
     expect(a.lens).toEqual({ ...PLAN_LENS, model: decision.model })
-    expect(a.lens.model).toBe('gemini-3.8-flash-high')
+    expect(a.lens.model).toBe('gemini-3.8-flash-tiered')
     expect('lensModel' in a).toBe(false)
   })
 

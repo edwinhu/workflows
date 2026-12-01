@@ -332,7 +332,7 @@ const sig = (intelligenceIndex: number | null, usageRank: number | null = null) 
 function proposeTable(edit: (t: any) => void = () => {}): string {
   return tableCopy(t => {
     t.candidates.flash38 = {
-      provider: 'gemini', model: 'gemini-3.8-flash-high', owner: 'antigravity', openrouter: 'google/gemini-3.8-flash',
+      provider: 'gemini', model: 'gemini-3.8-flash-tiered', owner: 'antigravity', openrouter: 'google/gemini-3.8-flash',
       available: true, price: { prompt: 7.5e-7, completion: 3.75e-6 },
     }
     for (const [id, v] of Object.entries({ sonnet: 70, opus: 74, flash: 61, flash38: 60 }))
