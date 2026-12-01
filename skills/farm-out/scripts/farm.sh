@@ -493,7 +493,9 @@ Never call any model API (no requests to ANTHROPIC_BASE_URL or any /v1/ endpoint
     cp_start_head=$(git -C "$CWD" rev-parse --verify HEAD 2>/dev/null || true)
   fi
   local row_base=""
-  row_base=$(bash "$PLUGIN_ROOT/skills/work/scripts/tree-snapshot.sh" "$CWD" 2>/dev/null || true)
+  if [ -n "${FARM_ROW_WORKFLOW:-}" ]; then
+    row_base=$(bash "$PLUGIN_ROOT/skills/work/scripts/tree-snapshot.sh" "$CWD" 2>/dev/null || true)
+  fi
   touch "$log.stamp"
   
   # Keep stderr: a provider that dies (proxy down, model rejected, auth stale) writes
