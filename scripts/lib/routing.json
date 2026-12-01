@@ -1,6 +1,6 @@
 {
   "_comment": "The farm-out routing table, read by scripts/lib/route.ts. kinds are hand-edited and reviewed; candidate availability, price and asOf change ONLY through `bun scripts/lib/route.ts --refresh`, the only sanctioned way to update them, and its diff is reviewed before commit. Models are pinned full ids: an unpinned wrapper slot is wrapper-local and can name another family.",
-  "asOf": "2026-11-21",
+  "asOf": "2026-12-01",
   "candidates": {
     "sonnet": {
       "provider": "claude",
@@ -13,9 +13,9 @@
         "completion": 0.00001
       },
       "signals": {
-        "usageRank": 21,
-        "intelligenceIndex": 54.5,
-        "asOf": "2026-11-21"
+        "usageRank": 19,
+        "intelligenceIndex": 54.7,
+        "asOf": "2026-12-01"
       }
     },
     "haiku": {
@@ -31,7 +31,7 @@
       "signals": {
         "usageRank": 18,
         "intelligenceIndex": 36.5,
-        "asOf": "2026-11-21"
+        "asOf": "2026-12-01"
       }
     },
     "opus": {
@@ -47,7 +47,7 @@
       "signals": {
         "usageRank": 6,
         "intelligenceIndex": 59.1,
-        "asOf": "2026-11-21"
+        "asOf": "2026-12-01"
       }
     },
     "luna": {
@@ -61,9 +61,9 @@
         "completion": 5e-7
       },
       "signals": {
-        "usageRank": 4,
+        "usageRank": 5,
         "intelligenceIndex": 27.9,
-        "asOf": "2026-11-21"
+        "asOf": "2026-12-01"
       }
     },
     "sol": {
@@ -77,14 +77,14 @@
         "completion": 0.00001
       },
       "signals": {
-        "usageRank": 61,
+        "usageRank": 43,
         "intelligenceIndex": 57.3,
-        "asOf": "2026-11-21"
+        "asOf": "2026-12-01"
       }
     },
     "flash38": {
       "provider": "gemini",
-      "model": "gemini-3.8-flash-high",
+      "model": "gemini-3.8-flash-tiered",
       "owner": "antigravity",
       "openrouter": "google/gemini-3.8-flash",
       "available": true,
@@ -93,9 +93,9 @@
         "completion": 0.000004125
       },
       "signals": {
-        "usageRank": 24,
-        "intelligenceIndex": 30.8,
-        "asOf": "2026-11-21"
+        "usageRank": 23,
+        "intelligenceIndex": 30.7,
+        "asOf": "2026-12-01"
       }
     },
     "hydrogen": {
@@ -109,9 +109,9 @@
         "completion": 0.0000075
       },
       "signals": {
-        "usageRank": 70,
-        "intelligenceIndex": 53.9,
-        "asOf": "2026-11-21"
+        "usageRank": 58,
+        "intelligenceIndex": 54.1,
+        "asOf": "2026-12-01"
       }
     },
     "neon": {
@@ -125,9 +125,9 @@
         "completion": 0.000015
       },
       "signals": {
-        "usageRank": 64,
-        "intelligenceIndex": 61.4,
-        "asOf": "2026-11-21"
+        "usageRank": 33,
+        "intelligenceIndex": 61.5,
+        "asOf": "2026-12-01"
       }
     }
   },

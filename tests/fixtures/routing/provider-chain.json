@@ -7,7 +7,7 @@
     "flash": { "provider": "gemini", "model": "gemini-3.7-flash-high", "owner": "antigravity", "openrouter": "google/gemini-3.7-flash", "available": true, "price": { "prompt": 7.5e-7, "completion": 3.75e-6 } },
     "luna": { "provider": "codex", "model": "gpt-5.6-luna", "owner": "openai", "openrouter": null, "available": false, "price": null },
     "sol": { "provider": "codex", "model": "gpt-6.1-sol", "owner": "openai", "openrouter": "openai/gpt-6.1-sol", "available": true, "price": null },
-    "flash38": { "provider": "gemini", "model": "gemini-3.8-flash-high", "owner": "antigravity", "openrouter": "google/gemini-3.8-flash", "available": true, "price": { "prompt": 7.5e-7, "completion": 3.75e-6 } }
+    "flash38": { "provider": "gemini", "model": "gemini-3.8-flash-tiered", "owner": "antigravity", "openrouter": "google/gemini-3.8-flash", "available": true, "price": { "prompt": 7.5e-7, "completion": 3.75e-6 } }
   },
   "kinds": {
     "script": { "pick": "sonnet", "fallbacks": ["flash"] },

@@ -86,7 +86,7 @@ describe('the committed routing.json', () => {
       provider: 'codex', model: 'gpt-6.2-sol', owner: 'openai', openrouter: 'openai/gpt-6.2-sol',
     })
     expect(t.candidates.flash38).toMatchObject({
-      provider: 'gemini', model: 'gemini-3.8-flash-high', owner: 'antigravity', openrouter: 'google/gemini-3.8-flash',
+      provider: 'gemini', model: 'gemini-3.8-flash-tiered', owner: 'antigravity', openrouter: 'google/gemini-3.8-flash',
     })
     expect(t.candidates.hydrogen).toMatchObject({
       provider: 'gemini', model: 'gemini-4-hydrogen-xhigh', owner: 'antigravity', openrouter: 'google/gemini-4-hydrogen',
@@ -153,7 +153,7 @@ describe('a provider-constrained row walks the chain in order', () => {
 
   test('only candidates IN the chain count: gemini review takes flash38, never the off-chain flash', async () => {
     expectConstrained(parseDecision(await decide({ kind: 'review', provider: 'gemini' })),
-      { provider: 'gemini', model: 'gemini-3.8-flash-high', kind: 'review', candidate: 'flash38' })
+      { provider: 'gemini', model: 'gemini-3.8-flash-tiered', kind: 'review', candidate: 'flash38' })
   })
 })
 
@@ -198,7 +198,7 @@ describe('no Decisions call on any row', () => {
     try {
       const env = { WORK_HOLD_DECISIONS_URL: jev.url }
       const d = parseDecision(await decide({ kind: 'review', provider: 'gemini', prompt: 'p' }, FIXTURE, env))
-      expectConstrained(d, { provider: 'gemini', model: 'gemini-3.8-flash-high', kind: 'review', candidate: 'flash38' })
+      expectConstrained(d, { provider: 'gemini', model: 'gemini-3.8-flash-tiered', kind: 'review', candidate: 'flash38' })
       const k = await decide({ kind: 'review', prompt: 'p' }, FIXTURE, env)
       expect(k.code).toBe(0)
       expect(jev.bodies).toHaveLength(0)
@@ -213,7 +213,7 @@ describe('kind vision with provider gemini', () => {
 
   test('resolves to the first available gemini candidate in the chain', async () => {
     expectConstrained(parseDecision(await vision()),
-      { provider: 'gemini', model: 'gemini-3.8-flash-high', kind: 'vision', candidate: 'flash38' })
+      { provider: 'gemini', model: 'gemini-3.8-flash-tiered', kind: 'vision', candidate: 'flash38' })
     expectConstrained(parseDecision(await vision(t => { t.candidates.flash38.available = false })),
       { provider: 'gemini', model: 'gemini-3.7-flash-high', kind: 'vision', candidate: 'flash' })
   })
