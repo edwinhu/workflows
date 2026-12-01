@@ -15,7 +15,9 @@ constraint at one checks/-relative path in two roots runs once, from the first r
 SCOPE. --files names it; --changed is the git tree's changed and untracked files since the run's baseline
 (WORK_RUN_BASELINE or --since), every file when there is no git. With --project-dir alone it is --changed inside a
 run (a baseline is set) and the whole tree outside one; a farmed row is the union of the files under --cwd modified after
---stamp, the Write/Edit paths in its stream --log and its --expect paths. Every constraint runs on that scope
+--stamp, the Write/Edit paths in its stream --log and its --expect paths. In a git repo, a farmed row's outer-group
+constraints and Jev rules are further scoped to the lines the row added since --since (or HEAD), with whole-file scope
+for new or ignored files. Every constraint runs on that scope
 and decides its own relevance (the contract: checks/ds/constraints/_contract.py). The rules are scored on it
 through skills/work/scripts/rule-check.ts --workflow (DOMAIN_GATE_RULE_CHECK replaces that command).
 
@@ -39,13 +41,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "checks" / "_lib"))
-from changed import baseline, changed_files  # the run's scope: WORK_RUN_BASELINE (or --since), else HEAD
+from changed import added_lines, baseline, changed_files  # the run's scope: WORK_RUN_BASELINE (or --since), else HEAD
 KINDS = ("constraints", "rules")
 SEGMENT = re.compile(r"^[A-Za-z0-9][\w.-]*$")
 SKIP_PARTS = {".git", ".pixi", "node_modules", "__pycache__", ".venv", "venv", ".cache"}
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 COUNT = re.compile(r"^[\w.-]+: (\d+) \S.*\b(?:examined|read|checked|scanned)\b")
 FINDING = re.compile(r"^\S[^\n]*?:\d+: \S", re.MULTILINE)
+FINDING_LINE = re.compile(r"^(\S[^\n]*?):(\d+): \S")
 TIMEOUT = int(os.environ.get("WORKFLOW_CHECK_TIMEOUT", "1800"))
 
 
@@ -317,6 +320,97 @@ def named(files: list[str]) -> list[Path]:
     return sorted(p for p in found if p.is_file())
 
 
+def row_changed_lines(project: Path, files: list[Path], since: str | None) -> dict[str, set[int] | None] | None:
+    """For a farmed row's outer-group files: {realpath: set(added line numbers) | None (whole file)},
+    or None when `project` is not inside a git work tree."""
+    top_s = git_out(project, "rev-parse", "--show-toplevel")
+    if not top_s:
+        return None
+    top = Path(top_s).resolve()
+    b = baseline(since)
+    base_ref = b if b else ("HEAD" if git_out(top, "rev-parse", "--verify", "-q", "HEAD") else None)
+    base_files: set[str] = set()
+    if base_ref:
+        r = subprocess.run(
+            ["git", "-C", str(top), "ls-tree", "-r", "--name-only", "-z", base_ref],
+            capture_output=True, text=True, check=False,
+        )
+        if r.returncode == 0:
+            base_files = {p for p in r.stdout.split("\0") if p}
+    scope: dict[str, set[int] | None] = {}
+    diff_wanted: dict[str, str] = {}
+    for f in files:
+        real = os.path.realpath(f)
+        try:
+            rel = Path(real).relative_to(top).as_posix()
+        except ValueError:
+            scope[real] = None
+            continue
+        if rel in base_files:
+            scope[real] = set()
+            diff_wanted[rel] = real
+        else:
+            scope[real] = None
+    if diff_wanted:
+        for rel, line_no, _ in added_lines(str(top), set(diff_wanted), since):
+            real = diff_wanted.get(rel)
+            if real is not None and scope[real] is not None:
+                scope[real].add(line_no)
+    return scope
+
+
+def line_ranges(lines: set[int]) -> list[list[int]]:
+    if not lines:
+        return []
+    out: list[list[int]] = []
+    for n in sorted(lines):
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return out
+
+
+def changed_lines_payload(scope: dict[str, set[int] | None]) -> dict[str, list[list[int]]]:
+    return {p: line_ranges(ls) for p, ls in scope.items() if ls is not None}
+
+
+def filter_constraint_result(res: dict, project: Path, line_scope: dict[str, set[int] | None]) -> dict:
+    """Filter an exit-1 outer-group constraint's findings to `line_scope`. Findings on files outside
+    `line_scope`, whole-file entries (None), changed lines, or line 1 of a file with any changed line
+    are kept; the rest are dropped with a warning."""
+    if res.get("rc") != 1:
+        return res
+    kept_lines: list[str] = []
+    kept_findings = 0
+    dropped = 0
+    for ln in res["out"].splitlines():
+        m = FINDING_LINE.match(ln)
+        if not m:
+            kept_lines.append(ln)
+            continue
+        raw_path, line_no = m.group(1), int(m.group(2))
+        p = Path(raw_path)
+        abs_p = os.path.realpath(p if p.is_absolute() else project / p)
+        if abs_p not in line_scope or line_scope[abs_p] is None:
+            kept_lines.append(ln)
+            kept_findings += 1
+        else:
+            allowed = line_scope[abs_p]
+            if line_no in allowed or (line_no == 1 and bool(allowed)):
+                kept_lines.append(ln)
+                kept_findings += 1
+            else:
+                dropped += 1
+    if dropped == 0:
+        return res
+    warn = f"warning: {res['name']}: {dropped} finding(s) on lines this row did not change were set aside"
+    warnings = [*res.get("warnings", []), warn]
+    rc = 0 if kept_findings == 0 else 1
+    out_lines = kept_lines if rc == 0 else [*kept_lines, warn]
+    return {**res, "rc": rc, "out": "\n".join(out_lines), "warnings": warnings}
+
+
 # ---- running --------------------------------------------------------------------------------------
 
 def interpreter(path: Path) -> list[str]:
@@ -368,11 +462,13 @@ def run_constraint(path: Path, project: Path, plan: Path | None, files: list[Pat
 
 
 def run_constraint_groups(path: Path, groups: list[tuple[Path, list[Path]]], outer: Path, plan: Path | None,
-                          baselines: dict[Path, str] | None = None) -> dict:
+                          baselines: dict[Path, str] | None = None,
+                          line_scope: dict[str, set[int] | None] | None = None) -> dict:
     baselines = baselines or {}
     def one(gp: Path, gf: list[Path]) -> dict:
         if gp == outer:
-            return run_constraint(path, gp, plan, gf)
+            res = run_constraint(path, gp, plan, gf)
+            return filter_constraint_result(res, gp, line_scope) if line_scope is not None else res
         mb_tree = baselines.get(gp)
         return run_constraint(path, gp, plan, gf, run_baseline=mb_tree, clear_baseline=(mb_tree is None))
     if len(groups) == 1:
@@ -387,23 +483,28 @@ def run_constraint_groups(path: Path, groups: list[tuple[Path, list[Path]]], out
 
 
 def score_rules(wf: str, files: list[Path], project: Path, plan: Path | None, by_git: bool,
-                since: str | None = None, clear_baseline: bool = False) -> dict:
+                since: str | None = None, clear_baseline: bool = False,
+                changed_lines: dict[str, list[list[int]]] | None = None) -> dict:
     cmd = os.environ.get("DOMAIN_GATE_RULE_CHECK", "").split() or ["bun", str(ROOT / "skills" / "work" / "scripts" / "rule-check.ts")]
     cmd += ["--workflow", wf, *(["--plan", str(plan)] if plan else [])]
+    stdin_text = None
     if by_git:
         cmd += ["--project-dir", str(project), *(["--since", since] if since else [])]
+    elif changed_lines is not None:
+        cmd += ["--project", project.name, "--changed-lines", "-", "--files", *map(str, files)]
+        stdin_text = json.dumps(changed_lines)
     elif since:  # named files + a baseline: the runner intersects them with what changed since it
         cmd += ["--project-dir", str(project), "--since", since, "--files", *map(str, files)]
     else:
         cmd += ["--project", project.name, "--files", *map(str, files)]
-    if since:
+    if since and changed_lines is None:
         env = {**os.environ, "WORK_RUN_BASELINE": since}
-    elif clear_baseline:
+    elif clear_baseline or changed_lines is not None:
         env = {k: v for k, v in os.environ.items() if k != "WORK_RUN_BASELINE"}
     else:
         env = None
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, env=env, check=False)
+        r = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True, timeout=TIMEOUT, env=env, check=False)
     except (subprocess.TimeoutExpired, OSError) as e:
         return {"rc": 2, "n": 0, "out": f"COULD-NOT-CHECK: rule-check did not run: {e}"}
     try:
@@ -420,10 +521,13 @@ def score_rules(wf: str, files: list[Path], project: Path, plan: Path | None, by
 
 
 def score_rule_groups(wf: str, groups: list[tuple[Path, list[Path]]], outer: Path, plan: Path | None,
-                      by_git: bool, since: str | None = None, baselines: dict[Path, str] | None = None) -> dict:
+                      by_git: bool, since: str | None = None, baselines: dict[Path, str] | None = None,
+                      changed_lines: dict[str, list[list[int]]] | None = None) -> dict:
     baselines = baselines or {}
     def one(gp: Path, gf: list[Path]) -> dict:
         if gp == outer:
+            if changed_lines is not None:
+                return score_rules(wf, gf, gp, plan, False, None, changed_lines=changed_lines)
             return score_rules(wf, gf, gp, plan, by_git, since)
         mb_tree = baselines.get(gp)
         if mb_tree:
@@ -504,6 +608,13 @@ def main() -> int:
         groups = kept_groups or [(project, [])]
         files = [f for _, gf in groups for f in gf]
     outer_git = git_root(project)
+    row_scope: dict[str, set[int] | None] | None = None
+    outer_changed_lines: dict[str, list[list[int]]] | None = None
+    if not a.project_dir:
+        outer_files = next((gf for gp, gf in groups if gp == project), [])
+        row_scope = row_changed_lines(project, outer_files, a.since)
+        if row_scope is not None:
+            outer_changed_lines = changed_lines_payload(row_scope)
     nested = [gp for gp, _ in groups if gp != project]
     nested_baselines: dict[Path, str] = {}
     if nested:
@@ -526,7 +637,7 @@ def main() -> int:
         cs = [Path(c) for c in lay["constraints"]]
         if cs:
             with ThreadPoolExecutor(min(32, len(cs))) as ex:
-                results = list(ex.map(lambda c: run_constraint_groups(c, groups, project, plan, nested_baselines), cs))
+                results = list(ex.map(lambda c: run_constraint_groups(c, groups, project, plan, nested_baselines, row_scope), cs))
             bad = sum(1 for r in results if r["rc"] == 2)
             hit = sum(1 for r in results if r["n"] > 0 and r["rc"] != 2)
             notes.append(f"{len(cs)} constraint(s) on {scope}: {hit} examined something, {len(cs) - hit - bad} nothing in scope"
@@ -540,7 +651,7 @@ def main() -> int:
         elif not files:
             notes.append("jev rules: nothing in scope (no file in scope)")
         else:
-            rules = score_rule_groups(wf, groups, project, plan, by_git, a.since, nested_baselines)
+            rules = score_rule_groups(wf, groups, project, plan, by_git, a.since, nested_baselines, outer_changed_lines)
             notes.append(f"jev rules: {rules['n']} scored")
 
     worst = max([min(r["rc"], 2) for r in results] + ([rules["rc"]] if rules else []) + [0])
