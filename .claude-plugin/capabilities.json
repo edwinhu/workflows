@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "plugin": {
     "name": "workflows",
-    "version": "6.70.3"
+    "version": "6.70.4"
   },
   "capabilities": [
     {
