@@ -42,6 +42,7 @@ export interface RecordPoint {
   status: PointStatus;
   bibkeys: string[];
   evidence: string[];
+  evidenceBibkeys?: string[];
   rationale: string;
 }
 
@@ -158,7 +159,12 @@ export function toAuditFindings(rec: RunRecord, opts: { title: string; run: stri
       refIds: p.bibkeys,
       anchor: { doc: msId(p.cite.file), line: p.cite.line, quote },
       sourcePassages:
-        p.bibkeys.length > 0 ? p.evidence.map((text) => ({ text, anchor: { doc: `src:${p.bibkeys[0]}`, quote: text } })) : [],
+        p.bibkeys.length > 0
+          ? p.evidence.map((text, i) => ({
+              text,
+              anchor: { doc: `src:${p.evidenceBibkeys?.[i] ?? p.bibkeys[0]}`, quote: text },
+            }))
+          : [],
     };
   });
 

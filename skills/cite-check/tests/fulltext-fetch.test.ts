@@ -193,6 +193,47 @@ describe("fulltext-fetch", () => {
     expect(third.reason ?? "").toContain("deferred: proxy page budget");
   });
 
+  it("fails closed when pageCount throws after a proxy fetch: keeps first file, records failure, and defers remaining proxy targets", async () => {
+    const outDir = mkTmp("cite-check-fetch-pagecount-fail-");
+    const proxyCalled: string[] = [];
+
+    const runners: Runners = {
+      paperpile: async () => ({ ok: false, detail: "not in library" }),
+      oa: async () => ({ ok: false, detail: "paywalled" }),
+      proxy: async (t, dest) => {
+        proxyCalled.push(t.bibkey);
+        writeFileSync(dest, PDF_BYTES);
+        return { ok: true, detail: "fetched via proxy" };
+      },
+      pageCount: async () => {
+        throw new Error("pdfinfo not found");
+      },
+    };
+
+    const targets: FetchTarget[] = [
+      { bibkey: "FailCount1", doi: "10.1234/failcount.1", title: "Proxy Paper One" },
+      { bibkey: "FailCount2", doi: "10.1234/failcount.2", title: "Proxy Paper Two" },
+      { bibkey: "FailCount3", doi: "10.1234/failcount.3", title: "Proxy Paper Three" },
+    ];
+
+    const res = await fetchMissing(targets, { outDir, proxyPages: 200, runners });
+
+    expect(proxyCalled).toEqual(["FailCount1"]);
+
+    const first = res.get("FailCount1")!;
+    expect(first.fulltext).toBe("fetched");
+    expect(first.route).toBe("proxy");
+    const proxyAttempt = first.attempts?.find((a) => a.route === "proxy");
+    expect(proxyAttempt?.detail ?? "").toMatch(/page count/i);
+    expect(proxyAttempt?.detail ?? "").toContain("pdfinfo not found");
+
+    for (const k of ["FailCount2", "FailCount3"]) {
+      const s = res.get(k)!;
+      expect(s.fulltext).toBe("missing");
+      expect(s.reason ?? "").toContain("deferred: proxy page budget");
+    }
+  });
+
   it("records a non-empty reason for every missing source", async () => {
     const outDir = mkTmp("cite-check-fetch-missing-");
     const runners: Runners = {

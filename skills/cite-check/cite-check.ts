@@ -480,6 +480,24 @@ export async function judgePoints(
   );
 }
 
+function collectEvidence(items: Array<{ bibkey: string; j: Judgement }>): {
+  evidence: string[];
+  evidenceBibkeys: string[];
+} {
+  const seen = new Set<string>();
+  const evidence: string[] = [];
+  const evidenceBibkeys: string[] = [];
+  for (const item of items) {
+    for (const text of item.j.evidence) {
+      if (seen.has(text)) continue;
+      seen.add(text);
+      evidence.push(text);
+      evidenceBibkeys.push(item.bibkey);
+    }
+  }
+  return { evidence, evidenceBibkeys };
+}
+
 /** One point's result across every source it cites: SUPPORTED if any one source supports it. */
 export function combine(
   point: PointToJudge,
@@ -495,20 +513,24 @@ export function combine(
   }
   const supporters = judged.filter((x) => x.j.status === "SUPPORTED");
   if (supporters.length > 0) {
+    const { evidence, evidenceBibkeys } = collectEvidence(supporters);
     return {
       ...base,
       status: "SUPPORTED",
       bibkeys: supporters.map((x) => x.bibkey),
-      evidence: [...new Set(supporters.flatMap((x) => x.j.evidence))],
+      evidence,
+      ...(evidence.length > 0 ? { evidenceBibkeys } : {}),
       rationale: supporters.map((x) => label(x.bibkey, x.j.rationale)).join("; "),
     };
   }
   const status = judged.some((x) => x.j.status === "ERROR") ? "ERROR" : "INCONCLUSIVE";
+  const { evidence, evidenceBibkeys } = collectEvidence(judged);
   return {
     ...base,
     status,
     bibkeys,
-    evidence: [...new Set(judged.flatMap((x) => x.j.evidence))],
+    evidence,
+    ...(evidence.length > 0 ? { evidenceBibkeys } : {}),
     rationale: [...judged.map((x) => label(x.bibkey, x.j.rationale)), ...noTextNote].join("; "),
   };
 }
