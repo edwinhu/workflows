@@ -232,6 +232,8 @@ Paperpile (this skill) → cite-check (upload PDFs to Gemini)
                        → nlm (upload to NotebookLM)
 ```
 
+For bibliometrics (who cites a paper, an author's works, counts by year), use the `research` skill's OpenAlex modes (`--cites`, `--author`, `--counts`) and the shared `${CLAUDE_PLUGIN_ROOT}/scripts/lib/openalex.py`.
+
 ## Auth & Data
 
 - Cookies: `~/.claude-work/skills/paperpile/cookies/<domain>.json`

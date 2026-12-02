@@ -4,15 +4,19 @@ research.py - Multi-source academic literature search
 
 Usage:
     uv run python3 research.py "<query>" [--n 50] [--min-citations N]
+    uv run python3 research.py --cites "<doi|W...|title>" [--n 25]
+    uv run python3 research.py --author "<name|A...>" [--n 25]
+    uv run python3 research.py --counts "<doi|W...|title>"
 
 Sources (run in parallel):
     1. scholar lookup  (keyword/citation-ranked)
-    2. scholar search  (semantic/NL)
+    2. scholar search  (semantic/NL, opt-in)
     3. consensus CLI   (empirical, sorted by citations)
     4. Paperpile bib   (personal library, rg keyword search)
+    5. OpenAlex API    (broad metadata, DOIs, citations)
 
 Pipeline:
-    Step 1 (parallel): Run all four sources
+    Step 1 (parallel): Run all default sources
     Step 2: Deduplicate by DOI, then by title
     Step 3 (parallel): CrossRef DOI resolution for SSRN-labeled papers
     Step 4: Output unified JSON for LLM review
@@ -28,6 +32,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import URLError
+
+_LIB_DIR = str(Path(__file__).resolve().parents[3] / "scripts" / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
+import openalex  # noqa: E402
 
 BIB_PATH = Path.home() / "Library/CloudStorage/GoogleDrive-eddyhu@gmail.com/My Drive/resources/My Library.bib"
 CONSENSUS_BIN = Path.home() / "projects/consensus-cli/consensus"
@@ -304,6 +314,20 @@ def _parse_bib_entry(entry: str) -> "dict | None":
 
 
 # ---------------------------------------------------------------------------
+# Source 5: OpenAlex API
+# ---------------------------------------------------------------------------
+
+def run_openalex(query: str, n: int = 50) -> list[dict]:
+    """Search OpenAlex works and map them to the unified paper schema."""
+    try:
+        works = openalex.search_works(query, n=n)
+    except (URLError, json.JSONDecodeError, OSError, TimeoutError) as e:
+        print(f"[warn] openalex error: {e}", file=sys.stderr)
+        return []
+    return [openalex.to_paper(w) for w in works]
+
+
+# ---------------------------------------------------------------------------
 # Deduplication
 # ---------------------------------------------------------------------------
 
@@ -320,7 +344,9 @@ def deduplicate(papers: list[dict]) -> list[dict]:
     for paper in papers:
         doi = (paper.get("doi") or "").strip().lower()
         norm_title = _normalize_title(paper.get("title", ""))
-        source = paper.get("source", "unknown")
+        paper_sources = paper.get("sources")
+        if not paper_sources:
+            paper_sources = [paper.get("source", "unknown")]
 
         matched_idx = None
         if doi and doi in seen_doi:
@@ -332,13 +358,18 @@ def deduplicate(papers: list[dict]) -> list[dict]:
             # Merge: prefer non-SSRN journal, higher citations, merge sources
             existing = result[matched_idx]
             existing_sources = existing.get("sources", [existing.get("source", "")])
-            if source not in existing_sources:
-                existing_sources.append(source)
+            for src in paper_sources:
+                if src and src not in existing_sources:
+                    existing_sources.append(src)
             existing["sources"] = existing_sources
 
             # Prefer real journal name over SSRN label
-            if SSRN_PATTERNS.search(existing["journal"]) and not SSRN_PATTERNS.search(paper["journal"]):
-                existing["journal"] = paper["journal"]
+            existing_journal = existing.get("journal") or ""
+            paper_journal = paper.get("journal") or ""
+            if paper_journal and (
+                not existing_journal or SSRN_PATTERNS.search(existing_journal)
+            ) and not SSRN_PATTERNS.search(paper_journal):
+                existing["journal"] = paper_journal
 
             # Keep higher citation count
             if (paper.get("citations") or 0) > (existing.get("citations") or 0):
@@ -349,12 +380,16 @@ def deduplicate(papers: list[dict]) -> list[dict]:
                 existing["doi"] = paper["doi"]
                 seen_doi[doi] = matched_idx
 
+            # Keep OpenAlex ID if missing
+            if not existing.get("openalex_id") and paper.get("openalex_id"):
+                existing["openalex_id"] = paper["openalex_id"]
+
             # Keep better takeaway
             if not existing.get("takeaway") and paper.get("takeaway"):
                 existing["takeaway"] = paper["takeaway"]
         else:
             idx = len(result)
-            paper["sources"] = [source]
+            paper["sources"] = list(dict.fromkeys(s for s in paper_sources if s))
             result.append(paper)
             if doi:
                 seen_doi[doi] = idx
@@ -451,15 +486,51 @@ def _parse_year(val) -> "int | None":
 
 def main():
     parser = argparse.ArgumentParser(description="Multi-source academic literature search")
-    parser.add_argument("query", help="Search query")
-    parser.add_argument("--n", type=int, default=50, help="Consensus result count (default: 50)")
+    parser.add_argument("query", nargs="?", default=None, help="Search query")
+    parser.add_argument("--n", type=int, default=None, help="Result count cap (default: 50 for search, 25 for OpenAlex modes)")
     parser.add_argument("--min-citations", type=int, default=0, help="Minimum citation count")
     parser.add_argument("--no-stream", action="store_true", help="Wait for all sources before outputting (default: stream NDJSON as each source completes)")
     parser.add_argument("--scholar-search", action="store_true", help="Also run scholar search (semantic, opt-in — rate-limited)")
     parser.add_argument("--journals-only", action="store_true", help="Restrict the consensus source to the trusted journals in references/trusted-journals.local.md (server-side filter)")
+
+    biblio = parser.add_mutually_exclusive_group()
+    biblio.add_argument("--cites", metavar="REF", help="Forward citations for a DOI, OpenAlex work ID, or title (OpenAlex only)")
+    biblio.add_argument("--author", metavar="NAME_OR_ID", help="Works by an author name or OpenAlex A-ID (OpenAlex only)")
+    biblio.add_argument("--counts", metavar="REF", help="Citation counts by year for a DOI, OpenAlex work ID, or title (OpenAlex only)")
+
     args = parser.parse_args()
 
+    if args.cites is not None or args.author is not None or args.counts is not None:
+        if args.query is not None:
+            parser.error("positional query cannot be combined with --cites, --author, or --counts")
+        biblio_n = 25 if args.n is None else args.n
+        try:
+            if args.cites is not None:
+                works = openalex.citing_works(args.cites, n=biblio_n)
+                papers = [openalex.to_paper(w) for w in works]
+                print(json.dumps(papers, indent=2, ensure_ascii=False))
+                return
+            if args.author is not None:
+                works = openalex.author_works(args.author, n=biblio_n)
+                papers = [openalex.to_paper(w) for w in works]
+                print(json.dumps(papers, indent=2, ensure_ascii=False))
+                return
+            work = openalex.resolve_work(args.counts)
+            payload = {
+                "work": openalex.to_paper(work) if work is not None else None,
+                "counts_by_year": openalex.extract_counts_by_year(work),
+            }
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+            return
+        except (URLError, json.JSONDecodeError, OSError, TimeoutError) as e:
+            print(f"[error] openalex: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    if not args.query:
+        parser.error("query is required unless --cites, --author, or --counts is specified")
+
     query = args.query
+    search_n = 50 if args.n is None else args.n
     print(f"[research] Searching: {query!r}", file=sys.stderr)
 
     streaming = not args.no_stream
@@ -483,17 +554,18 @@ def main():
         all_papers.extend(new_papers)
         consensus_interim_count[0] += len(new_papers)
 
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    with ThreadPoolExecutor(max_workers=5) as executor:
         futures = {
             executor.submit(run_scholar, "lookup", query): "scholar-lookup",
             executor.submit(search_bib, query): "bib",
+            executor.submit(run_openalex, query, search_n): "openalex",
         }
         if args.scholar_search:
             futures[executor.submit(run_scholar, "search", query, 2.0)] = "scholar-search"
 
         # Consensus runs in its own thread with streaming callback
         consensus_future = executor.submit(
-            run_consensus, query, args.n, args.min_citations,
+            run_consensus, query, search_n, args.min_citations,
             consensus_poll_cb if streaming else None,
             args.journals_only,
         )
