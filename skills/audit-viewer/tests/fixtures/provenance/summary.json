@@ -1,0 +1,11 @@
+{
+  "total": 3,
+  "verified": 2,
+  "failed": 1,
+  "failures": [
+    {
+      "index": 2,
+      "reason": "target_text not found in source PDF"
+    }
+  ]
+}
