@@ -19,9 +19,9 @@ submission.
 
 Every bulk LLM job goes through a provider's Batch API (half price), never a loop of synchronous calls
 and never an interactive-agent fan-out; one synchronous `verify` per job is the only sync call. The full
-run waits for the pilot's `results --input` exit 0 and a message from Eddy approving the cost this
-router printed. A sync loop that "already works" still costs double, and a fan-out of agents bills the
-shared Claude accounts per document.
+run waits for the pilot's `results --input` exit 0, its parsed records passing `verify_provenance.py verify`
+exit 0, and a message from Eddy approving the cost this router printed. A sync loop that "already works"
+still costs double, and a fan-out of agents bills the shared Claude accounts per document.
 </EXTREMELY-IMPORTANT>
 
 ## Route
@@ -58,7 +58,18 @@ how many shards. Details, prices and limits: [routing rules](references/routing.
 
 Then invoke the skill the top row names (`workflows:claude-batch`, `workflows:openai-batch` or
 `workflows:gemini-vertex`) and follow it: `validate` exit 0 → one `verify` → 5–10 row pilot whose
-`results --input` exits 0 → Eddy's yes to the printed cost → full run → `results --input` exit 0.
+`results --input` exits 0 and whose parsed records pass `${CLAUDE_SKILL_DIR}/scripts/verify_provenance.py verify`
+exit 0 → Eddy's yes to the printed cost → full run → `results --input` exit 0 →
+`${CLAUDE_SKILL_DIR}/scripts/verify_provenance.py verify` exit 0.
+
+## Provenance
+
+Run `uv run ${CLAUDE_SKILL_DIR}/scripts/verify_provenance.py tier --source-root DIR` at planning;
+thresholds live only in `LARGE_RUN`. Above `LARGE_RUN`, the extraction schema carries `file_path` and
+`page_number` (or `table_locator`) only and verification runs `light` unless Eddy opts in (`--opt-in` /
+`--tier full`). At or below `LARGE_RUN`, every extracted field carries verbatim `target_text` and
+verification runs `full`. Read `testable` beside `verified` in the summary so empty extractions cannot
+pass on silence (`${CLAUDE_PLUGIN_ROOT}/skills/gemini-vertex/references/scale-up-testing.md`, Gate Design).
 
 ## Facts
 

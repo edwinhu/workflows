@@ -31,9 +31,27 @@ The script parallelizes all sources and DOI resolution automatically. Doing it m
 | `scholar lookup` | Keyword/citation-ranked | Finance classics, foundational papers | ✅ |
 | `consensus` CLI | Empirical corpus, sorted by citations | Accounting/finance empirical literature; law reviews (T14 flagships are indexed) | ✅ |
 | Paperpile bib | Personal library (`My Library.bib`) | Papers already in your collection | ✅ |
+| OpenAlex | Free REST API (`${CLAUDE_PLUGIN_ROOT}/scripts/lib/openalex.py`) | Broad coverage, DOIs, citation counts, bibliometrics | ✅ |
 | `scholar search` | NL semantic | Conceptual literature, unindexed specialty reviews | opt-in (`--scholar-search`) |
 
 `scholar search` is opt-in because it shares rate limits with `scholar lookup` and 429s when run in parallel. Add `--scholar-search` when you specifically want semantic/NL results.
+
+## Bibliometrics (OpenAlex)
+
+Single-source modes query OpenAlex only (no Scholar, Consensus, or Paperpile bib) via `${CLAUDE_PLUGIN_ROOT}/scripts/lib/openalex.py`:
+
+```bash
+# Forward citations for a DOI, OpenAlex work ID (W...), or title
+uv run python3 "${CLAUDE_SKILL_DIR}/scripts/research.py" --cites "10.1016/j.jfineco.2020.01.001" [--n 25]
+
+# Works by an author name or OpenAlex author ID (A...)
+uv run python3 "${CLAUDE_SKILL_DIR}/scripts/research.py" --author "Author Name" [--n 25]
+
+# Citation counts by year (outputs {work, counts_by_year})
+uv run python3 "${CLAUDE_SKILL_DIR}/scripts/research.py" --counts "W2741809807"
+```
+
+Optional env vars: `OPENALEX_API_KEY` (higher rate limit) and `OPENALEX_MAILTO` (polite pool).
 
 ## Trusted-journal filtering
 
@@ -44,7 +62,7 @@ listed in `${CLAUDE_PLUGIN_ROOT}/references/trusted-journals.local.md`
 trusted papers instead of an unfiltered set that collapses to a handful once
 you mark ★.
 
-The other sources are unaffected: scholar and the Paperpile bib still run
+The other sources are unaffected: scholar, OpenAlex and the Paperpile bib still run
 unfiltered, so the union stays broad. To add a journal, verify the exact indexed
 name with `~/projects/consensus-cli/consensus journals "<partial>"` before
 appending it — an unindexed name matches nothing, silently.
@@ -118,12 +136,13 @@ uv run python3 "${CLAUDE_SKILL_DIR}/scripts/research.py" "mandatory disclosure" 
 
 ## Streaming Mode (default)
 
-Without `--stream`, the script waits for all four sources before emitting anything — Consensus takes ~60s, so fast sources (bib <1s, Scholar ~10s) sit idle.
+Without `--stream`, the script waits for all sources before emitting anything — Consensus takes ~60s, so fast sources (bib <1s, OpenAlex ~1s, Scholar ~10s) sit idle.
 
 With `--stream`, the script emits one NDJSON line per event as it happens:
 
 ```json
 {"event": "source", "source": "bib", "papers": [...]}
+{"event": "source", "source": "openalex", "papers": [...]}
 {"event": "source", "source": "scholar-lookup", "papers": [...]}
 {"event": "source", "source": "scholar-search", "papers": [...]}
 {"event": "source", "source": "consensus", "papers": [...]}
