@@ -1,0 +1,54 @@
+{
+  "references": [
+    {
+      "id": "ref-1",
+      "title": "Phase-Locked Tidal Oscillators in Intertidal Gastropods",
+      "authors": [
+        ["Amara", "Okafor"],
+        ["Lukas", "Lindholm"]
+      ],
+      "year": "2021",
+      "journal": "Journal of Synthetic Chronobiology"
+    },
+    {
+      "id": "ref-2",
+      "title": "Lunar Harmonic Coupling in Coastal Crustaceans",
+      "authors": [
+        ["Mei", "Tanaka"]
+      ],
+      "year": "2023",
+      "journal": "Estuarine Rhythm Letters"
+    }
+  ],
+  "citations": [
+    {
+      "reference_ids": ["ref-1"],
+      "snippets": [
+        "Intertidal gastropods maintain a 12.4-hour foraging rhythm even in constant laboratory darkness (Okafor & Lindholm, 2021)."
+      ],
+      "attributed_points": [
+        {
+          "text": "Intertidal gastropods keep a 12.4-hour foraging rhythm under constant darkness.",
+          "snippet_index": 0
+        }
+      ]
+    },
+    {
+      "reference_ids": ["ref-2"],
+      "snippets": [
+        "Coastal crustaceans synchronize molting with spring tides across temperate latitudes (Tanaka, 2023).",
+        "Tanaka (2023) further reports that temperature shifts erase lunar entrainment."
+      ],
+      "attributed_points": [
+        {
+          "text": "Coastal crustaceans synchronize molting with spring tides.",
+          "snippet_index": 0
+        },
+        {
+          "text": "Temperature shifts erase lunar entrainment in coastal crustaceans.",
+          "snippet_index": 1
+        }
+      ]
+    }
+  ]
+}
