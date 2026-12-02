@@ -20,18 +20,20 @@ Verify that citations in a manuscript are real, accurate, and that quoted text a
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│  CHECK 1: EXISTENCE (mechanical)                          │
-│  Does this cited work exist in paperpile.bib?            │
-│  → grep paperpile.bib for author + title + year          │
-│  → If not found: flag as UNVERIFIED (may still exist)    │
+│  CHECK 1: EXISTENCE (mechanical)                         │
+│  Does this cited work exist?                             │
+│  → scripts/existence.ts: bib entry vs CrossRef/OpenAlex  │
+│  → MAJOR_INCONSISTENCY or SKIPPED: web search only these │
+│  → Still not found: flag as UNVERIFIED                   │
 └──────────────────────────────────────────────────────────┘
                         │
-                  Exists in bib?
+                     Exists?
                         ▼
 ┌──────────────────────────────────────────────────────────┐
-│  CHECK 2: ACCURACY (mechanical)                           │
+│  CHECK 2: ACCURACY (mechanical)                          │
 │  Are the citation fields correct?                        │
-│  → Compare volume, issue, pages, year against bibtex     │
+│  → Same run: year, journal, volume, pages, DOI vs record │
+│  → Footnote volume, first page, year vs the bib entry    │
 │  → Flag any mismatches as FIELD_ERROR                    │
 └──────────────────────────────────────────────────────────┘
                         │
@@ -57,7 +59,7 @@ Verify that citations in a manuscript are real, accurate, and that quoted text a
 └──────────────────────────────────────────────────────────┘
 ```
 
-**Checks 1-2** run on every invocation (fast, mechanical). **Check 3** runs when the footnote contains a direct quote. **Check 4** runs only when the user explicitly requests claim grounding.
+**Checks 1-2** run on every invocation (mechanical: no LLM judgment). **Check 3** runs when the footnote contains a direct quote. **Check 4** runs only when the user explicitly requests claim grounding.
 
 ## Independence Architecture
 
@@ -103,7 +105,7 @@ The key insight: **verification must use external ground truth, never the agent'
 
 | Source Type | Checks Available | Ground Truth |
 |-------------|-----------------|-------------|
-| **Journal articles** | 1, 2, 3, 4 | `paperpile.bib` + Drive PDFs + Readwise highlights |
+| **Journal articles** | 1, 2, 3, 4 | `paperpile.bib` + CrossRef/OpenAlex + Drive PDFs + Readwise highlights |
 | **Books / book chapters** | 1, 2, 3, 4 | `paperpile.bib` + Drive PDFs |
 | **Working papers** | 1, 2, 3, 4 | `paperpile.bib` + Drive PDFs |
 | **SEC releases / regulations** | 1 (partial) | May be in bib as MISC entries |
@@ -144,9 +146,9 @@ Statutes are not yet verifiable — no structured database wired up. Flag as `SK
 
 **NEVER skip Checks 1-2 to jump straight to LLM-based verification.**
 
-Mechanical checks against `paperpile.bib` are deterministic and free. They catch the most common hallucinations (invented papers, wrong volume/pages) without any LLM judgment. Running LLM checks without running mechanical checks first is wasting expensive calls on problems a grep would catch.
+Checks 1-2 are mechanical: bib matching plus `scripts/existence.ts` lookups against CrossRef and OpenAlex. They catch the most common hallucinations (invented papers, wrong volume/pages) without any LLM judgment. Running LLM checks without running mechanical checks first is wasting expensive calls on problems a lookup would catch.
 
-**Skipping the paperpile.bib check is NOT HELPFUL — the user publishes with unverified citations that may be hallucinated.**
+**Skipping the existence check is NOT HELPFUL — the user publishes with unverified citations that may be hallucinated.**
 </EXTREMELY-IMPORTANT>
 
 ## Step 0: Prerequisites
@@ -187,7 +189,9 @@ For plain text or markdown manuscripts, extract lines that look like footnotes (
 
 ## Step 1: Check 1 — Citation Existence
 
-For each footnote, extract the cited author(s) and title, then search `paperpile.bib`:
+### Map footnotes to bibkeys (footnote manuscripts only)
+
+A pandoc or LaTeX draft already cites by bibkey; skip to the lookup. For footnotes, find each cited work's entry in `paperpile.bib` first:
 
 ```bash
 # Search by author surname
@@ -200,8 +204,6 @@ rg -i "conflicting interests" /tmp/paperpile.bib
 rg "Egan2022" /tmp/paperpile.bib
 ```
 
-### Matching Strategy
-
 Footnotes use Bluebook-abbreviated journal names; bibtex uses different abbreviations. Match on **author surname + year** first, then confirm with title keywords.
 
 | Footnote Says | Bibtex Has | Match On |
@@ -210,19 +212,47 @@ Footnotes use Bluebook-abbreviated journal names; bibtex uses different abbrevia
 | 35 Rev. Fin. Stud. 5334 | `journaltitle = {Rev. Fin. Stud.}, volume = {35}, pages = {5334--5386}` | Volume + first page |
 | (2022) | `date = {2022-08-24}` | Year extracted from date |
 
+### Run the field-level lookup
+
+`scripts/existence.ts` compares each bib entry's title, year, authors, journal, volume, pages and DOI with the best CrossRef or OpenAlex record: CrossRef by DOI, then CrossRef bibliographic search (title + first author), then OpenAlex search. It needs no install and sends requests one at a time.
+
+```bash
+# Every entry in the draft's bib
+bun ${CLAUDE_SKILL_DIR}/scripts/existence.ts --bib refs.bib
+
+# Only the entries the footnotes matched; --json for machine-readable output
+bun ${CLAUDE_SKILL_DIR}/scripts/existence.ts --bib /tmp/paperpile.bib --keys Smith2020-ab,Jones2019-cd --json
+```
+
+It prints a `| Bibkey | Status | Failing fields |` table (each failing field with the value found), then `Needs web search: <keys>`, and exits 0 whatever the statuses (2 on a usage error or an unreadable bib). `CROSSREF_MAILTO` is optional: when set, it is sent as the contact address on CrossRef and OpenAlex requests; no address is built in.
+
+Fields compare on normalized values: title within 15% edit distance, authors by surname in order (90% must agree; `et al.` covers the tail), journal as a substring either way, pages by first page, year, volume and DOI exactly. A field empty on either side is `missing`, never a mismatch.
+
+| Status | Meaning | Next |
+|--------|---------|------|
+| `CORRECT` | A record matched and no compared field disagrees | `VERIFIED` (footnotes: after Check 2) |
+| `MINOR_INCONSISTENCY` | Title and authors match; year, journal, volume, pages or DOI disagree | `FIELD_ERROR` — check the failing field against the value found |
+| `MAJOR_INCONSISTENCY` | No record within the title tolerance, the DOI resolves to a different title, or the authors disagree | Web search |
+| `SKIPPED` | No title and no DOI, or the lookup failed | Web search |
+
+**Web search only the residue** — the keys on the `Needs web search:` line, which are the MAJOR and SKIPPED entries. A CORRECT or MINOR entry was already found. A residue entry the web search finds is real; one it cannot find is `UNVERIFIED`. Cases and statutes have no CrossRef or OpenAlex record: route them by the Scope table, not this residue.
+
+cite-check's `--existence` flag runs the same lookup over a markdown draft's cited bibkeys and appends it to REVIEW-CITES.md.
+
 ### Classification
 
 | Result | Classification | Severity |
 |--------|---------------|----------|
-| Found in bib, fields match | `VERIFIED` | — |
-| Found in bib, fields mismatch | `FIELD_ERROR` | HIGH |
+| `CORRECT`, or residue confirmed by web search, fields match | `VERIFIED` | — |
+| `MINOR_INCONSISTENCY`, or a field wrong in the footnote or residue entry | `FIELD_ERROR` | HIGH |
+| Residue the web search cannot find | `UNVERIFIED` | CRITICAL |
 | Not found in bib, but is a federal case | Check WRDS `fjc_litigation.civil` | — |
 | Not found in bib, but is a statute | `SKIPPED_NO_GROUND_TRUTH` | INFO |
 | Not found in bib, is a paper/article | `UNVERIFIED` | CRITICAL |
 
 ## Step 2: Check 2 — Field Accuracy
 
-For each `VERIFIED` citation, compare footnote fields against bibtex:
+The lookup in Step 1 checks the bib entry against the published record. For footnote manuscripts, also compare each footnote's fields against its matched entry:
 
 | Footnote Field | Bibtex Field | Common Errors |
 |---------------|-------------|---------------|
@@ -405,7 +435,7 @@ Each turn under the active goal:
 
 Citation hallucination happens because the LLM confabulates plausible-sounding references. The same LLM will confabulate plausible-sounding verification. Every check must go through an external system:
 
-- **Checks 1-2**: `paperpile.bib` (mechanical grep — deterministic)
+- **Checks 1-2**: `paperpile.bib` matching plus `scripts/existence.ts` against CrossRef/OpenAlex; web search only for its MAJOR/SKIPPED residue
 - **Checks 3-4**: Readwise chat, `rga`, or NLM chat (grounded in actual source text)
 - **NEVER**: "I recall this paper exists" or "That quote sounds right"
 
@@ -414,7 +444,7 @@ Citation hallucination happens because the LLM confabulates plausible-sounding r
 
 ## Verification Facts
 
-- Hallucinated citations are designed to look plausible — "looks right" is the signature of a confabulated cite, not evidence of a real one. A citation is VERIFIED only when the matching bibtex entry is in hand; marking it VERIFIED from memory is an unverified claim presented as fact, and the agent's memory is the hallucination source, not a verifier.
+- Hallucinated citations are designed to look plausible — "looks right" is the signature of a confabulated cite, not evidence of a real one. A citation is VERIFIED only when its bib entry is in hand and the lookup (or, for the residue, a web search) found the work; marking it VERIFIED from memory is an unverified claim presented as fact, and the agent's memory is the hallucination source, not a verifier.
 - Hallucinated citations cluster in the middle and end of a manuscript, where writing fatigue hits — sampling the first footnotes misses the worst errors. Check ALL footnotes; the un-sampled footnote citing a non-existent paper is the one that causes the retraction.
 - If rga can't find a quote, the quote may be fabricated or paraphrased — escalate to NLM chat as semantic fallback, and if still not found, flag QUOTE_NOT_FOUND. "Close enough" is not a match: either it matches or it's a QUOTE_MISMATCH, and presenting a near-quote as verified misrepresents the source — dishonest.
 - A close-but-wrong volume number (42 vs 44) is a wrong citation; a reader following it lands on the wrong article. Fix to match the bibtex entry.

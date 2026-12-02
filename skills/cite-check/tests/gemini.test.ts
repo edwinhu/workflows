@@ -10,34 +10,19 @@ import {
   parseBibFile,
   resolveFileAcrossDirs,
   queryCitation,
-  queryCitationFileSearch,
-  buildMetadataFilter,
-  submitBatchFileSearch,
+  generateJson,
+  submitJsonBatch,
   extractResponseText,
   loadManifest,
   saveManifest,
   restoreFromManifest,
   updateManifest,
-  computeSourceHash,
-  computeFileContentHash,
-  loadStoreState,
-  saveStoreState,
-  createOrReuseStore,
-  deleteStore,
-  importToStore,
-  computeKeyHashes,
-  diffKeyHashes,
-  listStoreDocuments,
-  syncStore,
   type ClassifyResult,
   type Status,
   type BibEntry,
-  type FileSearchBatchRequest,
-  type FileSearchBatchResult,
   type FileRef,
   type Manifest,
   type ManifestEntry,
-  type StoreState,
 } from "../gemini";
 
 const mkTmp = useTmp();
@@ -948,6 +933,9 @@ describe("extractResponseText", () => {
 });
 
 describe("parseBibFile url field", () => {
+  // A reserved .invalid host: the url is data for the parser, never fetched.
+  const SPEECH_LINK = "https://speeches.example.invalid/remarks-2026";
+
   it("extracts url field from bib entries", async () => {
     const { mkdirSync, writeFileSync } = await import("node:fs");
     const tmpDir = mkTmp("cite-check-url-parse-test-");
@@ -956,7 +944,7 @@ describe("parseBibFile url field", () => {
     writeFileSync(bibPath, `
 @misc{Daly2026-sc,
   title = {{Remarks at the N.Y.C. Bar}},
-  url = {https://www.sec.gov/news/speech/daly-remarks-2026},
+  url = {${SPEECH_LINK}},
   year = {2026}
 }
 
@@ -966,7 +954,7 @@ describe("parseBibFile url field", () => {
 }
 `);
     const map = parseBibFile(bibPath);
-    expect(map.get("Daly2026-sc")!.url).toBe("https://www.sec.gov/news/speech/daly-remarks-2026");
+    expect(map.get("Daly2026-sc")!.url).toBe("https://speeches.example.invalid/remarks-2026");
     expect(map.get("NoUrl2024-aa")!.url).toBeUndefined();
   });
 
@@ -1002,1269 +990,144 @@ describe("parseBibFile url field", () => {
   });
 });
 
-describe("File Search Store CRUD", () => {
-  let tmpDir = "";
-  beforeEach(() => { tmpDir = mkTmp("cite-check-store-crud-test-"); });
+describe("submitJsonBatch (store-free batch transport)", () => {
+  const SCHEMA = {
+    type: "object",
+    properties: { verdicts: { type: "array", items: { type: "object" } } },
+    required: ["verdicts"],
+  };
 
-  it("computeSourceHash is deterministic for same inputs", () => {
-    const bibMap = new Map<string, BibEntry>([
-      ["Alpha2024-aa", { bibkey: "Alpha2024-aa", filePath: "/path/a.pdf" }],
-      ["Beta2024-bb", { bibkey: "Beta2024-bb", filePath: "/path/b.pdf" }],
-    ]);
-    const bibkeys = ["Beta2024-bb", "Alpha2024-aa"];
-
-    const hash1 = computeSourceHash(bibMap, bibkeys);
-    const hash2 = computeSourceHash(bibMap, bibkeys);
-
-    expect(hash1).toBe(hash2);
-    expect(hash1.length).toBe(64); // SHA-256 hex
-  });
-
-  it("computeSourceHash changes when a bibkey is added or removed", () => {
-    const bibMap = new Map<string, BibEntry>([
-      ["Alpha2024-aa", { bibkey: "Alpha2024-aa", filePath: "/path/a.pdf" }],
-      ["Beta2024-bb", { bibkey: "Beta2024-bb", filePath: "/path/b.pdf" }],
-      ["Gamma2024-cc", { bibkey: "Gamma2024-cc", filePath: "/path/c.pdf" }],
-    ]);
-
-    const hash2keys = computeSourceHash(bibMap, ["Alpha2024-aa", "Beta2024-bb"]);
-    const hash3keys = computeSourceHash(bibMap, ["Alpha2024-aa", "Beta2024-bb", "Gamma2024-cc"]);
-    const hashDiffOrder = computeSourceHash(bibMap, ["Beta2024-bb", "Alpha2024-aa"]);
-
-    expect(hash2keys).not.toBe(hash3keys); // different bibkeys
-    expect(hash2keys).toBe(hashDiffOrder); // order-independent (sorted)
-  });
-
-  it("computeSourceHash changes when file CONTENT changes at the same path", async () => {
-    const { mkdirSync, writeFileSync } = await import("node:fs");
-    const dir = mkTmp("cite-check-content-hash-test-");
-    mkdirSync(dir, { recursive: true });
-    const pdfPath = join(dir, "Chinco2024-bt.pdf");
-    const bibMap = new Map<string, BibEntry>([
-      ["Chinco2024-bt", { bibkey: "Chinco2024-bt", filePath: pdfPath }],
-    ]);
-
-    // Accepted manuscript
-    writeFileSync(pdfPath, "%PDF-1.4 accepted manuscript, 63 pages\n");
-    const hashBefore = computeSourceHash(bibMap, ["Chinco2024-bt"]);
-
-    // Same bibkey, same path, different document
-    writeFileSync(pdfPath, "%PDF-1.4 published JFE article, 22 pages\n");
-    const hashAfter = computeSourceHash(bibMap, ["Chinco2024-bt"]);
-
-    expect(hashAfter).not.toBe(hashBefore);
-  });
-
-  it("computeSourceHash is stable across calls for unchanged file content", async () => {
-    const { mkdirSync, writeFileSync } = await import("node:fs");
-    const dir = mkTmp("cite-check-content-hash-stable-test-");
-    mkdirSync(dir, { recursive: true });
-    const pdfPath = join(dir, "a.pdf");
-    writeFileSync(pdfPath, "%PDF-1.4 stable bytes\n");
-    const bibMap = new Map<string, BibEntry>([
-      ["Alpha2024-aa", { bibkey: "Alpha2024-aa", filePath: pdfPath }],
-    ]);
-
-    expect(computeSourceHash(bibMap, ["Alpha2024-aa"]))
-      .toBe(computeSourceHash(bibMap, ["Alpha2024-aa"]));
-
-    // Rewriting identical bytes (new mtime) must NOT invalidate the store
-    writeFileSync(pdfPath, "%PDF-1.4 stable bytes\n");
-    expect(computeSourceHash(bibMap, ["Alpha2024-aa"]))
-      .toBe(computeSourceHash(bibMap, ["Alpha2024-aa"]));
-  });
-
-  it("computeSourceHash does not throw for a missing or empty file path", () => {
-    const bibMap = new Map<string, BibEntry>([
-      ["Gone2024-zz", { bibkey: "Gone2024-zz", filePath: "/tmp/definitely-not-here-9f3a.pdf" }],
-      ["NoFile2024-yy", { bibkey: "NoFile2024-yy" }],
-    ]);
-    const hash = computeSourceHash(bibMap, ["Gone2024-zz", "NoFile2024-yy"]);
-    expect(hash.length).toBe(64);
-    expect(hash).toBe(computeSourceHash(bibMap, ["Gone2024-zz", "NoFile2024-yy"]));
-  });
-
-  it("computeFileContentHash returns sentinels rather than throwing", () => {
-    expect(computeFileContentHash("")).toBe("<none>");
-    expect(computeFileContentHash("/tmp/definitely-not-here-9f3a.pdf")).toBe("<missing>");
-  });
-
-  it("loadStoreState returns null for missing file", () => {
-    const result = loadStoreState("/tmp/nonexistent-store-state.json");
-    expect(result).toBeNull();
-  });
-
-  it("saveStoreState and loadStoreState round-trip", async () => {
-    const { mkdirSync } = await import("node:fs");
-    mkdirSync(tmpDir, { recursive: true });
-    const statePath = join(tmpDir, "store-state.json");
-
-    const state: StoreState = {
-      storeName: "fileSearchStores/abc-123",
-      sourceHash: "deadbeef".repeat(8),
-      importedBibkeys: ["Alpha2024-aa", "Beta2024-bb"],
-      createdAt: Date.now(),
-    };
-
-    saveStoreState(statePath, state);
-    const loaded = loadStoreState(statePath);
-
-    expect(loaded).not.toBeNull();
-    expect(loaded!.storeName).toBe("fileSearchStores/abc-123");
-    expect(loaded!.sourceHash).toBe("deadbeef".repeat(8));
-    expect(loaded!.importedBibkeys).toEqual(["Alpha2024-aa", "Beta2024-bb"]);
-    expect(loaded!.createdAt).toBe(state.createdAt);
-  });
-
-  it("createOrReuseStore creates new store when no state exists", async () => {
-    const { mkdirSync } = await import("node:fs");
-    mkdirSync(tmpDir, { recursive: true });
-    const statePath = join(tmpDir, "store-state.json");
-
+  function batchMock(opts: {
+    states?: string[];
+    responses: (src: any[]) => unknown[];
+  }) {
     const createCalls: any[] = [];
-    const mockClient = {
-      fileSearchStores: {
-        create: async (opts: any) => {
-          createCalls.push(opts);
-          return { name: "fileSearchStores/new-store-456" };
+    const getCalls: any[] = [];
+    let responses: unknown[] = [];
+    const states = [...(opts.states ?? ["JOB_STATE_SUCCEEDED"])];
+    const job = (state: string) => ({ name: "batches/json-1", state, dest: { inlinedResponses: responses } });
+    const client = {
+      batches: {
+        create: async (req: any) => {
+          createCalls.push(req);
+          responses = opts.responses(req.src);
+          return job(states.shift() ?? "JOB_STATE_SUCCEEDED");
         },
-        delete: async () => {},
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const bibMap = new Map<string, BibEntry>([
-      ["Alpha2024-aa", { bibkey: "Alpha2024-aa", filePath: "/path/a.pdf" }],
-    ]);
-
-    const result = await createOrReuseStore({
-      statePath,
-      bibMap,
-      citedBibkeys: ["Alpha2024-aa"],
-    });
-
-    expect(result.isNew).toBe(true);
-    expect(result.storeName).toBe("fileSearchStores/new-store-456");
-    expect(createCalls.length).toBe(1);
-
-    // Should have saved state to disk
-    const saved = loadStoreState(statePath);
-    expect(saved).not.toBeNull();
-    expect(saved!.storeName).toBe("fileSearchStores/new-store-456");
-  });
-
-  it("createOrReuseStore reuses store when hash matches", async () => {
-    const { mkdirSync } = await import("node:fs");
-    mkdirSync(tmpDir, { recursive: true });
-    const statePath = join(tmpDir, "store-state.json");
-
-    const bibMap = new Map<string, BibEntry>([
-      ["Alpha2024-aa", { bibkey: "Alpha2024-aa", filePath: "/path/a.pdf" }],
-    ]);
-    const citedBibkeys = ["Alpha2024-aa"];
-
-    // Pre-save state with matching hash
-    const hash = computeSourceHash(bibMap, citedBibkeys);
-    const existingState: StoreState = {
-      storeName: "fileSearchStores/existing-789",
-      sourceHash: hash,
-      importedBibkeys: ["Alpha2024-aa"],
-      createdAt: Date.now() - 60000,
-    };
-    saveStoreState(statePath, existingState);
-
-    const createCalls: any[] = [];
-    const mockClient = {
-      fileSearchStores: {
-        create: async (opts: any) => {
-          createCalls.push(opts);
-          return { name: "fileSearchStores/should-not-be-created" };
-        },
-        delete: async () => {},
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const result = await createOrReuseStore({
-      statePath,
-      bibMap,
-      citedBibkeys,
-    });
-
-    expect(result.isNew).toBe(false);
-    expect(result.storeName).toBe("fileSearchStores/existing-789");
-    expect(createCalls.length).toBe(0); // should NOT have called create
-  });
-
-  it("createOrReuseStore recreates store when hash differs", async () => {
-    const { mkdirSync } = await import("node:fs");
-    mkdirSync(tmpDir, { recursive: true });
-    const statePath = join(tmpDir, "store-state.json");
-
-    // Pre-save state with old hash
-    const existingState: StoreState = {
-      storeName: "fileSearchStores/old-store-111",
-      sourceHash: "oldhash".repeat(9).slice(0, 64),
-      importedBibkeys: ["Old2024-aa"],
-      createdAt: Date.now() - 120000,
-    };
-    saveStoreState(statePath, existingState);
-
-    const createCalls: any[] = [];
-    const deleteCalls: any[] = [];
-    const mockClient = {
-      fileSearchStores: {
-        create: async (opts: any) => {
-          createCalls.push(opts);
-          return { name: "fileSearchStores/new-store-222" };
-        },
-        delete: async (opts: any) => {
-          deleteCalls.push(opts);
+        get: async (req: any) => {
+          getCalls.push(req);
+          return job(states.shift() ?? "JOB_STATE_SUCCEEDED");
         },
       },
+      models: { generateContent: async () => { throw new Error("generateContent must not be called"); } },
     };
-    __setGeminiClientForTesting(mockClient as any);
+    return { client, createCalls, getCalls };
+  }
 
-    const bibMap = new Map<string, BibEntry>([
-      ["Alpha2024-aa", { bibkey: "Alpha2024-aa", filePath: "/path/a.pdf" }],
-      ["Beta2024-bb", { bibkey: "Beta2024-bb", filePath: "/path/b.pdf" }],
-    ]);
+  const reply = (text: string) => ({ candidates: [{ content: { role: "model", parts: [{ text }] } }] });
 
-    const result = await createOrReuseStore({
-      statePath,
-      bibMap,
-      citedBibkeys: ["Alpha2024-aa", "Beta2024-bb"],
-    });
+  it("sends one inline request per key, carrying the JSON schema and no tools", async () => {
+    const mock = batchMock({ responses: (src) => src.map((s: any) => ({ metadata: s.metadata, response: reply("{}") })) });
+    __setGeminiClientForTesting(mock.client as any);
 
-    expect(result.isNew).toBe(true);
-    expect(result.storeName).toBe("fileSearchStores/new-store-222");
-    // Should have deleted old store
-    expect(deleteCalls.length).toBe(1);
-    expect(deleteCalls[0].name).toBe("fileSearchStores/old-store-111");
-    // Should have created new store
-    expect(createCalls.length).toBe(1);
-  });
+    const out = await submitJsonBatch(
+      [
+        { key: "Smith2020-ab#1", prompt: "first prompt" },
+        { key: "Smith2020-ab#2", prompt: "second prompt" },
+      ],
+      SCHEMA,
+      { pollIntervalMs: 1, displayName: "verdicts-run" },
+    );
 
-  it("deleteStore swallows errors when store is already gone", async () => {
-    const mockClient = {
-      fileSearchStores: {
-        create: async () => ({ name: "fileSearchStores/x" }),
-        delete: async () => {
-          throw new Error("NOT_FOUND: store already deleted");
-        },
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    // Should NOT throw
-    await expect(deleteStore("fileSearchStores/gone-store")).resolves.toBeUndefined();
-  });
-});
-
-describe("File Search Store Import", () => {
-  let tmpDir = "";
-  beforeEach(() => { tmpDir = mkTmp("cite-check-store-import-test-"); });
-
-  it("uploads files with correct metadata", async () => {
-    const { mkdirSync, writeFileSync } = await import("node:fs");
-    mkdirSync(tmpDir, { recursive: true });
-    writeFileSync(join(tmpDir, "paper.pdf"), "fake-pdf-content");
-
-    const uploadCalls: any[] = [];
-    const mockClient = {
-      fileSearchStores: {
-        uploadToFileSearchStore: async (opts: any) => {
-          uploadCalls.push(opts);
-          return { done: true };
-        },
-      },
-      operations: {
-        get: async () => ({ done: true }),
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const bibMap = new Map<string, BibEntry>([
-      ["Author2024-aa", {
-        bibkey: "Author2024-aa",
-        filePath: join(tmpDir, "paper.pdf"),
-        author: "Author",
-        year: "2024",
-      }],
-    ]);
-
-    const result = await importToStore({
-      storeName: "fileSearchStores/test-store",
-      bibMap,
-      citedBibkeys: ["Author2024-aa"],
-    });
-
-    expect(result.imported).toBe(1);
-    expect(result.skipped).toBe(0);
-    expect(result.missing).toBe(0);
-    expect(uploadCalls.length).toBe(1);
-    expect(uploadCalls[0].fileSearchStoreName).toBe("fileSearchStores/test-store");
-    expect(uploadCalls[0].config.displayName).toBe("Author2024-aa");
-    expect(uploadCalls[0].config.mimeType).toBe("application/pdf");
-    expect(uploadCalls[0].config.customMetadata).toEqual([
-      { key: "bibkey", stringValue: "Author2024-aa" },
-      { key: "author", stringValue: "Author" },
-      { key: "year", numericValue: 2024 },
-    ]);
-  });
-
-  it("skips already imported bibkeys", async () => {
-    const { mkdirSync, writeFileSync } = await import("node:fs");
-    mkdirSync(tmpDir, { recursive: true });
-    writeFileSync(join(tmpDir, "paper.pdf"), "fake-pdf-content");
-
-    const uploadCalls: any[] = [];
-    const mockClient = {
-      fileSearchStores: {
-        uploadToFileSearchStore: async (opts: any) => {
-          uploadCalls.push(opts);
-          return { done: true };
-        },
-      },
-      operations: {
-        get: async () => ({ done: true }),
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const bibMap = new Map<string, BibEntry>([
-      ["Already2024-aa", {
-        bibkey: "Already2024-aa",
-        filePath: join(tmpDir, "paper.pdf"),
-        author: "Already",
-        year: "2024",
-      }],
-      ["New2024-bb", {
-        bibkey: "New2024-bb",
-        filePath: join(tmpDir, "paper.pdf"),
-        author: "New",
-        year: "2024",
-      }],
-    ]);
-
-    const result = await importToStore({
-      storeName: "fileSearchStores/test-store",
-      bibMap,
-      citedBibkeys: ["Already2024-aa", "New2024-bb"],
-      alreadyImported: ["Already2024-aa"],
-    });
-
-    expect(result.imported).toBe(1);
-    expect(result.skipped).toBe(1);
-    expect(result.missing).toBe(0);
-    expect(uploadCalls.length).toBe(1);
-    expect(uploadCalls[0].config.displayName).toBe("New2024-bb");
-  });
-
-  it("counts missing files (no path resolves)", async () => {
-    const uploadCalls: any[] = [];
-    const mockClient = {
-      fileSearchStores: {
-        uploadToFileSearchStore: async (opts: any) => {
-          uploadCalls.push(opts);
-          return { done: true };
-        },
-      },
-      operations: {
-        get: async () => ({ done: true }),
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const bibMap = new Map<string, BibEntry>([
-      ["Missing2024-aa", {
-        bibkey: "Missing2024-aa",
-        filePath: "/nonexistent/path/paper.pdf",
-        fileRelPath: "path/paper.pdf",
-        author: "Missing",
-        year: "2024",
-      }],
-    ]);
-
-    const result = await importToStore({
-      storeName: "fileSearchStores/test-store",
-      bibMap,
-      citedBibkeys: ["Missing2024-aa"],
-    });
-
-    expect(result.imported).toBe(0);
-    expect(result.skipped).toBe(0);
-    expect(result.missing).toBe(1);
-    expect(uploadCalls.length).toBe(0);
-  });
-
-  it("detects MIME type from file extension", async () => {
-    const { mkdirSync, writeFileSync } = await import("node:fs");
-    mkdirSync(tmpDir, { recursive: true });
-    writeFileSync(join(tmpDir, "doc.md"), "# Markdown content");
-    writeFileSync(join(tmpDir, "paper.pdf"), "fake-pdf");
-
-    const uploadCalls: any[] = [];
-    const mockClient = {
-      fileSearchStores: {
-        uploadToFileSearchStore: async (opts: any) => {
-          uploadCalls.push(opts);
-          return { done: true };
-        },
-      },
-      operations: {
-        get: async () => ({ done: true }),
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const bibMap = new Map<string, BibEntry>([
-      ["MdSource2024-aa", {
-        bibkey: "MdSource2024-aa",
-        filePath: join(tmpDir, "doc.md"),
-        author: "Md",
-        year: "2024",
-      }],
-      ["PdfSource2024-bb", {
-        bibkey: "PdfSource2024-bb",
-        filePath: join(tmpDir, "paper.pdf"),
-        author: "Pdf",
-        year: "2024",
-      }],
-    ]);
-
-    const result = await importToStore({
-      storeName: "fileSearchStores/test-store",
-      bibMap,
-      citedBibkeys: ["MdSource2024-aa", "PdfSource2024-bb"],
-    });
-
-    expect(result.imported).toBe(2);
-    // Find the md upload
-    const mdCall = uploadCalls.find((c: any) => c.config.displayName === "MdSource2024-aa");
-    const pdfCall = uploadCalls.find((c: any) => c.config.displayName === "PdfSource2024-bb");
-    expect(mdCall.config.mimeType).toBe("text/markdown");
-    expect(pdfCall.config.mimeType).toBe("application/pdf");
-  });
-
-  it("waits for operation to complete when not immediately done", async () => {
-    const { mkdirSync, writeFileSync } = await import("node:fs");
-    mkdirSync(tmpDir, { recursive: true });
-    writeFileSync(join(tmpDir, "paper.pdf"), "fake-pdf");
-
-    let opGetCalls = 0;
-    const mockClient = {
-      fileSearchStores: {
-        uploadToFileSearchStore: async () => {
-          return { done: false, name: "operations/op-123" };
-        },
-      },
-      operations: {
-        get: async () => {
-          opGetCalls++;
-          if (opGetCalls >= 2) {
-            return { done: true };
-          }
-          return { done: false, name: "operations/op-123" };
-        },
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const bibMap = new Map<string, BibEntry>([
-      ["Slow2024-aa", {
-        bibkey: "Slow2024-aa",
-        filePath: join(tmpDir, "paper.pdf"),
-        author: "Slow",
-        year: "2024",
-      }],
-    ]);
-
-    const result = await importToStore({
-      storeName: "fileSearchStores/test-store",
-      bibMap,
-      citedBibkeys: ["Slow2024-aa"],
-      _pollIntervalMs: 10, // speed up test
-    });
-
-    expect(result.imported).toBe(1);
-    expect(opGetCalls).toBeGreaterThanOrEqual(2);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// queryCitationFileSearch tests
-// ---------------------------------------------------------------------------
-
-describe("buildMetadataFilter", () => {
-  it("builds single bibkey filter", () => {
-    const filter = buildMetadataFilter(["Hu2024-bm"]);
-    expect(filter).toBe('bibkey="Hu2024-bm"');
-  });
-
-  it("builds compound bibkey filter with OR", () => {
-    const filter = buildMetadataFilter(["AuthorA2020-xx", "AuthorB2021-yy"]);
-    expect(filter).toBe('bibkey="AuthorA2020-xx" OR bibkey="AuthorB2021-yy"');
-  });
-
-  it("builds three bibkey filter with OR", () => {
-    const filter = buildMetadataFilter(["A", "B", "C"]);
-    expect(filter).toBe('bibkey="A" OR bibkey="B" OR bibkey="C"');
-  });
-});
-
-describe("queryCitationFileSearch", () => {
-  it("sends fileSearch tool config with storeName and metadataFilter", async () => {
-    const generateCalls: any[] = [];
-    const mockClient = {
-      models: {
-        generateContent: async (opts: any) => {
-          generateCalls.push(opts);
-          return {
-            text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "quote", explanation: "ok" }),
-            candidates: [{
-              groundingMetadata: {
-                groundingChunks: [],
-              },
-            }],
-          };
-        },
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    await queryCitationFileSearch({
-      storeName: "fileSearchStores/my-store-123",
-      bibkeys: ["Hu2024-bm"],
-      prompt: "Does this source support the claim?",
-    });
-
-    expect(generateCalls.length).toBe(1);
-    const call = generateCalls[0];
-    expect(call.config.tools[0].fileSearch.fileSearchStoreNames).toEqual(["fileSearchStores/my-store-123"]);
-    expect(call.config.tools[0].fileSearch.metadataFilter).toBe('bibkey="Hu2024-bm"');
-  });
-
-  it("sends compound metadata filter for multiple bibkeys", async () => {
-    const generateCalls: any[] = [];
-    const mockClient = {
-      models: {
-        generateContent: async (opts: any) => {
-          generateCalls.push(opts);
-          return {
-            text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "both sources", explanation: "confirmed" }),
-            candidates: [{ groundingMetadata: { groundingChunks: [] } }],
-          };
-        },
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    await queryCitationFileSearch({
-      storeName: "fileSearchStores/store-456",
-      bibkeys: ["AuthorA2020-xx", "AuthorB2021-yy"],
-      prompt: "Do both support this?",
-    });
-
-    expect(generateCalls.length).toBe(1);
-    const call = generateCalls[0];
-    expect(call.config.tools[0].fileSearch.metadataFilter).toBe('bibkey="AuthorA2020-xx" OR bibkey="AuthorB2021-yy"');
-  });
-
-  it("parses structured JSON response", async () => {
-    const mockClient = {
-      models: {
-        generateContent: async () => ({
-          text: JSON.stringify({
-            status: "SUPPORTED",
-            supporting_passage: "The data shows p < 0.01",
-            explanation: "Statistical evidence supports the claim",
-          }),
-          candidates: [{ groundingMetadata: { groundingChunks: [] } }],
-        }),
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const result = await queryCitationFileSearch({
-      storeName: "fileSearchStores/store-789",
-      bibkeys: ["Hu2024-bm"],
-      prompt: "test prompt",
-    });
-
-    expect(result.classification.status).toBe("SUPPORTED");
-    expect(result.classification.supporting_passage).toBe("The data shows p < 0.01");
-    expect(result.classification.explanation).toBe("Statistical evidence supports the claim");
-    expect(result.durationMs).toBeGreaterThanOrEqual(0);
-  });
-
-  it("extracts grounding chunks from response", async () => {
-    const mockChunks = [
+    const jsonConfig = { responseMimeType: "application/json", responseJsonSchema: SCHEMA };
+    expect(mock.createCalls).toStrictEqual([
       {
-        retrievedContext: {
-          text: "retrieved chunk text about proxy voting",
-          title: "Hu2024.pdf",
-          customMetadata: [{ key: "bibkey", stringValue: "Hu2024-bm" }],
-        },
+        model: DEFAULT_MODEL,
+        src: [
+          { metadata: { key: "Smith2020-ab#1" }, contents: [{ role: "user", parts: [{ text: "first prompt" }] }], config: jsonConfig },
+          { metadata: { key: "Smith2020-ab#2" }, contents: [{ role: "user", parts: [{ text: "second prompt" }] }], config: jsonConfig },
+        ],
+        config: { displayName: "verdicts-run" },
       },
-    ];
-    const mockClient = {
-      models: {
-        generateContent: async () => ({
-          text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "quote", explanation: "ok" }),
-          candidates: [{
-            groundingMetadata: {
-              groundingChunks: mockChunks,
-            },
-          }],
-        }),
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const result = await queryCitationFileSearch({
-      storeName: "fileSearchStores/store-abc",
-      bibkeys: ["Hu2024-bm"],
-      prompt: "test prompt",
-    });
-
-    expect(result.groundingChunks).toEqual(mockChunks);
+    ]);
+    expect(mock.getCalls).toEqual([]);
+    expect([...out.values()]).toEqual([
+      { key: "Smith2020-ab#1", text: "{}" },
+      { key: "Smith2020-ab#2", text: "{}" },
+    ]);
   });
 
-  it("retries UNSUPPORTED with retryModel and overturns", async () => {
-    let callIdx = 0;
+  it("returns each reply's text by metadata key, whatever order the job lists them in, and a per-request error by key", async () => {
+    const mock = batchMock({
+      responses: () => [
+        { metadata: { key: "b#1" }, error: { code: 500, message: "Internal error" } },
+        { metadata: { key: "a#1" }, response: reply('{"verdicts":[]}') },
+      ],
+    });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const out = await submitJsonBatch(
+      [
+        { key: "a#1", prompt: "p1" },
+        { key: "b#1", prompt: "p2" },
+      ],
+      SCHEMA,
+      { pollIntervalMs: 1 },
+    );
+
+    expect(out.size).toBe(2);
+    expect(out.get("a#1")).toStrictEqual({ key: "a#1", text: '{"verdicts":[]}' });
+    expect(out.get("b#1")).toStrictEqual({ key: "b#1", text: "", error: '{"code":500,"message":"Internal error"}' });
+  });
+
+  it("polls batches.get until the job reaches a terminal state", async () => {
+    const mock = batchMock({
+      states: ["JOB_STATE_PENDING", "JOB_STATE_RUNNING", "JOB_STATE_SUCCEEDED"],
+      responses: (src) => src.map((s: any) => ({ metadata: s.metadata, response: reply("{}") })),
+    });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const out = await submitJsonBatch([{ key: "k#1", prompt: "p" }], SCHEMA, { pollIntervalMs: 1 });
+    expect(mock.getCalls).toEqual([{ name: "batches/json-1" }, { name: "batches/json-1" }]);
+    expect([...out.values()]).toStrictEqual([{ key: "k#1", text: "{}" }]);
+  });
+
+  it("throws when the job ends in a state other than SUCCEEDED", async () => {
+    const mock = batchMock({ states: ["JOB_STATE_FAILED"], responses: () => [] });
+    __setGeminiClientForTesting(mock.client as any);
+
+    await expect(submitJsonBatch([{ key: "k#1", prompt: "p" }], SCHEMA, { pollIntervalMs: 1 })).rejects.toThrow(
+      "batch job batches/json-1 ended in JOB_STATE_FAILED",
+    );
+    expect(mock.getCalls).toEqual([]);
+  });
+});
+
+describe("generateJson", () => {
+  it("sends the prompt with the JSON schema and no tools, and returns the reply text", async () => {
     const calls: any[] = [];
     const mockClient = {
       models: {
-        generateContent: async (opts: any) => {
-          calls.push(opts);
-          callIdx++;
-          if (callIdx === 1) {
-            return {
-              text: JSON.stringify({ status: "UNSUPPORTED", supporting_passage: "", explanation: "not found" }),
-              candidates: [{ groundingMetadata: { groundingChunks: [] } }],
-            };
-          }
-          return {
-            text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "found it", explanation: "retry found" }),
-            candidates: [{
-              groundingMetadata: {
-                groundingChunks: [{ retrievedContext: { text: "chunk", title: "source.pdf" } }],
-              },
-            }],
-          };
+        generateContent: async (req: any) => {
+          calls.push(req);
+          return { candidates: [{ content: { parts: [{ text: '{"citations":' }, { text: "[]}" }] } }] };
         },
       },
     };
     __setGeminiClientForTesting(mockClient as any);
+    const schema = { type: "object", properties: { citations: { type: "array" } } };
 
-    const result = await queryCitationFileSearch({
-      storeName: "fileSearchStores/store-retry",
-      bibkeys: ["Hu2024-bm"],
-      prompt: "test prompt",
-      retryModel: RETRY_MODEL,
-    });
+    const text = await generateJson("triage these", schema, { model: "model-under-test" });
 
-    expect(calls.length).toBe(2);
-    expect(calls[0].model).toBe(DEFAULT_MODEL); // primary default
-    expect(calls[1].model).toBe(RETRY_MODEL); // retry model
-    expect(result.classification.status).toBe("SUPPORTED");
-    expect(result.classification.supporting_passage).toBe("found it");
-    expect(result.groundingChunks).toHaveLength(1);
-  });
-
-  it("uses responseJsonSchema in config", async () => {
-    const generateCalls: any[] = [];
-    const mockClient = {
-      models: {
-        generateContent: async (opts: any) => {
-          generateCalls.push(opts);
-          return {
-            text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "q", explanation: "e" }),
-            candidates: [{ groundingMetadata: { groundingChunks: [] } }],
-          };
-        },
+    expect(text).toBe('{"citations":[]}');
+    expect(calls).toStrictEqual([
+      {
+        model: "model-under-test",
+        contents: [{ role: "user", parts: [{ text: "triage these" }] }],
+        config: { responseMimeType: "application/json", responseJsonSchema: schema },
       },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    await queryCitationFileSearch({
-      storeName: "fileSearchStores/store-schema",
-      bibkeys: ["Hu2024-bm"],
-      prompt: "test",
-    });
-
-    expect(generateCalls.length).toBe(1);
-    const call = generateCalls[0];
-    expect(call.config.responseJsonSchema).toBeDefined();
-    expect(call.config.responseJsonSchema.properties.status).toBeDefined();
-    expect(call.config.responseJsonSchema.properties.supporting_passage).toBeDefined();
-    expect(call.config.responseJsonSchema.properties.explanation).toBeDefined();
-    expect(call.config.responseMimeType).toBe("application/json");
-  });
-
-  it("only sends text part (no fileData parts)", async () => {
-    const generateCalls: any[] = [];
-    const mockClient = {
-      models: {
-        generateContent: async (opts: any) => {
-          generateCalls.push(opts);
-          return {
-            text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "q", explanation: "e" }),
-            candidates: [{ groundingMetadata: { groundingChunks: [] } }],
-          };
-        },
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    await queryCitationFileSearch({
-      storeName: "fileSearchStores/store-text-only",
-      bibkeys: ["Hu2024-bm"],
-      prompt: "check this claim",
-    });
-
-    const call = generateCalls[0];
-    // Only one part: the text prompt (no fileData)
-    expect(call.contents[0].parts.length).toBe(1);
-    expect(call.contents[0].parts[0].text).toBe("check this claim");
-    expect(call.contents[0].parts[0].fileData).toBeUndefined();
+    ]);
   });
 });
-
-describe("submitBatchFileSearch", () => {
-  it("submits batch with fileSearch tool config per request", async () => {
-    const createCalls: any[] = [];
-    const mockClient = {
-      batches: {
-        create: async (opts: any) => {
-          createCalls.push(opts);
-          return {
-            name: "batches/test-123",
-            state: "JOB_STATE_SUCCEEDED",
-            dest: {
-              inlinedResponses: [
-                {
-                  metadata: { key: "q1" },
-                  response: {
-                    candidates: [{
-                      content: { parts: [{ text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "p1", explanation: "e1" }) }] },
-                      groundingMetadata: { groundingChunks: [] },
-                    }],
-                  },
-                },
-              ],
-            },
-          };
-        },
-        get: async () => ({ state: "JOB_STATE_SUCCEEDED" }),
-      },
-      models: { generateContent: async () => ({}) },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    await submitBatchFileSearch(
-      [{ key: "q1", bibkeys: ["Hu2024-bm"], prompt: "check claim" }],
-      { storeName: "fileSearchStores/store-1" },
-    );
-
-    expect(createCalls.length).toBe(1);
-    const src = createCalls[0].src;
-    expect(src.length).toBe(1);
-    expect(src[0].config.tools[0].fileSearch.fileSearchStoreNames).toEqual(["fileSearchStores/store-1"]);
-    expect(src[0].config.tools[0].fileSearch.metadataFilter).toBe('bibkey="Hu2024-bm"');
-    expect(src[0].contents[0].parts[0].text).toBe("check claim");
-  });
-
-  it("passes responseSchema (Type-enum form) and responseMimeType in per-request config", async () => {
-    const createCalls: any[] = [];
-    const mockClient = {
-      batches: {
-        create: async (opts: any) => {
-          createCalls.push(opts);
-          return {
-            name: "batches/test-schema",
-            state: "JOB_STATE_SUCCEEDED",
-            dest: {
-              inlinedResponses: [
-                {
-                  metadata: { key: "q1" },
-                  response: {
-                    candidates: [{
-                      content: { parts: [{ text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "p", explanation: "e" }) }] },
-                      groundingMetadata: { groundingChunks: [] },
-                    }],
-                  },
-                },
-              ],
-            },
-          };
-        },
-        get: async () => ({ state: "JOB_STATE_SUCCEEDED" }),
-      },
-      models: { generateContent: async () => ({}) },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    await submitBatchFileSearch(
-      [{ key: "q1", bibkeys: ["Hu2024-bm"], prompt: "check claim" }],
-      { storeName: "fileSearchStores/store-schema-check" },
-    );
-
-    expect(createCalls.length).toBe(1);
-    const src = createCalls[0].src;
-    expect(src.length).toBe(1);
-    // Schema enforcement must be on the per-request config (not just the top-level batch config)
-    // so Gemini enforces structured output on each individual request.
-    expect(src[0].config.responseMimeType).toBe("application/json");
-    // Batch + fileSearch requires responseSchema (Type-enum form), NOT responseJsonSchema.
-    // The Gemini backend silently ignores responseJsonSchema when fileSearch tool is active in
-    // batch context, returning arrays [{...}] instead of the required object shape.
-    expect(src[0].config.responseSchema).toBeDefined();
-    expect(src[0].config.responseSchema.type).toBe("OBJECT");
-    expect(src[0].config.responseSchema.properties.status).toBeDefined();
-    expect(src[0].config.responseSchema.properties.supporting_passage).toBeDefined();
-    expect(src[0].config.responseSchema.properties.explanation).toBeDefined();
-    expect(src[0].config.responseSchema.required).toContain("status");
-    expect(src[0].config.responseSchema.required).toContain("supporting_passage");
-    expect(src[0].config.responseSchema.required).toContain("explanation");
-    // Must NOT use responseJsonSchema — backend ignores it in batch+fileSearch context
-    expect(src[0].config.responseJsonSchema).toBeUndefined();
-  });
-
-  it("uses different metadataFilter per request", async () => {
-    const createCalls: any[] = [];
-    const mockClient = {
-      batches: {
-        create: async (opts: any) => {
-          createCalls.push(opts);
-          return {
-            name: "batches/test-456",
-            state: "JOB_STATE_SUCCEEDED",
-            dest: {
-              inlinedResponses: [
-                {
-                  metadata: { key: "q1" },
-                  response: {
-                    candidates: [{
-                      content: { parts: [{ text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "p1", explanation: "e1" }) }] },
-                      groundingMetadata: { groundingChunks: [] },
-                    }],
-                  },
-                },
-                {
-                  metadata: { key: "q2" },
-                  response: {
-                    candidates: [{
-                      content: { parts: [{ text: JSON.stringify({ status: "PARTIAL", supporting_passage: "p2", explanation: "e2" }) }] },
-                      groundingMetadata: { groundingChunks: [] },
-                    }],
-                  },
-                },
-              ],
-            },
-          };
-        },
-        get: async () => ({ state: "JOB_STATE_SUCCEEDED" }),
-      },
-      models: { generateContent: async () => ({}) },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    await submitBatchFileSearch(
-      [
-        { key: "q1", bibkeys: ["Hu2024-bm"], prompt: "claim 1" },
-        { key: "q2", bibkeys: ["Smith2020-ab", "Jones2021-cd"], prompt: "claim 2" },
-      ],
-      { storeName: "fileSearchStores/store-2" },
-    );
-
-    const src = createCalls[0].src;
-    expect(src[0].config.tools[0].fileSearch.metadataFilter).toBe('bibkey="Hu2024-bm"');
-    expect(src[1].config.tools[0].fileSearch.metadataFilter).toBe('bibkey="Smith2020-ab" OR bibkey="Jones2021-cd"');
-  });
-
-  it("parses successful batch responses into ClassifyResult", async () => {
-    const mockClient = {
-      batches: {
-        create: async () => ({
-          name: "batches/test-parse",
-          state: "JOB_STATE_SUCCEEDED",
-          dest: {
-            inlinedResponses: [
-              {
-                metadata: { key: "q1" },
-                response: {
-                  candidates: [{
-                    content: { parts: [{ text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "found it", explanation: "matches" }) }] },
-                    groundingMetadata: { groundingChunks: [] },
-                  }],
-                },
-              },
-              {
-                metadata: { key: "q2" },
-                response: {
-                  candidates: [{
-                    content: { parts: [{ text: JSON.stringify({ status: "UNSUPPORTED", supporting_passage: "", explanation: "not found" }) }] },
-                    groundingMetadata: { groundingChunks: [] },
-                  }],
-                },
-              },
-            ],
-          },
-        }),
-        get: async () => ({ state: "JOB_STATE_SUCCEEDED" }),
-      },
-      models: { generateContent: async () => ({}) },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const results = await submitBatchFileSearch(
-      [
-        { key: "q1", bibkeys: ["A"], prompt: "p1" },
-        { key: "q2", bibkeys: ["B"], prompt: "p2" },
-      ],
-      { storeName: "fileSearchStores/store-3" },
-    );
-
-    expect(results.length).toBe(2);
-    expect(results[0].key).toBe("q1");
-    expect(results[0].classification.status).toBe("SUPPORTED");
-    expect(results[0].classification.supporting_passage).toBe("found it");
-    expect(results[0].classification.explanation).toBe("matches");
-    expect(results[1].key).toBe("q2");
-    expect(results[1].classification.status).toBe("UNSUPPORTED");
-    expect(results[1].classification.explanation).toBe("not found");
-  });
-
-  it("extracts grounding chunks from batch responses", async () => {
-    const mockClient = {
-      batches: {
-        create: async () => ({
-          name: "batches/test-grounding",
-          state: "JOB_STATE_SUCCEEDED",
-          dest: {
-            inlinedResponses: [
-              {
-                metadata: { key: "q1" },
-                response: {
-                  candidates: [{
-                    content: { parts: [{ text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "p", explanation: "e" }) }] },
-                    groundingMetadata: {
-                      groundingChunks: [
-                        { retrievedContext: { text: "chunk1", title: "source1.pdf" } },
-                        { retrievedContext: { text: "chunk2", title: "source2.pdf" } },
-                      ],
-                    },
-                  }],
-                },
-              },
-            ],
-          },
-        }),
-        get: async () => ({ state: "JOB_STATE_SUCCEEDED" }),
-      },
-      models: { generateContent: async () => ({}) },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const results = await submitBatchFileSearch(
-      [{ key: "q1", bibkeys: ["A"], prompt: "p" }],
-      { storeName: "fileSearchStores/store-4" },
-    );
-
-    expect(results[0].groundingChunks).toBeDefined();
-    expect(results[0].groundingChunks).toHaveLength(2);
-    expect(results[0].groundingChunks![0]).toEqual({ retrievedContext: { text: "chunk1", title: "source1.pdf" } });
-  });
-
-  it("retries parse failures via concurrent queryCitationFileSearch", async () => {
-    const generateCalls: any[] = [];
-    const mockClient = {
-      batches: {
-        create: async () => ({
-          name: "batches/test-retry",
-          state: "JOB_STATE_SUCCEEDED",
-          dest: {
-            inlinedResponses: [
-              {
-                metadata: { key: "q1" },
-                response: {
-                  candidates: [{
-                    content: { parts: [{ text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "ok", explanation: "good" }) }] },
-                    groundingMetadata: { groundingChunks: [] },
-                  }],
-                },
-              },
-              {
-                metadata: { key: "q2" },
-                response: {
-                  candidates: [{
-                    content: { parts: [{ text: "not valid json at all {{" }] },
-                    groundingMetadata: { groundingChunks: [] },
-                  }],
-                },
-              },
-            ],
-          },
-        }),
-        get: async () => ({ state: "JOB_STATE_SUCCEEDED" }),
-      },
-      models: {
-        generateContent: async (opts: any) => {
-          generateCalls.push(opts);
-          return {
-            text: JSON.stringify({ status: "PARTIAL", supporting_passage: "retry-p", explanation: "retry-e" }),
-            candidates: [{ groundingMetadata: { groundingChunks: [{ retrievedContext: { text: "retry-chunk" } }] } }],
-          };
-        },
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const results = await submitBatchFileSearch(
-      [
-        { key: "q1", bibkeys: ["A"], prompt: "claim 1" },
-        { key: "q2", bibkeys: ["B", "C"], prompt: "claim 2" },
-      ],
-      { storeName: "fileSearchStores/store-5" },
-    );
-
-    // q1 should succeed from batch
-    expect(results[0].key).toBe("q1");
-    expect(results[0].classification.status).toBe("SUPPORTED");
-
-    // q2 should have been retried via queryCitationFileSearch
-    expect(generateCalls.length).toBe(1);
-    expect(results[1].key).toBe("q2");
-    expect(results[1].classification.status).toBe("PARTIAL");
-    expect(results[1].classification.supporting_passage).toBe("retry-p");
-  });
-
-  it("handles batch errors gracefully", async () => {
-    const mockClient = {
-      batches: {
-        create: async () => ({
-          name: "batches/test-errors",
-          state: "JOB_STATE_SUCCEEDED",
-          dest: {
-            inlinedResponses: [
-              {
-                metadata: { key: "q1" },
-                error: { code: 500, message: "Internal error" },
-              },
-            ],
-          },
-        }),
-        get: async () => ({ state: "JOB_STATE_SUCCEEDED" }),
-      },
-      models: { generateContent: async () => ({}) },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const results = await submitBatchFileSearch(
-      [{ key: "q1", bibkeys: ["A"], prompt: "p" }],
-      { storeName: "fileSearchStores/store-6" },
-    );
-
-    expect(results.length).toBe(1);
-    expect(results[0].key).toBe("q1");
-    expect(results[0].classification.status).toBe("ERROR");
-    expect(results[0].error).toBeDefined();
-  });
-
-  it("unwraps array responses [{...}] to object — defensive against batch schema non-enforcement", async () => {
-    // Regression: Gemini batch API ignores responseJsonSchema when fileSearch tool is active,
-    // returning [{status:"SUPPORTED",...}] instead of {status:"SUPPORTED",...}.
-    // parseClassification must unwrap the array so results are not all ERROR.
-    const mockClient = {
-      batches: {
-        create: async () => ({
-          name: "batches/test-array-unwrap",
-          state: "JOB_STATE_SUCCEEDED",
-          dest: {
-            inlinedResponses: [
-              {
-                metadata: { key: "q1" },
-                response: {
-                  candidates: [{
-                    content: {
-                      parts: [{ text: JSON.stringify([{ status: "SUPPORTED", supporting_passage: "found it", explanation: "matches" }]) }],
-                    },
-                    groundingMetadata: { groundingChunks: [] },
-                  }],
-                },
-              },
-            ],
-          },
-        }),
-        get: async () => ({ state: "JOB_STATE_SUCCEEDED" }),
-      },
-      models: { generateContent: async () => ({}) },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const results = await submitBatchFileSearch(
-      [{ key: "q1", bibkeys: ["A"], prompt: "p" }],
-      { storeName: "fileSearchStores/store-array-unwrap" },
-    );
-
-    expect(results.length).toBe(1);
-    expect(results[0].key).toBe("q1");
-    // Must not be ERROR — array was unwrapped correctly
-    expect(results[0].classification.status).toBe("SUPPORTED");
-    expect(results[0].classification.supporting_passage).toBe("found it");
-    expect(results[0].classification.explanation).toBe("matches");
-  });
-
-  it("retries UNSUPPORTED results with retryModel and overturns to SUPPORTED", async () => {
-    const generateCalls: any[] = [];
-    const mockClient = {
-      batches: {
-        create: async () => ({
-          name: "batches/test-unsupported-retry",
-          state: "JOB_STATE_SUCCEEDED",
-          dest: {
-            inlinedResponses: [
-              {
-                metadata: { key: "q1" },
-                response: {
-                  candidates: [{
-                    content: { parts: [{ text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "ok", explanation: "good" }) }] },
-                    groundingMetadata: { groundingChunks: [] },
-                  }],
-                },
-              },
-              {
-                metadata: { key: "q2" },
-                response: {
-                  candidates: [{
-                    content: { parts: [{ text: JSON.stringify({ status: "UNSUPPORTED", supporting_passage: "", explanation: "not found" }) }] },
-                    groundingMetadata: { groundingChunks: [] },
-                  }],
-                },
-              },
-              {
-                metadata: { key: "q3" },
-                response: {
-                  candidates: [{
-                    content: { parts: [{ text: JSON.stringify({ status: "UNSUPPORTED", supporting_passage: "", explanation: "also not found" }) }] },
-                    groundingMetadata: { groundingChunks: [] },
-                  }],
-                },
-              },
-            ],
-          },
-        }),
-        get: async () => ({ state: "JOB_STATE_SUCCEEDED" }),
-      },
-      models: {
-        generateContent: async (opts: any) => {
-          generateCalls.push(opts);
-          // Simulate: q2 gets overturned to SUPPORTED, q3 stays UNSUPPORTED
-          const prompt = opts.contents[0].parts[0].text;
-          if (prompt === "claim 2") {
-            return {
-              text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "retry found it", explanation: "retry ok" }),
-              candidates: [{ groundingMetadata: { groundingChunks: [{ retrievedContext: { text: "retry-chunk" } }] } }],
-            };
-          }
-          // q3: still UNSUPPORTED on retry
-          return {
-            text: JSON.stringify({ status: "UNSUPPORTED", supporting_passage: "", explanation: "still not found" }),
-            candidates: [{ groundingMetadata: { groundingChunks: [] } }],
-          };
-        },
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const results = await submitBatchFileSearch(
-      [
-        { key: "q1", bibkeys: ["A"], prompt: "claim 1" },
-        { key: "q2", bibkeys: ["B"], prompt: "claim 2" },
-        { key: "q3", bibkeys: ["C"], prompt: "claim 3" },
-      ],
-      { storeName: "fileSearchStores/store-retry-unsupported", retryModel: RETRY_MODEL },
-    );
-
-    // q1: SUPPORTED from batch (no retry needed)
-    expect(results[0].key).toBe("q1");
-    expect(results[0].classification.status).toBe("SUPPORTED");
-
-    // q2: UNSUPPORTED from batch -> retry overturned to SUPPORTED
-    expect(results[1].key).toBe("q2");
-    expect(results[1].classification.status).toBe("SUPPORTED");
-    expect(results[1].classification.supporting_passage).toBe("retry found it");
-    expect(results[1].groundingChunks).toHaveLength(1);
-
-    // q3: UNSUPPORTED from batch -> retry also UNSUPPORTED -> stays UNSUPPORTED
-    expect(results[2].key).toBe("q3");
-    expect(results[2].classification.status).toBe("UNSUPPORTED");
-
-    // Only 2 retry calls (for q2 and q3, not q1)
-    expect(generateCalls.length).toBe(2);
-    // Retry calls should use the retry model
-    expect(generateCalls[0].model).toBe(RETRY_MODEL);
-    expect(generateCalls[1].model).toBe(RETRY_MODEL);
-  });
-
-  it("does not retry UNSUPPORTED when retryModel is not set", async () => {
-    let generateCallCount = 0;
-    const mockClient = {
-      batches: {
-        create: async () => ({
-          name: "batches/test-no-retry",
-          state: "JOB_STATE_SUCCEEDED",
-          dest: {
-            inlinedResponses: [
-              {
-                metadata: { key: "q1" },
-                response: {
-                  candidates: [{
-                    content: { parts: [{ text: JSON.stringify({ status: "UNSUPPORTED", supporting_passage: "", explanation: "not found" }) }] },
-                    groundingMetadata: { groundingChunks: [] },
-                  }],
-                },
-              },
-            ],
-          },
-        }),
-        get: async () => ({ state: "JOB_STATE_SUCCEEDED" }),
-      },
-      models: {
-        generateContent: async () => {
-          generateCallCount++;
-          return {
-            text: JSON.stringify({ status: "SUPPORTED", supporting_passage: "found", explanation: "ok" }),
-            candidates: [{ groundingMetadata: { groundingChunks: [] } }],
-          };
-        },
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const results = await submitBatchFileSearch(
-      [{ key: "q1", bibkeys: ["A"], prompt: "claim" }],
-      { storeName: "fileSearchStores/store-no-retry" },
-      // NO retryModel
-    );
-
-    // Should stay UNSUPPORTED (no retry)
-    expect(results[0].classification.status).toBe("UNSUPPORTED");
-    // No generateContent calls (no retries)
-    expect(generateCallCount).toBe(0);
-  });
-});
-
-// Type-level checks: ensure exported types are usable
-const _storeState: StoreState = {
-  storeName: "fileSearchStores/x",
-  sourceHash: "abc",
-  importedBibkeys: ["k"],
-  createdAt: 0,
-};
-void _storeState;
 
 // Type-level checks: ensure exported types are usable
 const _status: Status = "SUPPORTED";
@@ -2279,412 +1142,9 @@ const _fileRef: FileRef = { name: "files/x", uri: "https://example.com/x", mimeT
 const _bibEntry: BibEntry = { bibkey: "k" };
 const _bibEntryFull: BibEntry = { bibkey: "k", filePath: "/p", title: "T", url: "https://example.com" };
 
-// FileSearchBatchRequest / FileSearchBatchResult type checks
-const _fsBatchReq: FileSearchBatchRequest = { key: "k", bibkeys: ["A"], prompt: "p" };
-const _fsBatchResult: FileSearchBatchResult = {
-  key: "k",
-  classification: { status: "SUPPORTED", supporting_passage: "p", explanation: "e" },
-  groundingChunks: [{ retrievedContext: { text: "chunk" } }],
-};
-
 // Suppress unused-variable warnings -- these are compile-time type checks
 void _status;
 void _classify;
 void _fileRef;
 void _bibEntry;
 void _bibEntryFull;
-void _fsBatchReq;
-void _fsBatchResult;
-
-// ---------------------------------------------------------------------------
-// Per-file (surgical) store invalidation
-// ---------------------------------------------------------------------------
-
-interface MockCalls {
-  create: any[];
-  deleteStore: any[];
-  deleteDoc: any[];
-  upload: any[];
-  list: any[];
-}
-
-/** Build a mock @google/genai client whose store holds `docs`, paginated at
- *  `pageSize`. Uploads append to the store so delete-then-import is observable. */
-function makeStoreMock(
-  docs: Array<{ name: string; bibkey: string }>,
-  opts?: { pageSize?: number; uploadFails?: string[]; listThrows?: boolean; deleteDocThrows?: boolean },
-) {
-  const pageSize = opts?.pageSize ?? 20;
-  const calls: MockCalls = { create: [], deleteStore: [], deleteDoc: [], upload: [], list: [] };
-  const live = [...docs];
-
-  const client = {
-    fileSearchStores: {
-      create: async (o: any) => { calls.create.push(o); return { name: "fileSearchStores/rebuilt-999" }; },
-      delete: async (o: any) => { calls.deleteStore.push(o); },
-      uploadToFileSearchStore: async (o: any) => {
-        calls.upload.push(o);
-        const bibkey = o.config?.displayName;
-        if (opts?.uploadFails?.includes(bibkey)) throw new Error(`upload refused for ${bibkey}`);
-        live.push({ name: `fileSearchStores/s/documents/new-${bibkey}`, bibkey });
-        return { done: true };
-      },
-      documents: {
-        list: async (o: any) => {
-          calls.list.push(o);
-          if (opts?.listThrows) throw new Error("PERMISSION_DENIED listing documents");
-          const snapshot = [...live].map((d) => ({
-            name: d.name,
-            displayName: "d98ctytgehwv", // store-assigned random id, never the bibkey
-            customMetadata: [{ key: "bibkey", stringValue: d.bibkey }],
-          }));
-          let idx = 0;
-          const pager: any = {
-            page: snapshot.slice(0, pageSize),
-            hasNextPage: () => (idx + 1) * pageSize < snapshot.length,
-            nextPage: async () => { idx++; return snapshot.slice(idx * pageSize, (idx + 1) * pageSize); },
-          };
-          return pager;
-        },
-        delete: async (o: any) => {
-          calls.deleteDoc.push(o);
-          if (opts?.deleteDocThrows) throw new Error("FAILED_PRECONDITION deleting document");
-          const i = live.findIndex((d) => d.name === o.name);
-          if (i >= 0) live.splice(i, 1);
-        },
-      },
-    },
-    operations: { get: async (o: any) => ({ ...o.operation, done: true }) },
-  };
-  return { client, calls, live };
-}
-
-describe("per-file store invalidation", () => {
-  let tmpDir = "";
-  beforeEach(() => { tmpDir = mkTmp("cite-check-surgical-test-"); });
-  let statePath = "";
-
-  /** Write three real source files and return the bibMap over them. */
-  async function fixture(contents?: Record<string, string>) {
-    const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
-    rmSync(tmpDir, { recursive: true, force: true });
-    mkdirSync(tmpDir, { recursive: true });
-    statePath = join(tmpDir, ".cite-check-store.json");
-    const bibMap = new Map<string, BibEntry>();
-    const bodies = contents ?? { Alpha: "alpha v1", Beta: "beta v1", Gamma: "gamma v1" };
-    for (const [key, body] of Object.entries(bodies)) {
-      const p = join(tmpDir, `${key}.pdf`);
-      writeFileSync(p, `%PDF-1.4 ${body}\n`);
-      bibMap.set(key, { bibkey: key, filePath: p, fileRelPath: `${key}.pdf`, author: key, year: "2024" });
-    }
-    return bibMap;
-  }
-
-  /** Seed state as if a prior run imported exactly `keys`. */
-  function seedState(bibMap: Map<string, BibEntry>, keys: string[], storeName = "fileSearchStores/live-1") {
-    saveStoreState(statePath, {
-      storeName,
-      sourceHash: computeSourceHash(bibMap, keys),
-      importedBibkeys: keys,
-      createdAt: Date.now() - 60_000,
-      keyHashes: computeKeyHashes(bibMap, keys),
-    });
-  }
-
-  const seededDocs = (keys: string[]) =>
-    keys.map((k) => ({ name: `fileSearchStores/live-1/documents/doc-${k}`, bibkey: k }));
-
-  it("diffKeyHashes classifies unchanged / changed / added / removed", () => {
-    const diff = diffKeyHashes(
-      { A: "h1", B: "h2", C: "h3" },
-      { A: "h1", B: "CHANGED", D: "h4" },
-    );
-    expect(diff.unchanged).toEqual(["A"]);
-    expect(diff.changed).toEqual(["B"]);
-    expect(diff.added).toEqual(["D"]);
-    expect(diff.removed).toEqual(["C"]);
-  });
-
-  it("one source changes at the same path: only that key is deleted and re-imported", async () => {
-    const { writeFileSync } = await import("node:fs");
-    const bibMap = await fixture();
-    const keys = ["Alpha", "Beta", "Gamma"];
-    seedState(bibMap, keys);
-
-    // Preprint swapped for the published version — same path, same bibkey.
-    writeFileSync(join(tmpDir, "Beta.pdf"), "%PDF-1.4 beta PUBLISHED VERSION\n");
-
-    const { client, calls } = makeStoreMock(seededDocs(keys));
-    __setGeminiClientForTesting(client as any);
-
-    const result = await syncStore({ statePath, bibMap, citedBibkeys: keys, bibDirs: [tmpDir], _pollIntervalMs: 1 });
-
-    expect(result.mode).toBe("surgical");
-    expect(result.storeName).toBe("fileSearchStores/live-1");
-    expect(result.deletedKeys).toEqual(["Beta"]);
-    expect(result.importedKeys).toEqual(["Beta"]);
-
-    // Exactly one delete, for Beta's document — Alpha and Gamma untouched.
-    expect(calls.deleteDoc.length).toBe(1);
-    expect(calls.deleteDoc[0].name).toBe("fileSearchStores/live-1/documents/doc-Beta");
-    // Exactly one import, for Beta.
-    expect(calls.upload.length).toBe(1);
-    expect(calls.upload[0].config.displayName).toBe("Beta");
-    expect(calls.upload[0].fileSearchStoreName).toBe("fileSearchStores/live-1");
-    // The store itself was never recreated.
-    expect(calls.create.length).toBe(0);
-    expect(calls.deleteStore.length).toBe(0);
-
-    expect(result.importedBibkeys.sort()).toEqual(["Alpha", "Beta", "Gamma"]);
-    const saved = loadStoreState(statePath)!;
-    expect(saved.keyHashes!.Beta).toBe(computeKeyHashes(bibMap, ["Beta"]).Beta);
-    expect(saved.storeName).toBe("fileSearchStores/live-1");
-  });
-
-  it("a key added is imported and nothing is deleted", async () => {
-    const bibMap = await fixture();
-    seedState(bibMap, ["Alpha", "Beta"]);
-
-    const { client, calls } = makeStoreMock(seededDocs(["Alpha", "Beta"]));
-    __setGeminiClientForTesting(client as any);
-
-    const result = await syncStore({
-      statePath, bibMap, citedBibkeys: ["Alpha", "Beta", "Gamma"], bibDirs: [tmpDir], _pollIntervalMs: 1,
-    });
-
-    expect(result.mode).toBe("surgical");
-    expect(result.deletedKeys).toEqual([]);
-    expect(result.importedKeys).toEqual(["Gamma"]);
-    expect(calls.deleteDoc.length).toBe(0);
-    expect(calls.list.length).toBe(0); // no lookup needed when nothing is deleted
-    expect(calls.upload.length).toBe(1);
-    expect(calls.upload[0].config.displayName).toBe("Gamma");
-    expect(result.importedBibkeys.sort()).toEqual(["Alpha", "Beta", "Gamma"]);
-  });
-
-  it("a key removed has its document deleted and nothing is imported", async () => {
-    const bibMap = await fixture();
-    const keys = ["Alpha", "Beta", "Gamma"];
-    seedState(bibMap, keys);
-
-    const { client, calls } = makeStoreMock(seededDocs(keys));
-    __setGeminiClientForTesting(client as any);
-
-    const result = await syncStore({
-      statePath, bibMap, citedBibkeys: ["Alpha", "Beta"], bibDirs: [tmpDir], _pollIntervalMs: 1,
-    });
-
-    expect(result.mode).toBe("surgical");
-    expect(result.deletedKeys).toEqual(["Gamma"]);
-    expect(result.importedKeys).toEqual([]);
-    expect(calls.deleteDoc.length).toBe(1);
-    expect(calls.deleteDoc[0].name).toBe("fileSearchStores/live-1/documents/doc-Gamma");
-    expect(calls.upload.length).toBe(0);
-    expect(result.importedBibkeys.sort()).toEqual(["Alpha", "Beta"]);
-    expect(loadStoreState(statePath)!.keyHashes!.Gamma).toBeUndefined();
-  });
-
-  it("nothing changed: no delete, no import, no list", async () => {
-    const bibMap = await fixture();
-    const keys = ["Alpha", "Beta", "Gamma"];
-    seedState(bibMap, keys);
-
-    const { client, calls } = makeStoreMock(seededDocs(keys));
-    __setGeminiClientForTesting(client as any);
-
-    const result = await syncStore({ statePath, bibMap, citedBibkeys: keys, bibDirs: [tmpDir], _pollIntervalMs: 1 });
-
-    expect(result.mode).toBe("reuse");
-    expect(result.isNew).toBe(false);
-    expect(calls.deleteDoc.length).toBe(0);
-    expect(calls.upload.length).toBe(0);
-    expect(calls.list.length).toBe(0);
-    expect(calls.create.length).toBe(0);
-    expect(calls.deleteStore.length).toBe(0);
-    expect(result.importedBibkeys).toEqual(keys);
-  });
-
-  it("old-shape state (no per-key map) forces one full rebuild and is rewritten in the new shape", async () => {
-    const bibMap = await fixture();
-    const keys = ["Alpha", "Beta", "Gamma"];
-    // Exactly what the pre-surgical code wrote: no keyHashes field.
-    saveStoreState(statePath, {
-      storeName: "fileSearchStores/old-shape-1",
-      sourceHash: computeSourceHash(bibMap, keys),
-      importedBibkeys: keys,
-      createdAt: Date.now() - 60_000,
-    });
-    expect(loadStoreState(statePath)!.keyHashes).toBeUndefined();
-
-    const { client, calls } = makeStoreMock(seededDocs(keys));
-    __setGeminiClientForTesting(client as any);
-
-    const result = await syncStore({ statePath, bibMap, citedBibkeys: keys, bibDirs: [tmpDir], _pollIntervalMs: 1 });
-
-    expect(result.mode).toBe("rebuild");
-    expect(result.isNew).toBe(true);
-    expect(result.reason).toContain("per-key hashes");
-    expect(calls.deleteStore[0].name).toBe("fileSearchStores/old-shape-1");
-    expect(calls.create.length).toBe(1);
-    expect(calls.upload.length).toBe(3); // everything re-imported
-
-    const saved = loadStoreState(statePath)!;
-    expect(saved.storeName).toBe("fileSearchStores/rebuilt-999");
-    expect(saved.keyHashes).toBeDefined();
-    expect(Object.keys(saved.keyHashes!).sort()).toEqual(keys);
-
-    // A second run over the same sources now reuses — the migration is one-time.
-    const second = makeStoreMock(seededDocs(keys));
-    __setGeminiClientForTesting(second.client as any);
-    const again = await syncStore({ statePath, bibMap, citedBibkeys: keys, bibDirs: [tmpDir], _pollIntervalMs: 1 });
-    expect(again.mode).toBe("reuse");
-  });
-
-  it("document lookup that cannot find an expected key falls back to a full rebuild, loudly", async () => {
-    const { writeFileSync } = await import("node:fs");
-    const bibMap = await fixture();
-    const keys = ["Alpha", "Beta", "Gamma"];
-    seedState(bibMap, keys);
-    writeFileSync(join(tmpDir, "Beta.pdf"), "%PDF-1.4 beta v2\n");
-
-    // The store has Alpha and Gamma, but Beta's document is gone — state and
-    // store disagree, so the store cannot be reasoned about.
-    const { client, calls } = makeStoreMock(seededDocs(["Alpha", "Gamma"]));
-    __setGeminiClientForTesting(client as any);
-
-    const logged: string[] = [];
-    const origWrite = process.stderr.write.bind(process.stderr);
-    (process.stderr as any).write = (chunk: any) => { logged.push(String(chunk)); return true; };
-    let result;
-    try {
-      result = await syncStore({ statePath, bibMap, citedBibkeys: keys, bibDirs: [tmpDir], _pollIntervalMs: 1 });
-    } finally {
-      (process.stderr as any).write = origWrite;
-    }
-
-    expect(result!.mode).toBe("rebuild");
-    expect(result!.reason).toContain("Beta");
-    expect(calls.deleteDoc.length).toBe(0); // never partially mutate before falling back
-    expect(calls.deleteStore[0].name).toBe("fileSearchStores/live-1");
-    expect(calls.create.length).toBe(1);
-    expect(calls.upload.length).toBe(3);
-
-    const loud = logged.join("");
-    expect(loud).toContain("FULL REBUILD");
-    expect(loud).toContain("Beta");
-  });
-
-  it("a failed document delete falls back to a full rebuild", async () => {
-    const { writeFileSync } = await import("node:fs");
-    const bibMap = await fixture();
-    const keys = ["Alpha", "Beta", "Gamma"];
-    seedState(bibMap, keys);
-    writeFileSync(join(tmpDir, "Beta.pdf"), "%PDF-1.4 beta v2\n");
-
-    const { client, calls } = makeStoreMock(seededDocs(keys), { deleteDocThrows: true });
-    __setGeminiClientForTesting(client as any);
-
-    const result = await syncStore({ statePath, bibMap, citedBibkeys: keys, bibDirs: [tmpDir], _pollIntervalMs: 1 });
-
-    expect(result.mode).toBe("rebuild");
-    expect(result.reason).toContain("delete failed");
-    expect(calls.create.length).toBe(1);
-  });
-
-  it("documents.list paginated across multiple pages: all pages are searched", async () => {
-    const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
-    rmSync(tmpDir, { recursive: true, force: true });
-    mkdirSync(tmpDir, { recursive: true });
-    statePath = join(tmpDir, ".cite-check-store.json");
-
-    // 25 sources, pageSize 10 -> three pages. The target sits on the last page.
-    const keys: string[] = [];
-    const bibMap = new Map<string, BibEntry>();
-    for (let i = 0; i < 25; i++) {
-      const key = `Src${String(i).padStart(2, "0")}`;
-      const p = join(tmpDir, `${key}.pdf`);
-      writeFileSync(p, `%PDF-1.4 ${key} v1\n`);
-      bibMap.set(key, { bibkey: key, filePath: p, fileRelPath: `${key}.pdf` });
-      keys.push(key);
-    }
-    seedState(bibMap, keys);
-    writeFileSync(join(tmpDir, "Src24.pdf"), "%PDF-1.4 Src24 v2\n");
-
-    const { client, calls } = makeStoreMock(seededDocs(keys), { pageSize: 10 });
-    __setGeminiClientForTesting(client as any);
-
-    const result = await syncStore({ statePath, bibMap, citedBibkeys: keys, bibDirs: [tmpDir], _pollIntervalMs: 1 });
-
-    // Found on page 3 — a single-page read would have forced a rebuild.
-    expect(result.mode).toBe("surgical");
-    expect(result.deletedKeys).toEqual(["Src24"]);
-    expect(calls.deleteDoc[0].name).toBe("fileSearchStores/live-1/documents/doc-Src24");
-    expect(calls.upload.length).toBe(1);
-  });
-
-  it("listStoreDocuments reads every page and keys documents by customMetadata bibkey", async () => {
-    const keys = Array.from({ length: 23 }, (_, i) => `K${i}`);
-    const { client } = makeStoreMock(seededDocs(keys), { pageSize: 10 });
-    __setGeminiClientForTesting(client as any);
-
-    const docs = await listStoreDocuments("fileSearchStores/live-1");
-
-    expect(docs.length).toBe(23);
-    expect(docs.map((d) => d.bibkey)).toEqual(keys);
-    // displayName is the store's random id, so identity must not come from it
-    expect(docs.every((d) => d.bibkey !== "d98ctytgehwv")).toBe(true);
-  });
-
-  it("a delete that succeeds followed by a failed import leaves the key OUT of importedBibkeys", async () => {
-    const { writeFileSync } = await import("node:fs");
-    const bibMap = await fixture();
-    const keys = ["Alpha", "Beta", "Gamma"];
-    seedState(bibMap, keys);
-    writeFileSync(join(tmpDir, "Beta.pdf"), "%PDF-1.4 beta v2\n");
-
-    const { client, calls } = makeStoreMock(seededDocs(keys), { uploadFails: ["Beta"] });
-    __setGeminiClientForTesting(client as any);
-
-    const result = await syncStore({ statePath, bibMap, citedBibkeys: keys, bibDirs: [tmpDir], _pollIntervalMs: 1 });
-
-    expect(result.mode).toBe("surgical");
-    expect(calls.deleteDoc.length).toBe(1);
-    expect(result.importedKeys).toEqual([]);
-    // Beta is absent -> reported NOT_IN_STORE rather than verified against stale bytes
-    expect(result.importedBibkeys.sort()).toEqual(["Alpha", "Gamma"]);
-    expect(loadStoreState(statePath)!.importedBibkeys.sort()).toEqual(["Alpha", "Gamma"]);
-  });
-
-  it("no prior state on disk rebuilds from scratch", async () => {
-    const bibMap = await fixture();
-    const { client, calls } = makeStoreMock([]);
-    __setGeminiClientForTesting(client as any);
-
-    const result = await syncStore({
-      statePath, bibMap, citedBibkeys: ["Alpha", "Beta", "Gamma"], bibDirs: [tmpDir], _pollIntervalMs: 1,
-    });
-
-    expect(result.mode).toBe("rebuild");
-    expect(result.reason).toContain("no prior store state");
-    expect(calls.deleteStore.length).toBe(0); // nothing to delete
-    expect(calls.create.length).toBe(1);
-    expect(calls.upload.length).toBe(3);
-  });
-
-  it("documents.list failing falls back to a full rebuild", async () => {
-    const { writeFileSync } = await import("node:fs");
-    const bibMap = await fixture();
-    const keys = ["Alpha", "Beta", "Gamma"];
-    seedState(bibMap, keys);
-    writeFileSync(join(tmpDir, "Beta.pdf"), "%PDF-1.4 beta v2\n");
-
-    const { client, calls } = makeStoreMock(seededDocs(keys), { listThrows: true });
-    __setGeminiClientForTesting(client as any);
-
-    const result = await syncStore({ statePath, bibMap, citedBibkeys: keys, bibDirs: [tmpDir], _pollIntervalMs: 1 });
-
-    expect(result.mode).toBe("rebuild");
-    expect(result.reason).toContain("documents.list failed");
-    expect(calls.create.length).toBe(1);
-  });
-});

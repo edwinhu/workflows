@@ -1,29 +1,27 @@
 /**
- * Gemini Files API wrapper for cite-check.
+ * Gemini wrapper for cite-check (Google AI Studio, GOOGLE_API_KEY).
  *
- * Uses Google AI Studio (GOOGLE_API_KEY) for citation verification.
- * Uploads PDFs via the Files API and passes file references inline
- * in generateContent calls so Gemini sees the full document.
+ * The check path sends JSON-schema requests whose prompts carry the source text
+ * inline: generateJson for one request, submitJsonBatch for a Batch API job.
+ * Ask mode uploads a PDF through the Files API and queries it with queryCitation.
  */
 
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import { readFileSync, statSync, writeFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { createHash } from "node:crypto";
-import type { GroundingChunk } from "./grounding.js";
 import { resolveModel } from "../../scripts/lib/gemini-models.ts";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
+/** Ask mode's classification (queryCitation). The check path's statuses live in cite-check.ts. */
 export type Status =
   | "SUPPORTED"
   | "PARTIAL"
   | "UNSUPPORTED"
-  | "NOT_IN_STORE"
   | "ERROR";
 
 export interface ClassifyResult {
@@ -40,6 +38,7 @@ export interface BibEntry {
   title?: string;
   url?: string;
   author?: string;         // first author surname
+  authorField?: string;    // the whole author field, which `Author, supra` is matched against
   year?: string;
 }
 
@@ -130,569 +129,6 @@ export function updateManifest(
     }
   }
   return updated;
-}
-
-// ---------------------------------------------------------------------------
-// File Search Store CRUD (replaces manifest/TTL system)
-// ---------------------------------------------------------------------------
-
-/** On-disk store state file (replaces Manifest). */
-export interface StoreState {
-  storeName: string;       // e.g. "fileSearchStores/abc-123"
-  sourceHash: string;      // SHA-256 of sorted bibkeys + file paths + file content hashes
-  importedBibkeys: string[]; // bibkeys successfully imported
-  createdAt: number;       // epoch ms
-  /** bibkey -> per-key content hash. Absent on state written before per-file
-   *  invalidation shipped; that absence forces one full rebuild. */
-  keyHashes?: Record<string, string>;
-}
-
-/** SHA-256 of a file's bytes, or a sentinel when the file is absent or unreadable.
- * A source can legitimately be missing — coverage is reported separately — so this
- * never throws; it returns a deterministic marker instead. */
-export function computeFileContentHash(filePath: string): string {
-  if (!filePath) return "<none>";
-  try {
-    return createHash("sha256").update(readFileSync(filePath)).digest("hex");
-  } catch {
-    return "<missing>";
-  }
-}
-
-/** Compute a hash of the cited sources for store invalidation.
- * Hash includes sorted bibkeys, their file paths, and a content hash of each file.
- * Content — not mtime or size — is the invalidation key: mtime false-positives on a
- * fresh copy or checkout, and a same-size replacement slips past a size check. */
-export function computeSourceHash(bibMap: Map<string, BibEntry>, citedBibkeys: string[]): string {
-  const sorted = [...citedBibkeys].sort();
-  const perKey = computeKeyHashes(bibMap, citedBibkeys);
-  const parts = sorted.map((bibkey) => perKey[bibkey]);
-  return createHash("sha256").update(parts.join("\n")).digest("hex");
-}
-
-/** Per-bibkey content hash for each cited source.
- * The whole-store `sourceHash` is a hash over exactly these strings, so the two
- * can never disagree about whether a source changed. */
-export function computeKeyHashes(
-  bibMap: Map<string, BibEntry>,
-  citedBibkeys: string[],
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const bibkey of new Set(citedBibkeys)) {
-    const filePath = bibMap.get(bibkey)?.filePath ?? "";
-    out[bibkey] = `${bibkey}:${filePath}:${computeFileContentHash(filePath)}`;
-  }
-  return out;
-}
-
-/** Classification of each bibkey against the previously recorded per-key hashes. */
-export interface KeyDiff {
-  unchanged: string[];
-  changed: string[];
-  added: string[];
-  removed: string[];
-}
-
-/** Compare current per-key hashes against the stored ones. */
-export function diffKeyHashes(
-  previous: Record<string, string>,
-  current: Record<string, string>,
-): KeyDiff {
-  const diff: KeyDiff = { unchanged: [], changed: [], added: [], removed: [] };
-  for (const key of Object.keys(current).sort()) {
-    if (!(key in previous)) diff.added.push(key);
-    else if (previous[key] !== current[key]) diff.changed.push(key);
-    else diff.unchanged.push(key);
-  }
-  for (const key of Object.keys(previous).sort()) {
-    if (!(key in current)) diff.removed.push(key);
-  }
-  return diff;
-}
-
-/** Load store state from disk. Returns null if missing or invalid. */
-export function loadStoreState(path: string): StoreState | null {
-  try {
-    const raw = readFileSync(path, "utf-8");
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.storeName === "string" && typeof parsed.sourceHash === "string") {
-      return parsed as StoreState;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/** Save store state to disk. */
-export function saveStoreState(path: string, state: StoreState): void {
-  writeFileSync(path, JSON.stringify(state, null, 2) + "\n", "utf-8");
-}
-
-/**
- * Create a new file search store or reuse an existing one if sources haven't changed.
- *
- * - If existing state matches current hash → reuse (no API calls)
- * - If existing state has different hash → delete old store, create new
- * - If no state → create new store
- */
-export async function createOrReuseStore(opts: {
-  statePath: string;
-  bibMap: Map<string, BibEntry>;
-  citedBibkeys: string[];
-  debug?: boolean;
-}): Promise<{ storeName: string; isNew: boolean }> {
-  const { statePath, bibMap, citedBibkeys, debug } = opts;
-  const currentHash = computeSourceHash(bibMap, citedBibkeys);
-  const existing = loadStoreState(statePath);
-
-  // Reuse if hash matches
-  if (existing && existing.sourceHash === currentHash) {
-    if (debug) {
-      process.stderr.write(`[store] reusing existing store: ${existing.storeName}\n`);
-    }
-    return { storeName: existing.storeName, isNew: false };
-  }
-
-  // Delete old store if hash differs
-  if (existing) {
-    if (debug) {
-      process.stderr.write(`[store] hash changed, deleting old store: ${existing.storeName}\n`);
-    }
-    await deleteStore(existing.storeName);
-  }
-
-  // Create new store
-  const client = getClient() as unknown as FileSearchClient;
-  const store = await client.fileSearchStores.create({
-    config: { displayName: `cite-check-${Date.now()}` },
-  });
-
-  const storeName = store.name;
-  if (debug) {
-    process.stderr.write(`[store] created new store: ${storeName}\n`);
-  }
-
-  // Save state
-  const newState: StoreState = {
-    storeName,
-    sourceHash: currentHash,
-    importedBibkeys: [],
-    createdAt: Date.now(),
-    keyHashes: computeKeyHashes(bibMap, citedBibkeys),
-  };
-  saveStoreState(statePath, newState);
-
-  return { storeName, isNew: true };
-}
-
-/** A document as it exists in a File Search Store, keyed by its bibkey metadata. */
-export interface StoreDocument {
-  name: string;     // e.g. "fileSearchStores/abc/documents/xyz"
-  bibkey: string;   // from customMetadata; "" when the document carries none
-}
-
-/** Internal type for the fileSearchStores API surface (create/delete/upload). */
-interface FileSearchClient {
-  fileSearchStores: {
-    create: (opts: Record<string, unknown>) => Promise<{ name: string }>;
-    delete: (opts: Record<string, unknown>) => Promise<void>;
-    uploadToFileSearchStore: (opts: Record<string, unknown>) => Promise<{ done?: boolean; name?: string; [k: string]: unknown }>;
-    documents: {
-      list: (opts: Record<string, unknown>) => Promise<DocumentPager>;
-      get?: (opts: Record<string, unknown>) => Promise<unknown>;
-      delete: (opts: Record<string, unknown>) => Promise<void>;
-    };
-  };
-  operations: {
-    get: (opts: { operation: unknown; config?: unknown }) => Promise<{ done?: boolean; name?: string; [k: string]: unknown }>;
-  };
-}
-
-/** The SDK Pager surface we rely on. The async iterator stops after page 1, so
- *  pagination goes through hasNextPage()/nextPage() instead. */
-interface DocumentPager {
-  page: Array<Record<string, unknown>>;
-  hasNextPage: () => boolean;
-  nextPage: () => Promise<Array<Record<string, unknown>>>;
-}
-
-/**
- * List every document in a store, across all pages.
- *
- * Identity comes from `customMetadata.bibkey`, never `displayName` — the store
- * assigns a random id as displayName after import.
- */
-export async function listStoreDocuments(storeName: string): Promise<StoreDocument[]> {
-  const client = getClient() as unknown as FileSearchClient;
-  const pager = await client.fileSearchStores.documents.list({
-    parent: storeName,
-    config: { pageSize: 20 },
-  });
-
-  const docs: StoreDocument[] = [];
-  let page = pager.page;
-  while (true) {
-    for (const doc of page ?? []) {
-      const meta = doc.customMetadata as Array<Record<string, unknown>> | undefined;
-      const bibkey = meta?.find((m) => m.key === "bibkey")?.stringValue as string | undefined;
-      docs.push({ name: (doc.name as string) ?? "", bibkey: bibkey ?? "" });
-    }
-    if (!pager.hasNextPage()) break;
-    page = await pager.nextPage();
-  }
-  return docs;
-}
-
-/**
- * Delete a file search store. Swallows errors (store may already be gone).
- */
-export async function deleteStore(storeName: string): Promise<void> {
-  try {
-    const client = getClient() as unknown as FileSearchClient;
-    await client.fileSearchStores.delete({
-      name: storeName,
-      config: { force: true },
-    });
-  } catch {
-    // Swallow — store may already be deleted
-  }
-}
-
-// ---------------------------------------------------------------------------
-// File Search Store: import files
-// ---------------------------------------------------------------------------
-
-
-/**
- * Import files into a File Search Store with custom bibkey metadata.
- * Resolves file paths using existing cross-directory logic and ensures
- * Google Drive files are local before uploading.
- */
-export async function importToStore(opts: {
-  storeName: string;
-  bibMap: Map<string, BibEntry>;
-  citedBibkeys: string[];
-  alreadyImported?: string[];
-  bibDirs?: string[];
-  resolvedPaths?: Map<string, string>;
-  debug?: boolean;
-  _pollIntervalMs?: number;
-}): Promise<{ imported: number; skipped: number; missing: number; importedBibkeys: string[] }> {
-  const { storeName, bibMap, citedBibkeys, debug, _pollIntervalMs = 3000 } = opts;
-  const alreadyImported = new Set(opts.alreadyImported ?? []);
-  const dirs = opts.bibDirs ?? [];
-
-  let imported = 0;
-  let skipped = 0;
-  let missing = 0;
-  const successfulBibkeys: string[] = [];
-
-  // 1. Filter out already-imported bibkeys
-  const toProcess: string[] = [];
-  for (const bibkey of citedBibkeys) {
-    if (alreadyImported.has(bibkey)) {
-      skipped++;
-      successfulBibkeys.push(bibkey);
-    } else {
-      toProcess.push(bibkey);
-    }
-  }
-
-  // 2. Resolve file paths (skip if caller already resolved)
-  const toResolve: Array<{ bibkey: string; resolvedPath: string }> = [];
-  for (const bibkey of toProcess) {
-    const preResolved = opts.resolvedPaths?.get(bibkey);
-    if (preResolved) {
-      toResolve.push({ bibkey, resolvedPath: preResolved });
-      continue;
-    }
-    const entry = bibMap.get(bibkey);
-    if (!entry) {
-      missing++;
-      continue;
-    }
-    const resolved = resolveFileAcrossDirs(entry, dirs, debug);
-    if (!resolved) {
-      missing++;
-      continue;
-    }
-    toResolve.push({ bibkey, resolvedPath: resolved });
-  }
-
-  // 3. Ensure Google Drive files are local
-  const localPaths = ensureLocalBatch(toResolve, debug);
-
-  // 4. Upload files to the store with bounded concurrency and timeout
-  const client = getClient() as unknown as FileSearchClient;
-  const UPLOAD_CONCURRENCY = 5;
-  const UPLOAD_TIMEOUT_MS = 300_000;
-
-  for (let i = 0; i < toResolve.length; i += UPLOAD_CONCURRENCY) {
-    const chunk = toResolve.slice(i, i + UPLOAD_CONCURRENCY);
-    await Promise.all(chunk.map(async ({ bibkey }) => {
-      const localPath = localPaths.get(bibkey);
-      if (!localPath) {
-        missing++;
-        return;
-      }
-
-      try {
-        const entry = bibMap.get(bibkey)!;
-        const ext = localPath.split(".").pop()?.toLowerCase();
-        const mimeType = ext === "md" ? "text/markdown" : "application/pdf";
-
-        let operation = await client.fileSearchStores.uploadToFileSearchStore({
-          fileSearchStoreName: storeName,
-          file: localPath,
-          config: {
-            displayName: bibkey,
-            mimeType,
-            customMetadata: [
-              { key: "bibkey", stringValue: bibkey },
-              { key: "author", stringValue: entry.author ?? "" },
-              { key: "year", numericValue: entry.year ? parseInt(entry.year) : 0 },
-            ],
-          },
-        });
-
-        // 5. Wait for operation to complete (with timeout)
-        const start = Date.now();
-        while (!operation.done) {
-          if (Date.now() - start > UPLOAD_TIMEOUT_MS) {
-            throw new Error(`Import stuck for ${bibkey} after ${UPLOAD_TIMEOUT_MS / 1000}s`);
-          }
-          await new Promise(r => setTimeout(r, _pollIntervalMs));
-          operation = await client.operations.get({ operation });
-        }
-
-        imported++;
-        successfulBibkeys.push(bibkey);
-
-        if (debug) {
-          process.stderr.write(`[store] imported ${bibkey}\n`);
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`[store] WARNING: import failed for ${bibkey}: ${msg}\n`);
-        missing++;
-      }
-    }));
-  }
-
-  return { imported, skipped, missing, importedBibkeys: successfulBibkeys };
-}
-
-// ---------------------------------------------------------------------------
-// Per-file (surgical) store invalidation
-// ---------------------------------------------------------------------------
-
-/** Which path a sync run took, and what it did. */
-export interface SyncStoreResult {
-  storeName: string;
-  /** true when the store was created fresh this run (rebuild path). */
-  isNew: boolean;
-  mode: "reuse" | "surgical" | "rebuild";
-  /** Human-readable justification for the mode; also written to stderr. */
-  reason: string;
-  /** bibkeys believed present in the store after this run. */
-  importedBibkeys: string[];
-  deletedKeys: string[];
-  importedKeys: string[];
-}
-
-function logStore(msg: string): void {
-  process.stderr.write(`[store] ${msg}\n`);
-}
-
-/**
- * Bring a File Search Store in line with the cited sources, replacing only the
- * documents whose content actually changed.
- *
- * Three paths, and which one ran is always logged:
- *   reuse    — nothing changed; no API calls
- *   surgical — delete-then-import only the changed/added/removed keys
- *   rebuild  — delete the whole store and re-import everything
- *
- * Rebuild is the fallback for anything that leaves the store's contents
- * unknowable: no prior state, state written before per-key hashes existed, a
- * document the state claims was imported but that `documents.list` cannot find,
- * or a failed delete. A partial update that silently dropped a source would read
- * as NOT_IN_STORE downstream — safe, but it must be visible rather than inferred.
- */
-export async function syncStore(opts: {
-  statePath: string;
-  bibMap: Map<string, BibEntry>;
-  citedBibkeys: string[];
-  bibDirs?: string[];
-  resolvedPaths?: Map<string, string>;
-  debug?: boolean;
-  _pollIntervalMs?: number;
-}): Promise<SyncStoreResult> {
-  const { statePath, bibMap, citedBibkeys, bibDirs, resolvedPaths, debug, _pollIntervalMs } = opts;
-  const currentHashes = computeKeyHashes(bibMap, citedBibkeys);
-  const currentHash = computeSourceHash(bibMap, citedBibkeys);
-  const existing = loadStoreState(statePath);
-
-  const rebuild = async (reason: string): Promise<SyncStoreResult> => {
-    logStore(`FULL REBUILD: ${reason}`);
-    if (existing?.storeName) {
-      await deleteStore(existing.storeName);
-    }
-    const client = getClient() as unknown as FileSearchClient;
-    const store = await client.fileSearchStores.create({
-      config: { displayName: `cite-check-${Date.now()}` },
-    });
-    const storeName = store.name;
-    logStore(`created new store: ${storeName}`);
-
-    const result = await importToStore({
-      storeName, bibMap, citedBibkeys, bibDirs, resolvedPaths, debug, _pollIntervalMs,
-    });
-    logStore(
-      `rebuild imported ${result.imported}, ${result.missing} missing ` +
-      `(of ${citedBibkeys.length} cited)`,
-    );
-
-    saveStoreState(statePath, {
-      storeName,
-      sourceHash: currentHash,
-      importedBibkeys: result.importedBibkeys,
-      createdAt: Date.now(),
-      keyHashes: currentHashes,
-    });
-
-    return {
-      storeName,
-      isNew: true,
-      mode: "rebuild",
-      reason,
-      importedBibkeys: result.importedBibkeys,
-      deletedKeys: [],
-      importedKeys: result.importedBibkeys,
-    };
-  };
-
-  if (!existing) return rebuild("no prior store state on disk");
-  if (!existing.keyHashes || typeof existing.keyHashes !== "object") {
-    return rebuild("store state has no per-key hashes (written by an older version)");
-  }
-
-  const diff = diffKeyHashes(existing.keyHashes, currentHashes);
-  if (diff.changed.length === 0 && diff.added.length === 0 && diff.removed.length === 0) {
-    logStore(`REUSE: all ${diff.unchanged.length} cited sources unchanged — ${existing.storeName}`);
-    return {
-      storeName: existing.storeName,
-      isNew: false,
-      mode: "reuse",
-      reason: "all cited sources unchanged",
-      importedBibkeys: existing.importedBibkeys ?? [],
-      deletedKeys: [],
-      importedKeys: [],
-    };
-  }
-
-  const toDelete = [...diff.changed, ...diff.removed];
-  const toImport = [...diff.changed, ...diff.added];
-  logStore(
-    `SURGICAL: ${diff.unchanged.length} unchanged, ${diff.changed.length} changed ` +
-    `(${diff.changed.join(", ") || "-"}), ${diff.added.length} added ` +
-    `(${diff.added.join(", ") || "-"}), ${diff.removed.length} removed ` +
-    `(${diff.removed.join(", ") || "-"})`,
-  );
-
-  const alreadyImported = new Set(existing.importedBibkeys ?? []);
-  // Only keys the state claims are in the store need a document to exist.
-  const mustFind = toDelete.filter((k) => alreadyImported.has(k));
-
-  let byBibkey = new Map<string, string[]>();
-  if (mustFind.length > 0) {
-    try {
-      const docs = await listStoreDocuments(existing.storeName);
-      byBibkey = new Map();
-      for (const doc of docs) {
-        if (!doc.bibkey) continue;
-        const list = byBibkey.get(doc.bibkey) ?? [];
-        list.push(doc.name);
-        byBibkey.set(doc.bibkey, list);
-      }
-      logStore(`listed ${docs.length} documents in ${existing.storeName}`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return rebuild(`documents.list failed on ${existing.storeName}: ${msg}`);
-    }
-
-    const notFound = mustFind.filter((k) => !byBibkey.has(k));
-    if (notFound.length > 0) {
-      return rebuild(
-        `store state claims ${notFound.join(", ")} imported, but no document ` +
-        `carries that bibkey — store contents cannot be reasoned about`,
-      );
-    }
-  }
-
-  // Delete first, so a subsequent import failure leaves the key ABSENT (which
-  // surfaces as NOT_IN_STORE) rather than stale.
-  const client = getClient() as unknown as FileSearchClient;
-  const deletedKeys: string[] = [];
-  for (const bibkey of mustFind) {
-    for (const docName of byBibkey.get(bibkey) ?? []) {
-      try {
-        await client.fileSearchStores.documents.delete({ name: docName, config: { force: true } });
-        logStore(`deleted document ${docName} (${bibkey})`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        return rebuild(`delete failed for ${bibkey} (${docName}): ${msg}`);
-      }
-    }
-    deletedKeys.push(bibkey);
-  }
-
-  // Survivors: everything the state had, minus what we just removed.
-  const surviving = (existing.importedBibkeys ?? []).filter(
-    (k) => !toDelete.includes(k) && currentHashes[k] !== undefined,
-  );
-
-  let importedKeys: string[] = [];
-  if (toImport.length > 0) {
-    const result = await importToStore({
-      storeName: existing.storeName,
-      bibMap,
-      citedBibkeys: toImport,
-      bibDirs,
-      resolvedPaths,
-      debug,
-      _pollIntervalMs,
-    });
-    importedKeys = result.importedBibkeys;
-    const failed = toImport.filter((k) => !importedKeys.includes(k));
-    logStore(
-      `surgical imported ${importedKeys.length}/${toImport.length}` +
-      (failed.length > 0
-        ? ` — NOT in store, will report NOT_IN_STORE: ${failed.join(", ")}`
-        : ""),
-    );
-  }
-
-  const importedBibkeys = [...new Set([...surviving, ...importedKeys])];
-
-  saveStoreState(statePath, {
-    storeName: existing.storeName,
-    sourceHash: currentHash,
-    importedBibkeys,
-    createdAt: existing.createdAt,
-    keyHashes: currentHashes,
-  });
-
-  return {
-    storeName: existing.storeName,
-    isNew: false,
-    mode: "surgical",
-    reason: `${diff.changed.length} changed, ${diff.added.length} added, ${diff.removed.length} removed`,
-    importedBibkeys,
-    deletedKeys,
-    importedKeys,
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -797,6 +233,7 @@ export function parseBibFile(bibPath: string): Map<string, BibEntry> {
       const raw = authorMatch[1].trim();
       const firstAuthor = raw.split(/\s+and\s+/i)[0].split(",")[0].trim();
       bibEntry.author = firstAuthor;
+      bibEntry.authorField = raw;
     }
 
     // Extract year/date field
@@ -1201,23 +638,6 @@ export async function uploadCitedFiles(
 }
 
 // ---------------------------------------------------------------------------
-// Batch API types
-// ---------------------------------------------------------------------------
-
-export interface FileSearchBatchRequest {
-  key: string;           // unique key to match results
-  bibkeys: string[];     // bibkeys to filter against
-  prompt: string;
-}
-
-export interface FileSearchBatchResult {
-  key: string;
-  classification: ClassifyResult;
-  groundingChunks?: GroundingChunk[];
-  error?: string;
-}
-
-// ---------------------------------------------------------------------------
 // Response text extraction (for batch responses)
 // ---------------------------------------------------------------------------
 
@@ -1368,329 +788,99 @@ export async function queryCitation(
 }
 
 // ---------------------------------------------------------------------------
-// File Search query (replaces inline fileData queries)
+// JSON-schema requests (the check path: triage and verdicts)
 // ---------------------------------------------------------------------------
 
-/**
- * Build a metadata filter string for the fileSearch tool.
- * Single bibkey: 'bibkey="Hu2024-bm"'
- * Multiple bibkeys: 'bibkey="A" OR bibkey="B"'
- */
-export function buildMetadataFilter(bibkeys: string[]): string {
-  return bibkeys.map(k => `bibkey="${k}"`).join(" OR ");
+function jsonRequestConfig(schema: object): Record<string, unknown> {
+  return { responseMimeType: "application/json", responseJsonSchema: schema };
 }
 
-/**
- * Query a citation using the fileSearch tool with metadata filtering,
- * instead of inline fileData parts. The store must already contain
- * the relevant documents with bibkey metadata.
- */
-export async function queryCitationFileSearch(opts: {
-  storeName: string;
-  bibkeys: string[];
-  prompt: string;
-  model?: string;
-  debug?: boolean;
-  retryModel?: string;
-}): Promise<{ classification: ClassifyResult; durationMs: number; groundingChunks?: GroundingChunk[] }> {
-  const client = getClient();
+function userText(prompt: string) {
+  return [{ role: "user" as const, parts: [{ text: prompt }] }];
+}
+
+/** One generateContent request constrained to `schema`; returns the reply text. */
+export async function generateJson(
+  prompt: string,
+  schema: object,
+  opts: { model?: string; debug?: boolean } = {},
+): Promise<string> {
   const model = opts.model ?? DEFAULT_MODEL;
-  const t0 = Date.now();
-  const metadataFilter = buildMetadataFilter(opts.bibkeys);
-
-  if (opts.debug) {
-    process.stderr.write(
-      `[gemini-filesearch] query model=${model} store=${opts.storeName} filter=${metadataFilter}\n`,
-    );
-  }
-
-  const response = await client.models.generateContent({
+  if (opts.debug) process.stderr.write(`[gemini] generateJson model=${model} prompt=${prompt.length} chars\n`);
+  const response = await getClient().models.generateContent({
     model,
-    contents: [{ parts: [{ text: opts.prompt }], role: "user" }],
-    config: {
-      tools: [{
-        fileSearch: {
-          fileSearchStoreNames: [opts.storeName],
-          metadataFilter,
-        },
-      }],
-      responseMimeType: "application/json",
-      responseJsonSchema: CITE_CHECK_SCHEMA,
-    },
+    contents: userText(prompt),
+    config: jsonRequestConfig(schema),
   });
-
-  const durationMs = Date.now() - t0;
-  const classification = parseClassification(response.text);
-  const groundingChunks = (response as Record<string, unknown> & {
-    candidates?: Array<{ groundingMetadata?: { groundingChunks?: GroundingChunk[] } }>;
-  }).candidates?.[0]?.groundingMetadata?.groundingChunks;
-
-  // Retry UNSUPPORTED with a stronger model if configured
-  if (classification.status === "UNSUPPORTED" && opts.retryModel) {
-    if (opts.debug) {
-      process.stderr.write(
-        `[gemini-filesearch] UNSUPPORTED → retrying with ${opts.retryModel}\n`,
-      );
-    }
-    const retryResponse = await client.models.generateContent({
-      model: opts.retryModel,
-      contents: [{ parts: [{ text: opts.prompt }], role: "user" }],
-      config: {
-        tools: [{
-          fileSearch: {
-            fileSearchStoreNames: [opts.storeName],
-            metadataFilter,
-          },
-        }],
-        temperature: 0,
-        responseMimeType: "application/json",
-        responseJsonSchema: CITE_CHECK_SCHEMA,
-      },
-    });
-
-    const retryClassification = parseClassification(retryResponse.text);
-    const retryGroundingChunks = (retryResponse as Record<string, unknown> & {
-      candidates?: Array<{ groundingMetadata?: { groundingChunks?: GroundingChunk[] } }>;
-    }).candidates?.[0]?.groundingMetadata?.groundingChunks;
-    const totalMs = Date.now() - t0;
-
-    if (retryClassification.status !== "UNSUPPORTED") {
-      if (opts.debug) {
-        process.stderr.write(
-          `[gemini-filesearch] retry overturned → ${retryClassification.status} (${totalMs - durationMs}ms)\n`,
-        );
-      }
-      return { classification: retryClassification, durationMs: totalMs, groundingChunks: retryGroundingChunks };
-    }
-    // Both said UNSUPPORTED — confirmed
-    return { classification, durationMs: totalMs, groundingChunks };
-  }
-
-  return { classification, durationMs, groundingChunks };
+  return extractResponseText(response);
 }
 
-// ---------------------------------------------------------------------------
-// Batch File Search query
-// ---------------------------------------------------------------------------
+export interface JsonBatchRequest {
+  /** Returned unchanged as the request's metadata key. */
+  key: string;
+  prompt: string;
+}
+
+export interface JsonBatchResult {
+  key: string;
+  /** Reply text; "" when the request failed or came back empty. */
+  text: string;
+  error?: string;
+}
+
+const TERMINAL_BATCH_STATES = new Set([
+  "JOB_STATE_SUCCEEDED",
+  "JOB_STATE_FAILED",
+  "JOB_STATE_CANCELLED",
+  "JOB_STATE_EXPIRED",
+]);
 
 /**
- * Submit citation queries as a batch job using the fileSearch tool.
- * Each request uses metadata filtering to scope the search to specific bibkeys.
- * Falls back to concurrent queryCitationFileSearch() for individual parse failures.
+ * Submit `requests` as one Batch API job of inlined requests, each constrained to
+ * `schema`, and wait for it. Returns the reply text by key. Throws when the job
+ * ends in any state but SUCCEEDED; a single request's error is reported by key.
  */
-export async function submitBatchFileSearch(
-  requests: FileSearchBatchRequest[],
-  opts: { storeName: string; model?: string; debug?: boolean; pollIntervalMs?: number; retryModel?: string },
-): Promise<FileSearchBatchResult[]> {
+export async function submitJsonBatch(
+  requests: JsonBatchRequest[],
+  schema: object,
+  opts: { model?: string; debug?: boolean; pollIntervalMs?: number; displayName?: string } = {},
+): Promise<Map<string, JsonBatchResult>> {
   const client = getClient();
   const model = opts.model ?? DEFAULT_MODEL;
   const pollInterval = opts.pollIntervalMs ?? 30_000;
 
-  // Build inline requests array with fileSearch tool config
-  const inlineRequests = requests.map((req) => ({
+  const src = requests.map((req) => ({
     metadata: { key: req.key },
-    contents: [{ parts: [{ text: req.prompt }], role: "user" as const }],
-    config: {
-      tools: [{
-        fileSearch: {
-          fileSearchStoreNames: [opts.storeName],
-          metadataFilter: buildMetadataFilter(req.bibkeys),
-        },
-      }],
-      responseMimeType: "application/json",
-      // Use responseSchema (Type-enum form) instead of responseJsonSchema — the Gemini backend
-      // silently ignores responseJsonSchema when fileSearch tool is active in batch context,
-      // returning arrays [{...}] instead of the required object shape. The Type-enum form
-      // goes through the SDK's tSchema() serialization path which the backend does enforce.
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          status: { type: Type.STRING, enum: ["SUPPORTED", "PARTIAL", "UNSUPPORTED"] },
-          supporting_passage: { type: Type.STRING },
-          explanation: { type: Type.STRING },
-        },
-        required: ["status", "supporting_passage", "explanation"],
-      },
-    },
+    contents: userText(req.prompt),
+    config: jsonRequestConfig(schema),
   }));
 
-  if (opts.debug) {
-    process.stderr.write(`[gemini-batch-filesearch] submitting ${inlineRequests.length} requests as batch job\n`);
-  }
-
-  // Submit batch job
-  const batchJob = await client.batches.create({
+  let job = await client.batches.create({
     model,
-    src: inlineRequests,
-    config: {
-      displayName: `cite-check-filesearch-batch-${Date.now()}`,
-    },
+    src,
+    config: { displayName: opts.displayName ?? `cite-check-${Date.now()}` },
   });
+  if (opts.debug) process.stderr.write(`[gemini-batch] job ${job.name}: ${requests.length} requests\n`);
 
-  if (opts.debug) {
-    process.stderr.write(`[gemini-batch-filesearch] job created: ${batchJob.name}\n`);
-  }
-
-  // Poll for completion
-  const completedStates = new Set([
-    "JOB_STATE_SUCCEEDED",
-    "JOB_STATE_FAILED",
-    "JOB_STATE_CANCELLED",
-    "JOB_STATE_EXPIRED",
-  ]);
-
-  let job = batchJob;
-  while (!completedStates.has(job.state as string)) {
-    if (opts.debug) {
-      process.stderr.write(`[gemini-batch-filesearch] state: ${job.state}, waiting ${pollInterval / 1000}s...\n`);
-    }
+  while (!TERMINAL_BATCH_STATES.has(job.state as string)) {
+    if (opts.debug) process.stderr.write(`[gemini-batch] ${job.state}, waiting ${pollInterval / 1000}s\n`);
     await new Promise((r) => setTimeout(r, pollInterval));
     job = await client.batches.get({ name: job.name! });
   }
-
-  if (opts.debug) {
-    process.stderr.write(`[gemini-batch-filesearch] job finished: ${job.state}\n`);
-  }
-
   if (job.state !== "JOB_STATE_SUCCEEDED") {
-    throw new Error(`Batch file search job failed with state: ${job.state}`);
+    throw new Error(`batch job ${job.name} ended in ${job.state}`);
   }
 
-  // Parse results from inline responses
-  const results: FileSearchBatchResult[] = [];
-  const responses = (job as Record<string, unknown> & { dest?: { inlinedResponses?: unknown[] } }).dest?.inlinedResponses ?? [];
-
-  for (let i = 0; i < responses.length; i++) {
-    const inlineResponse = responses[i] as Record<string, unknown>;
-    const key = (inlineResponse.metadata as Record<string, string> | undefined)?.key
-      ?? requests[i]?.key
-      ?? `unknown-${i}`;
-
-    if (opts.debug) {
-      process.stderr.write(`[gemini-batch-filesearch] raw response ${i} (${key}): ${JSON.stringify(inlineResponse, null, 2).slice(0, 500)}\n`);
+  const out = new Map<string, JsonBatchResult>();
+  const responses = (job as { dest?: { inlinedResponses?: unknown[] } }).dest?.inlinedResponses ?? [];
+  responses.forEach((raw, i) => {
+    const r = raw as { metadata?: { key?: string }; error?: unknown; response?: unknown };
+    const key = r.metadata?.key ?? requests[i]?.key ?? `unknown-${i}`;
+    if (r.error) {
+      out.set(key, { key, text: "", error: JSON.stringify(r.error) });
+      return;
     }
-
-    if (inlineResponse.error) {
-      results.push({
-        key,
-        classification: {
-          status: "ERROR",
-          supporting_passage: "",
-          explanation: `Batch error: ${JSON.stringify(inlineResponse.error)}`,
-        },
-        error: JSON.stringify(inlineResponse.error),
-      });
-      continue;
-    }
-
-    const response = inlineResponse.response as Record<string, unknown> | undefined;
-    const responseText = extractResponseText(response);
-
-    if (opts.debug) {
-      process.stderr.write(`[gemini-batch-filesearch] response ${i} (${key}): ${responseText.slice(0, 300)}\n`);
-    }
-
-    // Extract grounding chunks
-    const candidates = (response as Record<string, unknown> & {
-      candidates?: Array<{ groundingMetadata?: { groundingChunks?: GroundingChunk[] } }>;
-    })?.candidates;
-    const groundingChunks = candidates?.[0]?.groundingMetadata?.groundingChunks;
-
-    if (!responseText) {
-      results.push({
-        key,
-        classification: { status: "ERROR", supporting_passage: "", explanation: "Empty response" },
-        groundingChunks,
-      });
-      continue;
-    }
-
-    // Parse JSON structured output
-    const classification = parseClassification(responseText);
-    results.push({ key, classification, groundingChunks });
-  }
-
-  // Retry parse failures via concurrent queryCitationFileSearch
-  const parseRetries: Array<{ index: number; request: FileSearchBatchRequest }> = [];
-  for (let i = 0; i < results.length; i++) {
-    if (results[i].classification.status === "ERROR" &&
-        results[i].classification.explanation.startsWith("Failed to parse")) {
-      parseRetries.push({ index: i, request: requests[i] });
-    }
-  }
-
-  if (parseRetries.length > 0) {
-    if (opts.debug) {
-      process.stderr.write(`[gemini-batch-filesearch] retrying ${parseRetries.length} parse failures via queryCitationFileSearch...\n`);
-    }
-    const retryPromises = parseRetries.map(async ({ index, request }) => {
-      try {
-        const retryResult = await queryCitationFileSearch({
-          storeName: opts.storeName,
-          bibkeys: request.bibkeys,
-          prompt: request.prompt,
-          model: opts.model,
-          debug: opts.debug,
-        });
-        results[index] = {
-          key: request.key,
-          classification: retryResult.classification,
-          groundingChunks: retryResult.groundingChunks,
-        };
-      } catch {
-        // Keep the original ERROR result
-      }
-    });
-    await Promise.all(retryPromises);
-  }
-
-  // Retry UNSUPPORTED results with stronger model (mirrors sequential retry path)
-  if (opts.retryModel) {
-    const unsupportedIndices: number[] = [];
-    for (let i = 0; i < results.length; i++) {
-      if (results[i].classification.status === "UNSUPPORTED") {
-        unsupportedIndices.push(i);
-      }
-    }
-
-    if (unsupportedIndices.length > 0 && opts.debug) {
-      process.stderr.write(
-        `[gemini-batch] retrying ${unsupportedIndices.length} UNSUPPORTED results with ${opts.retryModel}...\n`,
-      );
-    }
-
-    // Retry concurrently with bounded concurrency
-    const RETRY_CONCURRENCY = 5;
-    for (let i = 0; i < unsupportedIndices.length; i += RETRY_CONCURRENCY) {
-      const chunk = unsupportedIndices.slice(i, i + RETRY_CONCURRENCY);
-      await Promise.all(chunk.map(async (idx) => {
-        const req = requests[idx];
-        try {
-          const retryResult = await queryCitationFileSearch({
-            storeName: opts.storeName,
-            bibkeys: req.bibkeys,
-            prompt: req.prompt,
-            model: opts.retryModel,
-            debug: opts.debug,
-          });
-          if (retryResult.classification.status !== "UNSUPPORTED") {
-            if (opts.debug) {
-              process.stderr.write(
-                `[gemini-batch] retry overturned ${req.key}: ${retryResult.classification.status}\n`,
-              );
-            }
-            results[idx] = {
-              key: req.key,
-              classification: retryResult.classification,
-              groundingChunks: retryResult.groundingChunks,
-            };
-          }
-        } catch {
-          // Keep original UNSUPPORTED result
-        }
-      }));
-    }
-  }
-
-  return results;
+    out.set(key, { key, text: extractResponseText(r.response) });
+  });
+  return out;
 }
