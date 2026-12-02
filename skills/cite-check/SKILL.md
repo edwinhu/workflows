@@ -4,21 +4,24 @@ description: "ALWAYS use when a draft's citations need checking against what the
 user-invocable: true
 ---
 
-# Citation Verification with Gemini File Search
+# Citation Verification
 
 **What this skill carries** — grep `references/` for any subject the names below miss:
 !`d=${CLAUDE_SKILL_DIR}; command -v skill-toc >/dev/null 2>&1 && exec skill-toc "$d"; s=$HOME/.claude/skills/plugin-utils/bin/skill-toc; [ -x "$s" ] && exec "$s" "$d"; echo "(skill-toc unavailable: references and scripts are NOT listed here — install the plugin-utils plugin, or start a new session so its bin/ reaches PATH)"`
 
-Scan pandoc-flavored markdown drafts for citations, upload source PDFs to a Gemini File Search store, and verify each citation is grounded in its source. Produces a structured REVIEW-CITES.md report.
+Check each citation in pandoc-flavored markdown drafts against the full text of the source it cites, and write a REVIEW-CITES.md report. Each source's text is sent inline, one `(section, paragraph, sentence)`-tagged line per sentence; the evidence in the report is the source text the model's tags name, so every passage it shows is verbatim.
+
+Design adapted from Google's Scientific Literature plugin (Apache-2.0).
 
 ## Prerequisites
 
 - `GOOGLE_API_KEY` env var set (Google AI Studio; on this machine: `export GOOGLE_API_KEY="$(cat $GEMINI_API_KEY_FILE)"`)
 - Bun runtime
+- `uv` on PATH: PDFs are read by `extract-pdf-text.py` under `uv run --with pymupdf4llm`, which supplies pymupdf4llm on the fly (nothing to install)
+- poppler's `pdftotext`, the fallback when pymupdf4llm yields no text
 - `rclone` with a `google-drive:` remote configured (used to bypass Google Drive FUSE deadlocks)
-- `python3` with `pymupdf4llm` installed (used for PDF text extraction in passage grounding)
 - `readwise` CLI installed and authenticated (for Readwise article export in source materialization)
-- One or more `.bib` files with `file` fields mapping bibkeys to PDF paths (e.g., Paperpile's `paperpile.bib`)
+- One or more `.bib` files with `file` fields mapping bibkeys to source PDFs or `.md` files (e.g., Paperpile's `paperpile.bib`)
 
 ## Source Materialization
 
@@ -38,8 +41,6 @@ This populates `references/` with local copies of all cited sources:
 - **Paperpile PDFs** → batch `rclone copy` from Google Drive → `references/<bibkey>.pdf`
 - **Readwise articles** (reports, news, speeches without PDFs) → search by title, export markdown → `references/<bibkey>.md`
 - **Gaps** → printed at the end for manual action (Obsidian web clipper or manual sourcing)
-
-After materialization, cite-check operates purely locally.
 
 ## Usage
 
@@ -61,18 +62,19 @@ bun cite-check.ts \
 
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
-| `--bib <path>` | Yes* | -- | Path to .bib file (repeatable; first wins on duplicate keys) |
-| `--store <id>` | No | auto-create | Use existing File Search store ID |
+| `--bib <path>` | Yes | -- | Path to .bib file (repeatable; first wins on duplicate keys) |
 | `--drafts <dir>` | No | `./drafts` | Directory with markdown draft files |
 | `--out <path>` | No | `<drafts>/REVIEW-CITES.md` | Output report path |
-| `--limit <n>` | No | all | Check only first N citations (smoke test) |
-| `--dry-run` | No | false | Print prompts without querying |
-| `--sequential` | No | false | Run queries one-at-a-time instead of Batch API (default: batch) |
-| `--retry-model <model>` | No | the `pro` role | Retry UNSUPPORTED results with a stronger model |
-| `--audit` | No | false | Audit source availability without querying (checks Paperpile PDFs) |
+| `--limit <n>` | No | all | Check only the first N citations (smoke test) |
+| `--dry-run` | No | false | Print the triage prompts and each cited source's file; send nothing |
+| `--sequential` | No | false | Direct `generateContent` calls one at a time instead of the Batch API |
+| `--fast` | No | false | Direct `generateContent` calls, 10 at a time, instead of the Batch API |
+| `--retry-model <model>` | No | the `pro` role | Re-judge INCONCLUSIVE points with a stronger model; its answer is kept only when SUPPORTED |
+| `--existence` | No | false | Append a field-level CrossRef/OpenAlex check of every cited bib entry |
+| `--audit` | No | false | Report which cited sources have a local file, then exit; no Gemini calls |
 | `--debug` | No | false | Verbose logging |
 
-*Either `--bib` or `--store` is required.
+`--store` is retired and exits with an error: cite-check has no File Search store. The check never reads a leftover `drafts/.cite-check-store.json`; delete it.
 
 ### Ask Mode: Targeted Source Queries
 
@@ -86,7 +88,7 @@ bun cite-check.ts ask @Bebchuk2019-uq "do expense ratios fall since 2010?" --bib
 bun cite-check.ts ask @Brav2022-ht "what are retail turnout rates?" --bib paperpile.bib --bib sources.bib
 ```
 
-The `ask` mode uploads the single source PDF via the legacy Files API (with manifest caching, 48h TTL), queries Gemini with inline file references, and prints the answer with supporting passages to stdout. No File Search store is created and no report is generated.
+The `ask` mode uploads the single source PDF via the Gemini Files API (upload manifest cached 48h beside the first bib), queries Gemini with an inline file reference, and prints the answer with supporting passages to stdout. No report is generated.
 
 ### Cross-Directory File Resolution
 
@@ -94,64 +96,96 @@ When multiple `--bib` files are provided, file paths are resolved across all bib
 
 ## How It Works
 
-1. **Extract citations** from markdown using pandoc `[@bibkey]` syntax
-2. **Parse bib file** to map bibkeys to PDF file paths via `file` fields
-3. **Sync the File Search Store, per file** — PDFs for cited bibkeys are imported into a persistent Gemini File Search store with bibkey metadata. Google Drive FUSE paths are copied locally via `rclone` to avoid EDEADLK deadlocks. Stores persist across runs (no 48h TTL). "Changed" means the SHA-256 of the **bytes** of a cited source differs — not just its bibkey or path — so swapping a PDF at the same path under the same bibkey (a working paper replaced by the published version) invalidates it. A missing or unreadable source hashes to a `<missing>` sentinel rather than erroring; coverage is reported separately.
+1. **Extract citations** — pandoc `[@bibkey]` and `@bibkey` cites plus their short forms (below); the claim is the sentence around the cite.
+2. **Triage gate** — one request per 25 cites splits each cite into attributed points and flags each point:
+   - `directly_verifiable`: checkable against the cited work alone, without other sources, opinion or interpretation, judged by what the draft says the work contains;
+   - `unambiguously_attributed`: the draft clearly assigns the point to this cite.
 
-   State (`.cite-check-store.json`, in the drafts directory) records a **per-bibkey** hash, so invalidation is surgical rather than whole-store: one swapped PDF among 46 re-imports one document, not 46. The run takes one of three paths and always logs which and why on stderr:
+   Only points with both flags true are judged. The rest are NOT_CHECKABLE, listed with the reason and never sent. The gate fails open: a cite the triage reply omits, or every cite of a triage request that fails or returns unparseable JSON, is judged whole.
+3. **Load source text** — from each cited bibkey's `file`: `.md`, `.markdown` and `.txt` are read as they are; a PDF goes through pymupdf4llm (via uv), then `pdftotext -layout`. Text is read fresh every run; none is cached. No local file, another file type, or no extractable text → NO_FULLTEXT.
+4. **Tag sentences** — every sentence becomes a line `(section, paragraph, sentence) text`. `#`–`###` headings open sections, blank lines split paragraphs, and abbreviations (`Id.`, `v.`, `U.S.`, `No.`, `et al.`, initials) never end a sentence.
+5. **Judge in batches of 8** — up to 8 points per request, all against one source's tagged text. A point the reply leaves out is re-sent alone; one still unanswered is ERROR.
+6. **Resolve evidence** — the model returns sentence tags (paragraph tags when one sentence is too narrow) and the report shows the text those tags name. A SUPPORTED verdict whose tags name nothing in the source is downgraded to INCONCLUSIVE with the note `no valid evidence tags`.
+7. **Combine compound cites** — a point from `[@a; @b]` is judged against each source and is SUPPORTED if any one source supports it; the row names that source.
+8. **Write report** to REVIEW-CITES.md.
 
-   - `[store] REUSE` — no cited source changed; zero API calls.
-   - `[store] SURGICAL` — changed and removed keys have their document deleted, then changed and added keys are imported. Delete comes first, so a failed import leaves the key **absent** from the store and it reports NOT_IN_STORE rather than being verified against stale bytes. Documents are located by paginating `documents.list` and matching `customMetadata.bibkey` — never `displayName`, which the store replaces with a random id on import.
-   - `[store] FULL REBUILD` — the store is deleted and everything re-imported. This is the fallback for anything that leaves the store's contents unknowable: no prior state, state written before per-key hashes existed (a one-time migration), a `documents.list` failure, a key the state claims was imported but no document carries, or a failed delete. A silent partial update is the failure mode this guards against, so the reason is always printed.
-4. **Query Gemini** with structured prompts for each citation, using the `fileSearch` tool with metadata filtering to scope each query to the relevant source documents
-5. **Classify** each citation as SUPPORTED / PARTIAL / UNSUPPORTED / NOT_IN_STORE / ERROR
-6. **Verify grounding** — for SUPPORTED/PARTIAL results, extract source PDF text via `pymupdf4llm` and run token-level LCS alignment to confirm the passage Gemini quoted actually exists in the source. Ungrounded passages are flagged `[UNGROUNDED]` in the report.
-7. **Write report** to REVIEW-CITES.md
+### Verdicts
+
+| Status | Meaning |
+|--------|---------|
+| SUPPORTED | The source states the point or plainly entails it; the evidence is quoted from it verbatim |
+| INCONCLUSIVE | Not supported by, or not confirmable from, this source |
+| NOT_CHECKABLE | Held back by the gate: not directly verifiable, not unambiguously attributed, or an unresolved short form |
+| NO_FULLTEXT | No local text for any source the point cites; fetch it and rerun |
+| ERROR | No verdict came back, even when the point was sent alone |
+
+The judge has two verdicts, applied per point. A cite that makes three assertions becomes three points, so partial support reads as "2 of 3 points SUPPORTED", which says more than a single "partial" verdict on the whole cite. The negative is INCONCLUSIVE, not "unsupported": reading one source's text can show that the text does not confirm a point, never that the source refutes it. Treat INCONCLUSIVE as "read the source", not "the cite is wrong".
+
+### Short Forms
+
+- `Id.` / `Ibid.` (any case, italicised or not) → the bibkey of the immediately preceding citation. After a compound cite it is unresolved (`ambiguous Id.`), as it is after an unresolved short form or with no citation before it (`Id. with no antecedent`).
+- `Author, supra note N` → the cite in footnote N whose bib `author` contains that surname. Footnotes are numbered by the order of their `[^id]` markers in the body.
+- `Author, supra` → the already-cited bibkey whose bib `author` contains the surname.
+- Either supra form matching no bibkey, or more than one, is unresolved.
+- A pinpoint (`at 5`) becomes the locator. An unresolved short form is never sent; it is listed under `## Unresolved short forms`.
+
+### NO_FULLTEXT: Fetch, Then Rerun
+
+Sources with no local text are listed under `## No full text — fetch with the fetch-paper skill, then rerun`, each with its reason, such as no bib entry, no `file` field, file not found, or no text extracted. Get the PDF with the fetch-paper skill, which routes paywalled law and finance journals through the institutional tunnels, point the bib entry's `file` field at it (Paperpile, or `references/` via `materialize-sources.ts`), and rerun.
 
 ### Bib File Format
 
 The `--bib` flag expects a `.bib` file where entries have a `file` field with a path relative to the bib file's directory. Paperpile's exported `paperpile.bib` follows this convention:
 
 ```bibtex
-@article{Hu2024-bm,
-  author = {Edwin Hu and ...},
-  title = {{Custom proxy voting advice}},
-  file = {All Papers/H/Hu et al. 2024 - Custom proxy voting advice.pdf},
-  year = {2024}
+@article{Smith2020-ab,
+  author = {Smith, Jane and ...},
+  title = {{A Study of Widgets}},
+  file = {All Papers/S/Smith et al. 2020 - A Study of Widgets.pdf},
+  year = {2020}
 }
 ```
 
-All bib entries are parsed. Entries with a `file` field (~95% of Paperpile entries) are imported into the File Search store. Only sources for bibkeys that are actually cited in the drafts are imported.
+All bib entries are parsed; only sources for bibkeys cited in the drafts are read.
 
 ### Citation Features
 
 - Bracketed `[@key]` and in-text `@key` citations
 - Locators: `[@key, p. 42]`
-- Compound cites: `[@a; @b]` (queried together)
+- Compound cites: `[@a; @b]` (each point judged against every source)
 - Footnote indirection: citations in `[^id]:` footnote bodies
-- Bluebook signals: `see`, `cf.`, `see also`, etc. (softens verification)
+- Short forms: `Id.`, `Ibid.`, `Author, supra note N`, `Author, supra`
+- Bluebook signals: `see`, `cf.`, `see also`, etc. (passed to the gate and the judge as how the draft offers the source)
 - Parenthetical extraction: `[@key] (holding that X)`
 
 ## Output
 
 REVIEW-CITES.md with:
-- Summary counts (supported/partial/unsupported/not in store/error/ungrounded)
-- Details table: status, file:line, bibkey, claim, response
-- `[UNGROUNDED]` flag on any SUPPORTED/PARTIAL result whose passage failed grounding verification
+- A header naming the judge and retry models and the files, citations and points scanned
+- `## Summary` — count per status
+- `## Details` — one row per point: `| Status | File:Line | Bibkey | Point | Evidence | Rationale |`
+- `## Not checkable` — gated points with the gate's reason
+- `## No full text — fetch with the fetch-paper skill, then rerun`
+- `## Unresolved short forms`
+- `## Reference existence` — with `--existence` only
 
 ## Batch Mode (Default)
 
-By default, all citation queries are submitted as a single Gemini Batch API job using the File Search tool with metadata filtering. Each query is scoped to the relevant source documents via bibkey metadata, so there is no cross-contamination between queries.
+By default, all verdict requests go to Gemini as one Batch API job of inlined requests, keyed `<bibkey>#<chunk>`. If the job fails, the same requests are sent directly. Triage requests are always direct.
 
 ```bash
 # Default (batch)
 bun cite-check.ts --bib paperpile.bib --drafts ./drafts
 
-# Sequential (one query at a time, useful for debugging)
+# Sequential (one request at a time, useful for debugging)
 bun cite-check.ts --bib paperpile.bib --drafts ./drafts --sequential
 ```
 
-The `--sequential` flag runs each query as an individual `generateContent` call instead of a batch job. This is useful for debugging or when batch jobs hit rate limits.
+`--sequential` sends each request as its own `generateContent` call, one at a time; `--fast` sends them 10 at a time. Use either when a batch job is too slow or hits rate limits.
+
+## Reference Existence (`--existence`)
+
+Runs source-verify's field-level check (`${CLAUDE_PLUGIN_ROOT}/skills/source-verify/scripts/existence.ts`) on every cited bibkey and appends `## Reference existence`: a `| Bibkey | Status | Failing fields |` table with statuses CORRECT, MINOR_INCONSISTENCY, MAJOR_INCONSISTENCY and SKIPPED, then a `Needs web search:` line. Web-search only the keys on that line. Status meanings and the standalone CLI are in source-verify's Checks 1-2. `CROSSREF_MAILTO` is optional: when set, it is sent as the contact address on CrossRef and OpenAlex requests.
 
 ## Audit Mode
 
@@ -161,34 +195,24 @@ Run `--audit` before checking citations to see which sources are available and w
 bun cite-check.ts --bib paperpile.bib --bib sources.bib --drafts ./drafts --audit
 ```
 
-The audit checks each cited bibkey for PDF availability on disk (via bib `file` field with cross-directory resolution). Missing sources should be added to Paperpile.
+The audit checks each cited bibkey for a file on disk (via bib `file` field with cross-directory resolution). Missing sources should be added to Paperpile.
 
-Exit code is 1 if any sources are missing, 0 if all sources are available. No Gemini store is created and no queries are sent.
-
-## Passage Grounding
-
-After Gemini returns a SUPPORTED/PARTIAL result with a `supporting_passage`, the tool verifies the passage actually exists in the source PDF text using token-level LCS alignment (ported from [langextract](https://github.com/google/langextract)'s WordAligner). Two gates reject bad matches:
-
-- **Coverage gate** (default 0.75): at least 75% of passage tokens must appear in the matched source span
-- **Density gate** (default 0.33): matched tokens must be at least 33% of the source span length (rejects scattered matches)
-
-Signal cites (`see`, `cf.`, etc.) use relaxed thresholds (0.5 coverage / 0.2 density) since they only need conceptual alignment.
-
-Grounding requires extracting text from the source PDF. This uses `pymupdf4llm` (via `extract-pdf-text.py`) which preserves document structure, footnotes, and tables as clean markdown. Extracted text is cached in `<drafts>/.cite-check-text/`.
-
-> The Gemini File Search API behind the primary grounding signal — store creation, metadata filtering, and the `groundingMetadata` shape `grounding.ts` parses — is documented in `skills/gemini-vertex/references/file-search.md`.
+Exit code is 1 if any sources are missing, 0 if all sources are available. No Gemini calls are made.
 
 ## Google Drive FUSE Bypass
 
-PDF files stored on Google Drive Desktop's FUSE mount (`~/Google Drive/My Drive/`) are subject to EDEADLK deadlocks when accessed concurrently or when not locally cached. The tool detects Google Drive paths — including through symlinks (e.g., `references/All Papers → ~/Google Drive/.../Paperpile/All Papers`) — and uses `rclone copyto` to fetch them to a local cache (`~/.cache/cite-check-pdfs/`) before upload or text extraction. Requires `rclone` with a `google-drive:` remote configured.
+Files stored on Google Drive Desktop's FUSE mount (`~/Google Drive/My Drive/`) are subject to EDEADLK deadlocks when accessed concurrently or when not locally cached. The tool detects Google Drive paths — including through symlinks (e.g., `references/All Papers → ~/Google Drive/.../Paperpile/All Papers`) — and uses `rclone` to copy them to a local cache (`~/.cache/cite-check-pdfs/`) before text extraction or ask-mode upload. Requires `rclone` with a `google-drive:` remote configured.
 
 ## Architecture
 
 ```
-cite-extract.ts          -- Pure citation extraction (no I/O)
-gemini.ts                -- Gemini API wrapper (File Search store CRUD, query, legacy upload for ask mode, rclone FUSE bypass)
-grounding.ts             -- Post-hoc passage grounding (tokenizer, LCS aligner)
-extract-pdf-text.py      -- PDF text extraction via pymupdf4llm
+cite-extract.ts          -- Citation and short-form extraction (no I/O)
+claim-gate.ts            -- Triage prompt, schema and parser; checkable vs not-checkable split
+source-text.ts           -- Full text per bibkey: .md/.txt read, PDF via extract-pdf-text.py then pdftotext
+extract-pdf-text.py      -- PDF to markdown via pymupdf4llm (run under uv)
+sentence-tags.ts         -- (section, paragraph, sentence) tagging and evidence-tag resolution
+verdict-batch.ts         -- Verdict prompt for up to 8 claims, schema, parser
+gemini.ts                -- Gemini client, bib parsing, JSON requests and Batch API, ask-mode upload, rclone FUSE bypass
 materialize-sources.ts   -- Copy Paperpile PDFs + Readwise articles to references/
-cite-check.ts            -- CLI orchestrator (extract -> import -> query -> ground -> report)
+cite-check.ts            -- CLI orchestrator (extract -> triage -> load + tag -> judge -> report)
 ```

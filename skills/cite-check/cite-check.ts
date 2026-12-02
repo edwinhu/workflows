@@ -1,32 +1,32 @@
 #!/usr/bin/env bun
 /**
- * cite-check -- scan markdown drafts for pandoc citations, query Gemini with
- * inline file references to verify each cite is grounded in the cited source,
- * and write a structured REVIEW-CITES.md report.
+ * cite-check -- check that each cited source supports what a markdown draft
+ * attributes to it, and write REVIEW-CITES.md.
  *
  * Pipeline:
- *   1. Walk drafts dir -> read .md files -> extractCitations.
- *   2. Upload cited PDFs via Files API (cached per session).
- *   3. For cites whose bibkey IS uploaded, build a verify-prompt and
- *      query Gemini with structured output. Tag SUPPORTED / PARTIAL / UNSUPPORTED.
- *   4. For cites whose bibkey is NOT uploaded, tag NOT_IN_STORE
- *      (no query).
- *   5. Write a markdown report and print a one-line summary to stdout.
+ *   1. Extract pandoc cites and their short forms (Id., supra) from the drafts.
+ *   2. Triage (claim-gate.ts): split each cite into attributed points. Only points
+ *      both directly verifiable and unambiguously attributed are judged; the rest
+ *      are NOT_CHECKABLE. A failed triage judges the whole claim.
+ *   3. Load each cited source's full text (source-text.ts) and tag every sentence
+ *      `(section, paragraph, sentence)` (sentence-tags.ts). No local text: NO_FULLTEXT.
+ *   4. Judge points against the inline tagged text, up to 8 per request
+ *      (verdict-batch.ts), over the Batch API by default. A claim the reply leaves
+ *      out is re-sent alone; one still unanswered is ERROR.
+ *   5. Evidence is the source text the returned tags name, so every reported
+ *      passage is verbatim; a SUPPORTED that names no real sentence is INCONCLUSIVE.
  *
  * Usage:
- *   bun cite-check.ts --bib <path> [--bib <path2>]
- *                     [--drafts <dir>] [--out <path>] [--limit N]
- *                     [--dry-run] [--sequential] [--debug]
+ *   bun cite-check.ts --bib <path> [--bib <path2>] [--drafts <dir>] [--out <path>]
+ *                     [--limit N] [--dry-run] [--sequential | --fast] [--audit]
+ *                     [--retry-model <model>] [--existence] [--debug]
+ *   bun cite-check.ts ask @Bibkey "question" --bib <path>
  *
  * Multiple --bib flags are supported. Entries from earlier files take
  * priority when bibkeys collide (e.g., Paperpile first, project-local second).
- *
- * Extracted from librarian-cli on 2026-04-24. The pieces are self-contained:
- * cite-extract.ts (pure function) + gemini.ts (Gemini API wrapper) +
- * cite-check.ts (CLI). No project-internal imports.
  */
 
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, dirname, join, resolve } from "node:path";
 import { resolveModel } from "../../scripts/lib/gemini-models.ts";
@@ -39,17 +39,38 @@ import {
   saveManifest,
   restoreFromManifest,
   updateManifest,
-  syncStore,
-  queryCitationFileSearch,
-  submitBatchFileSearch,
+  generateJson,
+  submitJsonBatch,
   DEFAULT_MODEL,
-  type Status,
   type BibEntry,
   type FileRef,
-  type FileSearchBatchRequest,
 } from "./gemini.js";
 import { extractCitations, type Citation } from "./cite-extract.js";
-import { verifyGroundingWithFallback } from "./grounding.js";
+import {
+  buildTriagePrompt,
+  parseTriage,
+  partitionPoints,
+  TRIAGE_CHUNK,
+  TRIAGE_SCHEMA,
+  type AttributedPoint,
+} from "./claim-gate.js";
+import { tagDocument, resolveEvidenceTags, type TaggedDocument } from "./sentence-tags.js";
+import {
+  buildBatchPrompt,
+  chunkClaims,
+  parseBatchVerdicts,
+  VERDICT_SCHEMA,
+  type BatchClaim,
+  type BatchVerdict,
+} from "./verdict-batch.js";
+import { loadSourceTexts } from "./source-text.js";
+import {
+  formatExistenceReport,
+  lookupReference,
+  parseBibFields,
+  type LookupResult,
+  type RefFields,
+} from "../source-verify/scripts/existence.ts";
 
 // ---------------------------------------------------------------------------
 // Helpers (formerly imported from librarian-cli internals).
@@ -62,6 +83,10 @@ function expandPath(p: string): string {
 
 function printError(msg: string): void {
   console.error(`error: ${msg}`);
+}
+
+function log(msg: string): void {
+  process.stderr.write(`[cite-check] ${msg}\n`);
 }
 
 // Minimal argv flag parser (lifted from librarian-cli/src/main.ts).
@@ -99,6 +124,24 @@ function parseFlags(argv: string[]): {
   return { args, flags };
 }
 
+/** Run `fn` over `xs` with at most `limit` in flight; results keep input order. */
+async function mapLimit<T, R>(xs: T[], limit: number, fn: (x: T, i: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(xs.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < xs.length) {
+      const i = next++;
+      out[i] = await fn(xs[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), xs.length) }, worker));
+  return out;
+}
+
+function errMsg(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 // ---------------------------------------------------------------------------
 // Cite-check core.
 // ---------------------------------------------------------------------------
@@ -114,37 +157,76 @@ export interface CiteCheckFlags {
   fast?: string | boolean;
   audit?: string | boolean;
   "retry-model"?: string | boolean;
+  existence?: string | boolean;
+  /** Retired with the File Search store; passing it is an error. */
+  store?: string | boolean;
 }
 
-interface CiteResult {
-  cite: Citation;
-  status: Status;
-  response: string;
-  grounded?: boolean; // true = passage verified in source text, false = passage not found
-}
+export type CheckStatus = "SUPPORTED" | "INCONCLUSIVE" | "NOT_CHECKABLE" | "NO_FULLTEXT" | "ERROR";
 
-/**
- * Map a grounding verification result to a boolean | undefined for the report.
- * Returns undefined when grounding cannot be determined (non-supported status,
- * no passage, or no grounding method available).
- */
-function mapGroundingToBool(
-  cls: { status: string; supporting_passage: string },
-  result: { grounded: boolean; method: string },
-): boolean | undefined {
-  if (cls.status !== "SUPPORTED" && cls.status !== "PARTIAL") return undefined;
-  if (!cls.supporting_passage || cls.supporting_passage.length < 10) return undefined;
-  if (result.method === "none") return undefined;
-  return result.grounded;
-}
+const STATUSES: CheckStatus[] = ["SUPPORTED", "INCONCLUSIVE", "NOT_CHECKABLE", "NO_FULLTEXT", "ERROR"];
 
-const STATUS_GLYPH: Record<Status, string> = {
-  SUPPORTED: "\u2713 SUPPORTED",
-  PARTIAL: "\u26A0 PARTIAL",
-  UNSUPPORTED: "\u2717 UNSUPPORTED",
-  NOT_IN_STORE: "\u2298 NOT IN STORE",
-  ERROR: "\uD83D\uDCA5 ERROR",
+const STATUS_GLYPH: Record<CheckStatus, string> = {
+  SUPPORTED: "✓",
+  INCONCLUSIVE: "?",
+  NOT_CHECKABLE: "⊘",
+  NO_FULLTEXT: "⊗",
+  ERROR: "💥",
 };
+
+const STATUS_LABEL: Record<CheckStatus, string> = {
+  SUPPORTED: "Supported",
+  INCONCLUSIVE: "Inconclusive",
+  NOT_CHECKABLE: "Not checkable",
+  NO_FULLTEXT: "No full text",
+  ERROR: "Error",
+};
+
+/** Cites sharing one (file, line, claim): a compound cite like `[@a; @b]`, judged as one. */
+interface CiteGroup {
+  cites: Citation[];
+  /** Distinct resolved bibkeys, in cite order. */
+  bibkeys: string[];
+}
+
+/** One row of the report. */
+interface PointResult {
+  cite: Citation;
+  point: string;
+  status: CheckStatus;
+  /** The bibkeys the row names: the supporting sources for SUPPORTED, else all of them. */
+  bibkeys: string[];
+  /** Verbatim source text, taken from the tags the model returned. */
+  evidence: string[];
+  rationale: string;
+}
+
+/** One point judged against one source. */
+interface Judgement {
+  status: "SUPPORTED" | "INCONCLUSIVE" | "ERROR";
+  evidence: string[];
+  rationale: string;
+}
+
+interface Job {
+  id: number;
+  bibkey: string;
+  claim: BatchClaim;
+}
+
+interface Chunk {
+  key: string;
+  bibkey: string;
+  jobs: Job[];
+}
+
+interface LoadedSource {
+  doc: TaggedDocument;
+  title?: string;
+}
+
+/** How verdict requests travel: one Batch API job, or direct calls `concurrency` at a time. */
+type Transport = { batch: true } | { batch: false; concurrency: number };
 
 function readMarkdownFiles(draftsDir: string): { path: string; text: string }[] {
   const entries = readdirSync(draftsDir, { withFileTypes: true });
@@ -158,108 +240,175 @@ function readMarkdownFiles(draftsDir: string): { path: string; text: string }[] 
   return out;
 }
 
+function groupCites(cites: Citation[]): CiteGroup[] {
+  const map = new Map<string, CiteGroup>();
+  cites.forEach((c, i) => {
+    const key = c.unresolved ? `unresolved#${i}` : `${c.file}:${c.line}:${c.claim}`;
+    let g = map.get(key);
+    if (!g) {
+      g = { cites: [], bibkeys: [] };
+      map.set(key, g);
+    }
+    g.cites.push(c);
+    if (c.bibkey && !g.bibkeys.includes(c.bibkey)) g.bibkeys.push(c.bibkey);
+  });
+  return [...map.values()];
+}
+
+/** What the verdict prompt shows beside a point: the draft's own wording of it. */
+function claimFor(point: AttributedPoint): BatchClaim {
+  const c = point.cite;
+  const context: string[] = [];
+  if (point.text !== c.claim) context.push(`The draft says: ${c.claim}`);
+  if (c.parenthetical && c.bodyContext) context.push(`Body text: ${c.bodyContext}`);
+  if (c.signal) context.push(`Signal: ${c.signal}`);
+  if (c.locator) context.push(`Pinpoint: ${c.locator}`);
+  return context.length > 0 ? { text: point.text, context: context.join(" ") } : { text: point.text };
+}
+
+function gateReason(p: AttributedPoint): string {
+  if (p.gate === "unresolved") return `unresolved short form: ${p.cite.unresolved}`;
+  const why: string[] = [];
+  if (!p.directly_verifiable) why.push("not directly verifiable from the cited work");
+  if (!p.unambiguously_attributed) why.push("not unambiguously attributed to this cite");
+  return why.join("; ");
+}
+
+/** A model verdict, with its evidence resolved against the source it was judged on. */
+function toJudgement(v: BatchVerdict, doc: TaggedDocument): Judgement {
+  const { passages, valid } = resolveEvidenceTags(v.evidence_tags, doc);
+  if (v.verdict === "SUPPORTED" && valid.length === 0) {
+    return {
+      status: "INCONCLUSIVE",
+      evidence: [],
+      rationale: `no valid evidence tags: the model claimed support but named no sentence of the source. ${v.rationale}`.trim(),
+    };
+  }
+  return { status: v.verdict, evidence: passages, rationale: v.rationale };
+}
+
+/** Chunks of at most 8 jobs per bibkey, keyed `<bibkey>#<n>`. */
+function chunkJobs(jobs: Job[]): Chunk[] {
+  const byKey = new Map<string, Job[]>();
+  for (const j of jobs) byKey.set(j.bibkey, [...(byKey.get(j.bibkey) ?? []), j]);
+  const out: Chunk[] = [];
+  for (const [bibkey, list] of byKey) {
+    chunkClaims(list).forEach((js, i) => out.push({ key: `${bibkey}#${i + 1}`, bibkey, jobs: js }));
+  }
+  return out;
+}
+
 /**
- * Build a verification prompt for one or more citations sharing the same claim.
- * When bibkeys.length > 1, the prompt asks Gemini to evaluate the claim against
- * all sources together (compound-cite mode).
+ * Judge every job in `chunks`. Each chunk is one request; a claim number its
+ * reply leaves out is re-sent alone, and one still unanswered is ERROR.
  */
-export function buildGroupPrompt(cites: Citation[]): string {
-  const lines: string[] = [];
-  const bibkeys = cites.map((c) => c.bibkey);
-  const claim = cites[0].claim;
-  const signal = cites[0].signal;
-
-  if (bibkeys.length === 1) {
-    // Single-source prompt (original behavior).
-    if (signal) {
-      lines.push(
-        `Does the cited source titled '${bibkeys[0]}' generally support or relate to this proposition: ${claim}?`,
-      );
-      lines.push(
-        "Conceptual alignment is sufficient -- the source need not contain the exact words.",
-      );
-    } else {
-      lines.push(
-        `Does the source titled '${bibkeys[0]}' support this claim: ${claim}?`,
-      );
+async function judgeChunks(
+  chunks: Chunk[],
+  sources: Map<string, LoadedSource>,
+  opts: { model: string; transport: Transport; debug: boolean },
+): Promise<Map<number, Judgement>> {
+  const out = new Map<number, Judgement>();
+  if (chunks.length === 0) return out;
+  const promptOf = (c: Chunk, jobs: Job[]) => {
+    const src = sources.get(c.bibkey)!;
+    return buildBatchPrompt(src.doc, jobs.map((j) => j.claim), { title: src.title });
+  };
+  const direct = async (prompt: string): Promise<{ text: string; error?: string }> => {
+    try {
+      return { text: await generateJson(prompt, VERDICT_SCHEMA, { model: opts.model, debug: opts.debug }) };
+    } catch (err) {
+      return { text: "", error: errMsg(err) };
     }
-  } else {
-    // Compound-cite prompt: multiple sources should together cover the claim.
-    const nameList = bibkeys.map((k) => `'${k}'`).join(" and ");
-    if (signal) {
-      lines.push(
-        `Do the cited sources ${nameList}, considered as a set, generally support or relate to this proposition: ${claim}?`,
+  };
+  const directConcurrency = opts.transport.batch ? 5 : opts.transport.concurrency;
+
+  // 1. One request per chunk.
+  let replies: Array<{ text: string; error?: string }> | undefined;
+  if (opts.transport.batch) {
+    try {
+      log(`submitting ${chunks.length} verdict requests as one Batch API job (${opts.model})`);
+      const byKey = await submitJsonBatch(
+        chunks.map((c) => ({ key: c.key, prompt: promptOf(c, c.jobs) })),
+        VERDICT_SCHEMA,
+        { model: opts.model, debug: opts.debug, displayName: `cite-check-verdicts-${Date.now()}` },
       );
-      lines.push(
-        "IMPORTANT: this is a compound citation. Each source may only cover a fragment of the proposition. Return SUPPORTED if ANY source is topically related to ANY part of the proposition.",
-      );
-    } else {
-      lines.push(
-        `Do the sources ${nameList}, considered as a set, provide collective support for this claim: ${claim}?`,
-      );
-      lines.push(
-        "IMPORTANT: this is a compound citation. The claim is an authorial synthesis across multiple sources. No single source is expected to contain the full claim verbatim. Return SUPPORTED if the sources TOGETHER cover the key factual assertions in the claim. Return PARTIAL if they cover some but not all key assertions. Return UNSUPPORTED only if NO source is even topically related to any part of the claim.",
-      );
+      replies = chunks.map((c) => byKey.get(c.key) ?? { text: "", error: "no response in the batch output" });
+    } catch (err) {
+      log(`batch job failed (${errMsg(err)}); sending the ${chunks.length} requests directly`);
     }
   }
-
-  // Shared context (same across the group since they share the same claim).
-  const c = cites[0];
-
-  // When the claim is a parenthetical (thematic description of the source),
-  // add explicit guidance that this is a topic-level check, not a passage search.
-  if (c.parenthetical) {
-    lines.push(
-      "The claim above is a parenthetical description of what the source is about.",
-    );
-    lines.push(
-      "You only need to confirm the source is generally about this topic -- a matching abstract, introduction, or thesis statement is sufficient.",
-    );
+  if (!replies) {
+    let done = 0;
+    replies = await mapLimit(chunks, directConcurrency, async (c) => {
+      const r = await direct(promptOf(c, c.jobs));
+      done++;
+      if (opts.debug || done === chunks.length || done % 10 === 0) log(`${done}/${chunks.length} verdict requests done`);
+      return r;
+    });
   }
 
-  if (c.bodyContext) {
-    lines.push(`Body context: ${c.bodyContext}`);
-  }
-  if (c.footnoteContext) {
-    lines.push(`Footnote context: ${c.footnoteContext}`);
-  }
-  // Include locators from all cites in the group.
-  const locators = cites
-    .filter((ci) => ci.locator)
-    .map((ci) => `${ci.bibkey}: ${ci.locator}`);
-  if (locators.length === 1) {
-    lines.push(`Focus on ${locators[0]} if specified.`);
-  } else if (locators.length > 1) {
-    lines.push(`Locators: ${locators.join("; ")}.`);
-  }
+  // 2. Parse by claim number; collect what came back unanswered.
+  const resend: Array<{ chunk: Chunk; job: Job; firstError?: string }> = [];
+  chunks.forEach((c, i) => {
+    const reply = replies![i];
+    const { byNumber, missing } = parseBatchVerdicts(reply.text, c.jobs.length);
+    const doc = sources.get(c.bibkey)!.doc;
+    for (const [n, v] of byNumber) out.set(c.jobs[n - 1].id, toJudgement(v, doc));
+    for (const n of missing) resend.push({ chunk: c, job: c.jobs[n - 1], firstError: reply.error });
+  });
 
-  if (bibkeys.length > 1) {
-    // Compound cites: ask for one best passage (aligns with single supporting_passage field)
-    if (signal || c.parenthetical) {
-      lines.push(
-        "Quote the closest supporting passage from whichever source provides the best match; respond UNSUPPORTED only if completely unrelated.",
-      );
-    } else {
-      lines.push(
-        "Quote the most relevant passage from whichever source provides the strongest support.",
-      );
-    }
-  } else {
-    // Single-source cites: original behavior
-    if (signal || c.parenthetical) {
-      lines.push(
-        "Quote the closest supporting passage from each source if any; respond UNSUPPORTED only if completely unrelated.",
-      );
-    } else {
-      lines.push(
-        "Quote the supporting passage from each source if yes; respond UNSUPPORTED if no.",
-      );
-      lines.push(
-        "Quote the EXACT text from the source — copy verbatim, do not paraphrase or summarize. The supporting_passage must be a direct quote.",
-      );
-    }
+  // 3. Re-send each unanswered claim alone.
+  if (resend.length > 0) {
+    log(`re-sending ${resend.length} unanswered claim(s) one at a time`);
+    await mapLimit(resend, directConcurrency, async ({ chunk, job, firstError }) => {
+      const reply = await direct(promptOf(chunk, [job]));
+      const v = parseBatchVerdicts(reply.text, 1).byNumber.get(1);
+      if (v) {
+        out.set(job.id, toJudgement(v, sources.get(chunk.bibkey)!.doc));
+        return;
+      }
+      const why = reply.error ?? firstError;
+      out.set(job.id, {
+        status: "ERROR",
+        evidence: [],
+        rationale: `no verdict returned, even when sent alone${why ? ` (${why})` : ""}`,
+      });
+    });
   }
-  return lines.join(" ").trim();
+  return out;
+}
+
+/** One point's result across every source it cites: SUPPORTED if any one source supports it. */
+function combine(
+  point: AttributedPoint,
+  bibkeys: string[],
+  judged: Array<{ bibkey: string; j: Judgement }>,
+  noText: Array<{ bibkey: string; reason: string }>,
+): PointResult {
+  const base = { cite: point.cite, point: point.text };
+  const label = (k: string, s: string) => (bibkeys.length > 1 ? `${k}: ${s}` : s);
+  const noTextNote = noText.map((n) => label(n.bibkey, `no full text (${n.reason})`));
+  if (judged.length === 0) {
+    return { ...base, status: "NO_FULLTEXT", bibkeys, evidence: [], rationale: noTextNote.join("; ") };
+  }
+  const supporters = judged.filter((x) => x.j.status === "SUPPORTED");
+  if (supporters.length > 0) {
+    return {
+      ...base,
+      status: "SUPPORTED",
+      bibkeys: supporters.map((x) => x.bibkey),
+      evidence: [...new Set(supporters.flatMap((x) => x.j.evidence))],
+      rationale: supporters.map((x) => label(x.bibkey, x.j.rationale)).join("; "),
+    };
+  }
+  const status = judged.some((x) => x.j.status === "ERROR") ? "ERROR" : "INCONCLUSIVE";
+  return {
+    ...base,
+    status,
+    bibkeys,
+    evidence: [...new Set(judged.flatMap((x) => x.j.evidence))],
+    rationale: [...judged.map((x) => label(x.bibkey, x.j.rationale)), ...noTextNote].join("; "),
+  };
 }
 
 function truncate(s: string, n: number): string {
@@ -268,8 +417,8 @@ function truncate(s: string, n: number): string {
 }
 
 function escapeCell(s: string): string {
-  // Pipes break markdown tables; replace with U+2758. Newlines become spaces.
-  return s.replace(/\|/g, "\u2758").replace(/\s+/g, " ").trim();
+  // `\|` keeps a pipe in a markdown table cell and renders as `|`. Newlines become spaces.
+  return s.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
 }
 
 function relPath(absPath: string, draftsDir: string): string {
@@ -280,32 +429,35 @@ function relPath(absPath: string, draftsDir: string): string {
   return absPath;
 }
 
+const SHORT_FORM_LABEL: Record<string, string> = { id: "Id.", supra: "supra", short: "short form" };
+
+function pointCell(r: PointResult): string {
+  const c = r.cite;
+  const signal = c.signal ? `[${c.signal}] ` : "";
+  const short = c.shortForm ? `(${SHORT_FORM_LABEL[c.shortForm] ?? c.shortForm}) ` : "";
+  const fn = c.footnoteContext ? " (see fn)" : "";
+  return signal + short + truncate(r.point, 160) + fn;
+}
+
 function renderReport(
-  results: CiteResult[],
+  results: PointResult[],
   meta: {
     fileCount: number;
     citationCount: number;
     draftsDir: string;
     model: string;
     retryModel: string;
+    noFullText: Array<{ bibkey: string; title?: string; reason: string; points: number }>;
+    existence?: Map<string, LookupResult>;
   },
 ): string {
-  const counts: Record<Status, number> = {
-    SUPPORTED: 0,
-    PARTIAL: 0,
-    UNSUPPORTED: 0,
-    NOT_IN_STORE: 0,
-    ERROR: 0,
-  };
+  const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<CheckStatus, number>;
   for (const r of results) counts[r.status]++;
 
-  // Sort by file then line.
-  const sorted = [...results].sort((a, b) => {
-    if (a.cite.file !== b.cite.file) {
-      return a.cite.file.localeCompare(b.cite.file);
-    }
-    return a.cite.line - b.cite.line;
-  });
+  const sorted = [...results].sort((a, b) =>
+    a.cite.file !== b.cite.file ? a.cite.file.localeCompare(b.cite.file) : a.cite.line - b.cite.line,
+  );
+  const where = (r: PointResult) => `${relPath(r.cite.file, meta.draftsDir)}:${r.cite.line}`;
 
   const lines: string[] = [];
   lines.push("# Citation Review");
@@ -315,47 +467,82 @@ function renderReport(
   // which model produced it.
   lines.push(`Model: ${meta.model} (retry: ${meta.retryModel})`);
   lines.push(
-    `Drafts scanned: ${meta.fileCount} files, ${meta.citationCount} citations`,
+    `Drafts scanned: ${meta.fileCount} files, ${meta.citationCount} citations, ${results.length} points`,
   );
   lines.push("");
-  // Intentional strict equality: false = verified ungrounded, undefined = not checked
-  const ungroundedCount = results.filter(
-    (r) => r.grounded === false && (r.status === "SUPPORTED" || r.status === "PARTIAL"),
-  ).length;
-
   lines.push("## Summary");
-  lines.push(`- \u2713 Supported: ${counts.SUPPORTED}`);
-  lines.push(`- \u26A0 Partial: ${counts.PARTIAL}`);
-  lines.push(`- \u2717 Unsupported: ${counts.UNSUPPORTED}`);
-  lines.push(`- \u2298 Not in store: ${counts.NOT_IN_STORE}`);
-  lines.push(`- \uD83D\uDCA5 Error: ${counts.ERROR}`);
-  if (ungroundedCount > 0) {
-    lines.push(`- \u2757 Ungrounded passages: ${ungroundedCount} (model-reported passage not found in source text)`);
-  }
+  for (const s of STATUSES) lines.push(`- ${STATUS_GLYPH[s]} ${STATUS_LABEL[s]}: ${counts[s]}`);
   lines.push("");
   lines.push("## Details");
   lines.push("");
-  lines.push("| Status | File:Line | Bibkey | Claim | Response |");
-  lines.push("|--------|-----------|--------|-------|----------|");
+  lines.push("| Status | File:Line | Bibkey | Point | Evidence | Rationale |");
+  lines.push("|--------|-----------|--------|-------|----------|-----------|");
   for (const r of sorted) {
-    const fileLine = `${relPath(r.cite.file, meta.draftsDir)}:${r.cite.line}`;
-    const fnTag = r.cite.footnoteContext ? " (see fn)" : "";
-    const signalTag = r.cite.signal ? `[${r.cite.signal}] ` : "";
-    const claim = signalTag + truncate(r.cite.claim, 100) + fnTag;
-    const resp = truncate(r.response, 200);
-    // Intentional strict equality: false = verified ungrounded, undefined = not checked
-    const groundingFlag =
-      r.grounded === false && (r.status === "SUPPORTED" || r.status === "PARTIAL")
-        ? " [UNGROUNDED]"
-        : "";
+    const evidence = r.evidence.map((p) => `"${p}"`).join(" … ");
     lines.push(
-      `| ${STATUS_GLYPH[r.status]}${groundingFlag} | ${escapeCell(fileLine)} | ${escapeCell(
-        r.cite.bibkey,
-      )} | ${escapeCell(claim)} | ${escapeCell(resp)} |`,
+      `| ${STATUS_GLYPH[r.status]} ${r.status} | ${escapeCell(where(r))} | ${escapeCell(r.bibkeys.join("; ") || "—")} | ${escapeCell(
+        pointCell(r),
+      )} | ${escapeCell(evidence)} | ${escapeCell(truncate(r.rationale, 400))} |`,
     );
   }
   lines.push("");
+
+  const gated = sorted.filter((r) => r.status === "NOT_CHECKABLE" && !r.cite.unresolved);
+  if (gated.length > 0) {
+    lines.push("## Not checkable");
+    lines.push("");
+    lines.push("Points the triage gate held back; they were not sent for a verdict.");
+    lines.push("");
+    for (const r of gated) {
+      lines.push(`- ${where(r)} ${r.bibkeys.join("; ")}: "${r.point}" — ${r.rationale}`);
+    }
+    lines.push("");
+  }
+
+  if (meta.noFullText.length > 0) {
+    lines.push("## No full text — fetch with the fetch-paper skill, then rerun");
+    lines.push("");
+    for (const n of meta.noFullText) {
+      const title = n.title ? ` "${n.title}"` : "";
+      lines.push(`- ${n.bibkey}${title} (${n.points} point${n.points === 1 ? "" : "s"}): ${n.reason}`);
+    }
+    lines.push("");
+  }
+
+  const unresolved = sorted.filter((r) => r.cite.unresolved);
+  if (unresolved.length > 0) {
+    lines.push("## Unresolved short forms");
+    lines.push("");
+    for (const r of unresolved) {
+      const form = SHORT_FORM_LABEL[r.cite.shortForm ?? ""] ?? "short form";
+      lines.push(`- ${where(r)} ${form}: "${r.cite.claim}" — ${r.cite.unresolved}`);
+    }
+    lines.push("");
+  }
+
+  if (meta.existence) {
+    lines.push("## Reference existence");
+    lines.push("");
+    lines.push("Field-level CrossRef/OpenAlex check of each cited bib entry (source-verify).");
+    lines.push("");
+    lines.push(formatExistenceReport(meta.existence));
+    lines.push("");
+  }
   return lines.join("\n");
+}
+
+/** Field-level existence check of `bibkeys`, read from the bib files themselves. */
+async function checkExistence(bibPaths: string[], bibkeys: string[]): Promise<Map<string, LookupResult>> {
+  const fields = new Map<string, RefFields>();
+  for (const bp of bibPaths) {
+    for (const [k, f] of parseBibFields(readFileSync(bp, "utf-8"))) if (!fields.has(k)) fields.set(k, f);
+  }
+  const out = new Map<string, LookupResult>();
+  for (const k of bibkeys) {
+    const ref = fields.get(k);
+    out.set(k, ref ? await lookupReference(ref) : { ...(await lookupReference({})), note: "not in any bib file" });
+  }
+  return out;
 }
 
 export async function cmdCiteCheck(
@@ -365,6 +552,14 @@ export async function cmdCiteCheck(
 ): Promise<number> {
   // No positional args.
   void args;
+
+  if (flags.store !== undefined) {
+    printError(
+      "--store is retired: cite-check no longer uses a Gemini File Search store. Each source's text is " +
+        "now sent inline, tagged by sentence. Drop --store.",
+    );
+    return 1;
+  }
 
   // Collect --bib paths: prefer explicit parameter, fall back to scanning argv.
   const resolvedBibPaths: string[] = bibPaths
@@ -383,7 +578,7 @@ export async function cmdCiteCheck(
 
   if (resolvedBibPaths.length === 0) {
     printError(
-      "Usage: cite-check --bib <path> [--bib <path2>] [--drafts <dir>] [--out <path>] [--dry-run] [--sequential] [--fast] [--audit] [--retry-model <model>] [--limit <n>] [--debug]",
+      "Usage: cite-check --bib <path> [--bib <path2>] [--drafts <dir>] [--out <path>] [--dry-run] [--sequential] [--fast] [--audit] [--retry-model <model>] [--existence] [--limit <n>] [--debug]",
     );
     return 1;
   }
@@ -398,7 +593,7 @@ export async function cmdCiteCheck(
   );
   const dryRun = !!flags["dry-run"];
   const debug = !!flags.debug;
-  // The retry leg escalates an UNSUPPORTED verdict, so it takes the 'pro' role.
+  // The retry leg re-judges an INCONCLUSIVE point, so it takes the 'pro' role.
   const retryModel = resolveModel(
     "pro",
     typeof flags["retry-model"] === "string" ? flags["retry-model"] : undefined,
@@ -411,46 +606,36 @@ export async function cmdCiteCheck(
     }
     return undefined;
   })();
+  const transport: Transport = flags.sequential
+    ? { batch: false, concurrency: 1 }
+    : flags.fast
+      ? { batch: false, concurrency: 10 }
+      : { batch: true };
 
-  // 1. Read drafts and extract citations.
+  // 1. Read drafts.
   let files: { path: string; text: string }[];
   try {
     files = readMarkdownFiles(draftsDir);
   } catch (err) {
-    printError(
-      `failed to read drafts dir ${draftsDir}: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
+    printError(`failed to read drafts dir ${draftsDir}: ${errMsg(err)}`);
     return 1;
   }
   if (files.length === 0) {
     printError(`no .md files found in ${draftsDir}`);
     return 1;
   }
-
-  const allCites: Citation[] = [];
-  for (const f of files) {
-    allCites.push(...extractCitations(f.text, f.path));
-  }
-  process.stderr.write(
-    `[cite-check] scanned ${files.length} files, found ${allCites.length} citations\n`,
-  );
-
-  // Apply --limit if set.
-  const cites = limit !== undefined ? allCites.slice(0, limit) : allCites;
-  if (limit !== undefined) {
-    process.stderr.write(
-      `[cite-check] --limit=${limit}: checking first ${cites.length} citations\n`,
+  if (existsSync(join(draftsDir, ".cite-check-store.json"))) {
+    log(
+      "drafts/.cite-check-store.json is left over from the retired File Search path; nothing reads it, " +
+        "and it can be deleted",
     );
   }
 
-  // Parse bib files for PDF mappings (merge all; entry with file wins over entry without).
+  // 2. Parse bib files (merge all; entry with file wins over entry without).
   const bibMap = new Map<string, BibEntry>();
   for (const bp of resolvedBibPaths) {
     try {
       const entries = parseBibFile(bp);
-      // Merge: prefer entries with file fields over entries without.
       // Among entries that both have (or both lack) file fields, first bib wins.
       for (const [key, entry] of entries) {
         const existing = bibMap.get(key);
@@ -460,30 +645,33 @@ export async function cmdCiteCheck(
           bibMap.set(key, entry);
         }
       }
-      process.stderr.write(
-        `[cite-check] parsed ${entries.size} entries from ${bp}\n`,
-      );
+      log(`parsed ${entries.size} entries from ${bp}`);
     } catch (err) {
-      printError(
-        `failed to parse bib file ${bp}: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      printError(`failed to parse bib file ${bp}: ${errMsg(err)}`);
       return 1;
     }
   }
-  if (resolvedBibPaths.length > 0) {
-    const withFile = [...bibMap.values()].filter((e) => e.filePath).length;
-    process.stderr.write(
-      `[cite-check] ${bibMap.size} total bib entries (${withFile} with PDFs) across ${resolvedBibPaths.length} file(s)\n`,
-    );
+  const withFile = [...bibMap.values()].filter((e) => e.filePath).length;
+  log(`${bibMap.size} total bib entries (${withFile} with files) across ${resolvedBibPaths.length} file(s)`);
+  const bibDirs = resolvedBibPaths.map((p) => dirname(p));
+
+  // 3. Extract citations, short forms resolved against the bib's authors.
+  const authors = new Map<string, { author?: string }>();
+  for (const [k, e] of bibMap) authors.set(k, { author: e.authorField ?? e.author });
+  const allCites: Citation[] = [];
+  for (const f of files) {
+    allCites.push(...extractCitations(f.text, f.path, { bib: authors }));
   }
+  log(`scanned ${files.length} files, found ${allCites.length} citations`);
+
+  const cites = limit !== undefined ? allCites.slice(0, limit) : allCites;
+  if (limit !== undefined) {
+    log(`--limit=${limit}: checking first ${cites.length} citations`);
+  }
+  const citedBibkeys = [...new Set(cites.map((c) => c.bibkey).filter(Boolean))];
 
   // -- Audit mode: check source availability and exit (no Gemini queries).
-  const auditMode = !!flags.audit;
-
-  if (auditMode) {
-    const citedBibkeys = [...new Set(cites.map((c) => c.bibkey))];
-    const bibDirsForAudit = resolvedBibPaths.map((p) => dirname(p));
-
+  if (flags.audit) {
     const hasPdf: string[] = [];
     const missingPdf: Array<{ bibkey: string; title: string }> = [];
     const noInfo: string[] = [];
@@ -496,9 +684,9 @@ export async function cmdCiteCheck(
         continue;
       }
 
-      // Check if PDF exists on disk (with cross-directory resolution)
+      // Check if the file exists on disk (with cross-directory resolution)
       if (entry.filePath || entry.fileRelPath) {
-        const resolved = resolveFileAcrossDirs(entry, bibDirsForAudit, debug);
+        const resolved = resolveFileAcrossDirs(entry, bibDirs, debug);
         if (resolved) {
           hasPdf.push(bibkey);
           continue;
@@ -544,422 +732,144 @@ export async function cmdCiteCheck(
     return missingCount > 0 ? 1 : 0;
   }
 
-  // 2. Create or reuse File Search store, import cited files.
-  const storeStatePath = join(draftsDir, ".cite-check-store.json");
-  let storeName = "";
-  const bibDirs = resolvedBibPaths.map((p) => dirname(p));
-  // Track which bibkeys are importable (have file paths) for NOT_IN_STORE logic
-  const importableBibkeys = new Set<string>();
-  // Cache resolved paths so importToStore does not re-resolve them
-  const resolvedPathsMap = new Map<string, string>();
+  const groups = groupCites(cites);
+  const reps = groups.map((g) => g.cites[0]);
+  const groupOf = new Map(reps.map((c, i) => [c, groups[i]] as const));
+  const triageChunks = chunkClaims(reps, TRIAGE_CHUNK);
 
-  if (!dryRun) {
-    try {
-      if (bibMap.size > 0) {
-        const citedBibkeys = [...new Set(cites.map((c) => c.bibkey))];
-
-        // Determine which bibkeys have importable files
-        for (const bibkey of citedBibkeys) {
-          const entry = bibMap.get(bibkey);
-          if (entry && (entry.filePath || entry.fileRelPath)) {
-            const resolved = resolveFileAcrossDirs(entry, bibDirs, debug);
-            if (resolved) {
-              importableBibkeys.add(bibkey);
-              resolvedPathsMap.set(bibkey, resolved);
-            }
-          }
-        }
-
-        // Surgical sync: only sources whose bytes changed are re-imported.
-        // syncStore logs which path it took (reuse / surgical / rebuild) and why.
-        const syncResult = await syncStore({
-          statePath: storeStatePath,
-          bibMap,
-          citedBibkeys,
-          bibDirs,
-          resolvedPaths: resolvedPathsMap,
-          debug,
-        });
-        storeName = syncResult.storeName;
-        process.stderr.write(
-          `[cite-check] store ${syncResult.mode} (${syncResult.reason}): ` +
-          `${syncResult.importedBibkeys.length}/${citedBibkeys.length} sources in store\n`,
-        );
-
-        // The sync result is the authority on what is actually in the store —
-        // a key whose delete succeeded but whose import failed is absent here,
-        // and so reports NOT_IN_STORE rather than silently stale.
-        importableBibkeys.clear();
-        for (const bk of syncResult.importedBibkeys) {
-          importableBibkeys.add(bk);
-        }
-      }
-    } catch (err) {
-      printError(`Store setup failed: ${err instanceof Error ? err.message : String(err)}`);
-      return 1;
-    }
-  }
-
-  // 2b. Group citations that share the same (file, line, claim) -- these are
-  //     compound cites from multi-cite brackets like [@a; @b]. Each group is
-  //     queried as a unit so Gemini can see all sources.
-  interface CiteGroup {
-    cites: Citation[];
-    key: string;
-  }
-  const groupMap = new Map<string, CiteGroup>();
-  for (const c of cites) {
-    const key = `${c.file}:${c.line}:${c.claim}`;
-    let g = groupMap.get(key);
-    if (!g) {
-      g = { cites: [], key };
-      groupMap.set(key, g);
-    }
-    g.cites.push(c);
-  }
-  const groups = [...groupMap.values()];
-  const compoundCount = groups.filter((g) => g.cites.length > 1).length;
-  if (compoundCount > 0) {
-    process.stderr.write(
-      `[cite-check] ${compoundCount} compound-cite groups detected (will query jointly)\n`,
-    );
-  }
-
-  // 3. Iterate cite groups, classify each.
-  const results: CiteResult[] = [];
-  // Batch mode (Gemini Batch API) is the default.
+  // -- Dry run: show what would be sent; no requests, no text extraction.
   if (dryRun) {
-    process.stderr.write(
-      `[cite-check] dry-run: would query Gemini for ${groups.length} groups (${cites.length} citations)\n`,
-    );
-    for (const g of groups) {
-      const prompt = buildGroupPrompt(g.cites);
-      const bibkeys = g.cites.map((c) => c.bibkey).join("+");
-      const c0 = g.cites[0];
-      console.log(
-        `--- ${bibkeys} @ ${relPath(c0.file, draftsDir)}:${c0.line} ---\n${prompt}\n`,
-      );
+    log(`dry-run: ${groups.length} cite groups (${cites.length} citations), ${triageChunks.length} triage request(s); nothing sent`);
+    triageChunks.forEach((chunk, i) => {
+      if (chunk.every((c) => c.unresolved)) return;
+      console.log(`--- triage ${i + 1}/${triageChunks.length} ---\n${buildTriagePrompt(chunk)}`);
+    });
+    console.log("--- sources ---");
+    for (const k of citedBibkeys) {
+      const entry = bibMap.get(k);
+      const path = entry ? resolveFileAcrossDirs(entry, bibDirs, debug) : null;
+      console.log(`${k}: ${path ?? (entry ? "no local file" : "not in any bib file")}`);
     }
     return 0;
-  } else if (!!flags.fast) {
-    // FAST MODE: concurrent queryCitationFileSearch calls (10x faster, 2x cost)
-    const QUERY_CONCURRENCY = 10;
+  }
 
-    // Build task list (same NOT_IN_STORE logic as batch)
-    const queryTasks: Array<{ group: typeof groups[0]; inStore: Citation[] }> = [];
-    for (const g of groups) {
-      const inStore = g.cites.filter((c) => importableBibkeys.has(c.bibkey));
-      const notInStore = g.cites.filter((c) => !importableBibkeys.has(c.bibkey));
-      for (const c of notInStore) {
-        results.push({ cite: c, status: "NOT_IN_STORE", response: `Bibkey \`${c.bibkey}\` not uploaded.` });
-      }
-      if (inStore.length === 0) continue;
-      queryTasks.push({ group: g, inStore });
+  // 4. Triage gate. A failed call judges each of its cites whole.
+  const triageConcurrency = transport.batch ? 4 : transport.concurrency === 1 ? 1 : 4;
+  const triaged = await mapLimit(triageChunks, triageConcurrency, async (chunk, i) => {
+    if (chunk.every((c) => c.unresolved)) return parseTriage("", chunk);
+    try {
+      const raw = await generateJson(buildTriagePrompt(chunk), TRIAGE_SCHEMA, { model: DEFAULT_MODEL, debug });
+      return parseTriage(raw, chunk);
+    } catch (err) {
+      log(`triage ${i + 1}/${triageChunks.length} failed (${errMsg(err)}); judging its cites whole`);
+      return parseTriage("", chunk);
     }
+  });
+  const { checkable, notCheckable } = partitionPoints(triaged.flat());
+  log(`triage: ${checkable.length} checkable point(s), ${notCheckable.length} not checkable`);
 
-    if (queryTasks.length > 0) {
-      process.stderr.write(
-        `[cite-check] fast mode: querying ${queryTasks.length} groups (concurrency=${QUERY_CONCURRENCY})...\n`,
-      );
+  const results: PointResult[] = notCheckable.map((p) => ({
+    cite: p.cite,
+    point: p.text,
+    status: "NOT_CHECKABLE",
+    bibkeys: groupOf.get(p.cite)!.bibkeys,
+    evidence: [],
+    rationale: gateReason(p),
+  }));
 
-      let completed = 0;
-      for (let i = 0; i < queryTasks.length; i += QUERY_CONCURRENCY) {
-        const chunk = queryTasks.slice(i, i + QUERY_CONCURRENCY);
-        const chunkResults = await Promise.all(chunk.map(async ({ group: g, inStore }) => {
-          const bibkeys = inStore.map((c) => c.bibkey);
-          const prompt = buildGroupPrompt(inStore);
-          try {
-            const geminiResult = await queryCitationFileSearch({
-              storeName,
-              bibkeys,
-              prompt,
-              debug,
-              retryModel,
-            });
-            completed++;
-            return { group: g, inStore, result: geminiResult, error: undefined as string | undefined };
-          } catch (err) {
-            completed++;
-            return { group: g, inStore, result: null, error: err instanceof Error ? err.message : String(err) };
-          }
-        }));
-
-        for (const { group: g, inStore, result, error } of chunkResults) {
-          if (!result) {
-            for (const c of inStore) {
-              results.push({ cite: c, status: "ERROR", response: `Gemini error: ${error}` });
-            }
-            continue;
-          }
-          const cls = result.classification;
-          const snippet = cls.supporting_passage
-            ? `"${cls.supporting_passage.slice(0, 280)}"`
-            : cls.explanation.slice(0, 300);
-          const groundingResult = verifyGroundingWithFallback({
-            passage: cls.supporting_passage,
-            groundingChunks: result.groundingChunks,
-            expectedBibkeys: inStore.map((c) => c.bibkey),
-            signal: g.cites[0]?.signal,
-          });
-          const grounded = mapGroundingToBool(cls, groundingResult);
-          for (const c of inStore) {
-            results.push({ cite: c, status: cls.status, response: snippet, grounded });
-          }
-        }
-
-        process.stderr.write(`[cite-check] ${completed}/${queryTasks.length} queries done\n`);
-      }
-    }
-  } else if (!flags.sequential) {
-    // BATCH MODE: File Search Batch API job for all citation queries.
-    const batchRequests: FileSearchBatchRequest[] = [];
-
-    for (const g of groups) {
-      const inStore = g.cites.filter((c) => importableBibkeys.has(c.bibkey));
-      const notInStore = g.cites.filter((c) => !importableBibkeys.has(c.bibkey));
-
-      for (const c of notInStore) {
-        results.push({
-          cite: c,
-          status: "NOT_IN_STORE",
-          response: `Bibkey \`${c.bibkey}\` not uploaded.`,
-        });
-      }
-
-      if (inStore.length === 0) continue;
-
-      const bibkeys = inStore.map((c) => c.bibkey);
-      const prompt = buildGroupPrompt(inStore);
-      batchRequests.push({ key: g.key, bibkeys, prompt });
-    }
-
-    if (batchRequests.length > 0) {
-      process.stderr.write(
-        `[cite-check] batch mode: submitting ${batchRequests.length} queries as File Search Batch job...\n`,
-      );
-
-      const batchResults = await submitBatchFileSearch(batchRequests, {
-        storeName,
-        debug,
-        retryModel,
-      });
-
-      // Map results back to cite groups by key
-      const resultByKey = new Map(batchResults.map((r) => [r.key, r]));
-
-      for (const g of groups) {
-        const inStore = g.cites.filter((c) => importableBibkeys.has(c.bibkey));
-        if (inStore.length === 0) continue;
-
-        const batchResult = resultByKey.get(g.key);
-        if (!batchResult) {
-          for (const c of inStore) {
-            results.push({ cite: c, status: "ERROR", response: "No batch result returned" });
-          }
-          continue;
-        }
-
-        const cls = batchResult.classification;
-        const snippet = cls.supporting_passage
-          ? `"${cls.supporting_passage.slice(0, 280)}"`
-          : cls.explanation.slice(0, 300);
-
-        const groundingResult = verifyGroundingWithFallback({
-          passage: cls.supporting_passage,
-          groundingChunks: batchResult.groundingChunks,
-          expectedBibkeys: inStore.map((c) => c.bibkey),
-          signal: g.cites[0]?.signal,
-        });
-        const grounded = mapGroundingToBool(cls, groundingResult);
-
-        for (const c of inStore) {
-          results.push({ cite: c, status: cls.status, response: snippet, grounded });
-        }
-      }
-    }
-  } else {
-    // SEQUENTIAL MODE: query Gemini one group at a time via File Search
-    let queryIdx = 0;
-    for (const g of groups) {
-      const c0 = g.cites[0];
-
-      // 3a. Partition: which bibkeys are importable vs not?
-      const inStore = g.cites.filter((c) => importableBibkeys.has(c.bibkey));
-      const notInStore = g.cites.filter((c) => !importableBibkeys.has(c.bibkey));
-
-      // Tag NOT_IN_STORE cites immediately.
-      for (const c of notInStore) {
-        results.push({
-          cite: c,
-          status: "NOT_IN_STORE",
-          response: `Bibkey \`${c.bibkey}\` not uploaded.`,
-        });
-      }
-
-      // If no cites have files, nothing to query.
-      if (inStore.length === 0) continue;
-
-      queryIdx++;
-
-      const bibkeys = inStore.map((c) => c.bibkey);
-      const prompt = buildGroupPrompt(inStore);
-      const label = bibkeys.join("+");
-      process.stderr.write(
-        `[cite-check] ${queryIdx}/${groups.length} ${label} @ ${relPath(
-          c0.file,
-          draftsDir,
-        )}:${c0.line} ...`,
-      );
-
-      try {
-        const geminiResult = await queryCitationFileSearch({
-          storeName,
-          bibkeys,
-          prompt,
-          debug,
-          retryModel,
-        });
-
-        const cls = geminiResult.classification;
-        const snippet = cls.supporting_passage
-          ? `"${cls.supporting_passage.slice(0, 280)}"`
-          : cls.explanation.slice(0, 300);
-
-        // Post-hoc grounding using verifyGroundingWithFallback
-        const groundingResult = verifyGroundingWithFallback({
-          passage: cls.supporting_passage,
-          groundingChunks: geminiResult.groundingChunks,
-          expectedBibkeys: bibkeys,
-          signal: inStore[0]?.signal,
-        });
-        const grounded = mapGroundingToBool(cls, groundingResult);
-
-        // Intentional strict equality: false = verified ungrounded, undefined = not checked
-        const groundingTag = grounded === false ? " [UNGROUNDED]" : "";
-        process.stderr.write(` ${cls.status}${groundingTag} (${geminiResult.durationMs}ms)\n`);
-        // All cites in the group share the joint verdict and response.
-        for (const c of inStore) {
-          results.push({ cite: c, status: cls.status, response: snippet, grounded });
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        process.stderr.write(` error\n`);
-        for (const c of inStore) {
-          results.push({
-            cite: c,
-            status: "ERROR",
-            response: `Gemini error: ${msg}`,
-          });
-        }
+  // 5. Load and tag the full text of every source a checkable point cites.
+  const neededKeys = [...new Set(checkable.flatMap((p) => groupOf.get(p.cite)!.bibkeys))];
+  const texts = await loadSourceTexts(neededKeys, bibMap, bibDirs, { debug });
+  const sources = new Map<string, LoadedSource>();
+  const noTextReason = new Map<string, string>();
+  for (const k of neededKeys) {
+    const t = texts.get(k);
+    if (t?.ok) {
+      const doc = tagDocument(t.text);
+      if (doc.tags.size > 0) {
+        sources.set(k, { doc, title: bibMap.get(k)?.title });
         continue;
       }
     }
+    noTextReason.set(k, t && !t.ok ? t.reason : "no text in the file");
   }
+  log(`sources: ${sources.size} with full text, ${noTextReason.size} without`);
 
-  // 3b. Retry ERROR results sequentially (batch flakiness recovery).
-  const errorIndices = results
-    .map((r, i) => r.status === "ERROR" ? i : -1)
-    .filter((i) => i >= 0);
-  if (errorIndices.length > 0) {
-    // Deduplicate by group key so compound cites retry once
-    const errorGroups = new Map<string, { groupKey: string; indices: number[] }>();
-    for (const idx of errorIndices) {
-      const r = results[idx];
-      const gKey = `${r.cite.file}:${r.cite.line}:${r.cite.claim}`;
-      let entry = errorGroups.get(gKey);
-      if (!entry) {
-        entry = { groupKey: gKey, indices: [] };
-        errorGroups.set(gKey, entry);
-      }
-      entry.indices.push(idx);
-    }
+  // 6. Verdicts: one job per (point, source with text), chunked per source.
+  const jobs: Job[] = [];
+  const jobsOfPoint = checkable.map((p) =>
+    groupOf.get(p.cite)!.bibkeys.filter((k) => sources.has(k)).map((bibkey) => {
+      const job: Job = { id: jobs.length, bibkey, claim: claimFor(p) };
+      jobs.push(job);
+      return job;
+    }),
+  );
+  const judgements = await judgeChunks(chunkJobs(jobs), sources, { model: DEFAULT_MODEL, transport, debug });
 
-    process.stderr.write(
-      `[cite-check] retrying ${errorIndices.length} ERROR results (${errorGroups.size} groups) sequentially...\n`,
+  // 6b. Re-judge INCONCLUSIVE with the retry model; keep its answer only when it finds support.
+  // A point another of its sources already supports is not INCONCLUSIVE, so it is not re-sent.
+  if (retryModel !== DEFAULT_MODEL) {
+    const supported = new Set(
+      jobsOfPoint.flatMap((js) => (js.some((j) => judgements.get(j.id)?.status === "SUPPORTED") ? js.map((j) => j.id) : [])),
     );
-
-    for (const [gKey, { indices }] of errorGroups) {
-      const cites = indices.map((i) => results[i].cite);
-      const inStore = cites.filter((c) => importableBibkeys.has(c.bibkey));
-      if (inStore.length === 0) continue;
-
-      const bibkeys = inStore.map((c) => c.bibkey);
-      const prompt = buildGroupPrompt(inStore);
-      const label = bibkeys.join("+");
-      process.stderr.write(`[cite-check] retry ${label} ...`);
-
-      try {
-        const geminiResult = await queryCitationFileSearch({
-          storeName,
-          bibkeys,
-          prompt,
-          debug,
-          retryModel,
-        });
-
-        const cls = geminiResult.classification;
-        const snippet = cls.supporting_passage
-          ? `"${cls.supporting_passage.slice(0, 280)}"`
-          : cls.explanation.slice(0, 300);
-
-        const groundingResult = verifyGroundingWithFallback({
-          passage: cls.supporting_passage,
-          groundingChunks: geminiResult.groundingChunks,
-          expectedBibkeys: bibkeys,
-          signal: inStore[0]?.signal,
-        });
-        const grounded = mapGroundingToBool(cls, groundingResult);
-
-        const groundingTag = grounded === false ? " [UNGROUNDED]" : "";
-        process.stderr.write(` ${cls.status}${groundingTag} (${geminiResult.durationMs}ms)\n`);
-
-        // Replace ERROR entries in-place
-        for (const idx of indices) {
-          results[idx] = { cite: results[idx].cite, status: cls.status, response: snippet, grounded };
-        }
-      } catch (err) {
-        process.stderr.write(` error (retry failed)\n`);
-        // Leave original ERROR entries
+    const retryJobs = jobs.filter((j) => judgements.get(j.id)?.status === "INCONCLUSIVE" && !supported.has(j.id));
+    if (retryJobs.length > 0) {
+      log(`re-judging ${retryJobs.length} INCONCLUSIVE point(s) with ${retryModel}`);
+      const retryTransport: Transport = transport.batch ? { batch: false, concurrency: 5 } : transport;
+      const second = await judgeChunks(chunkJobs(retryJobs), sources, { model: retryModel, transport: retryTransport, debug });
+      for (const j of retryJobs) {
+        const r = second.get(j.id);
+        if (r?.status === "SUPPORTED") judgements.set(j.id, { ...r, rationale: `${r.rationale} (re-judged by ${retryModel})` });
       }
     }
   }
 
-  // 4. Write the report.
+  checkable.forEach((p, i) => {
+    const bibkeys = groupOf.get(p.cite)!.bibkeys;
+    const judged = jobsOfPoint[i].map((j) => ({
+      bibkey: j.bibkey,
+      j: judgements.get(j.id) ?? { status: "ERROR" as const, evidence: [], rationale: "no verdict recorded" },
+    }));
+    const noText = bibkeys.filter((k) => !sources.has(k)).map((k) => ({ bibkey: k, reason: noTextReason.get(k)! }));
+    results.push(combine(p, bibkeys, judged, noText));
+  });
+
+  const noFullText = [...noTextReason].map(([bibkey, reason]) => ({
+    bibkey,
+    reason,
+    title: bibMap.get(bibkey)?.title,
+    points: checkable.filter((p) => groupOf.get(p.cite)!.bibkeys.includes(bibkey)).length,
+  }));
+
+  // 7. Optional field-level existence check of the cited entries.
+  let existence: Map<string, LookupResult> | undefined;
+  if (flags.existence) {
+    log(`existence: looking up ${citedBibkeys.length} cited entries on CrossRef/OpenAlex`);
+    existence = await checkExistence(resolvedBibPaths, citedBibkeys);
+  }
+
+  // 8. Write the report.
   const report = renderReport(results, {
     fileCount: files.length,
     citationCount: allCites.length,
     draftsDir,
     model: DEFAULT_MODEL,
     retryModel,
+    noFullText,
+    existence,
   });
 
   try {
     writeFileSync(outPath, report, "utf-8");
   } catch (err) {
-    printError(
-      `failed to write report ${outPath}: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
+    printError(`failed to write report ${outPath}: ${errMsg(err)}`);
     return 1;
   }
 
-  // 5. Summary line.
-  const counts: Record<Status, number> = {
-    SUPPORTED: 0,
-    PARTIAL: 0,
-    UNSUPPORTED: 0,
-    NOT_IN_STORE: 0,
-    ERROR: 0,
-  };
+  const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<CheckStatus, number>;
   for (const r of results) counts[r.status]++;
-  // Intentional strict equality: false = verified ungrounded, undefined = not checked
-  const ungrounded = results.filter(
-    (r) => r.grounded === false && (r.status === "SUPPORTED" || r.status === "PARTIAL"),
-  ).length;
-  const groundingSuffix = ungrounded > 0 ? ` \u2757${ungrounded} ungrounded` : "";
-  process.stderr.write(
-    `[cite-check] ${results.length} cites checked: \u2713${counts.SUPPORTED} \u26A0${counts.PARTIAL} \u2717${counts.UNSUPPORTED} \uD83D\uDCA5${counts.ERROR} \u2298${counts.NOT_IN_STORE}${groundingSuffix} \u2192 wrote ${outPath}\n`,
+  log(
+    `${results.length} points: ${STATUSES.map((s) => `${STATUS_GLYPH[s]}${counts[s]}`).join(" ")} → wrote ${outPath}`,
   );
   console.log(outPath);
   return 0;
