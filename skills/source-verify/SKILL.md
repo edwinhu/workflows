@@ -159,7 +159,7 @@ The bibtex file lives on Google Drive and must be downloaded fresh each run:
 
 ```bash
 # Download paperpile.bib from Drive
-gws drive files get --account eddyhu@gmail.com \
+gws drive files get --account <your-google-account> \
   --params '{"fileId": "1yxibJLr1-kF_gcf3UA6QlU5ulXgR50kX", "alt": "media"}' \
   -o /tmp/paperpile.bib
 ```
@@ -290,11 +290,11 @@ If the quote isn't in Readwise highlights, download the PDF from Drive and searc
 ```bash
 # Find the PDF using the bibtex `file` field
 # e.g., file = {All Papers/E/Egan et al. 2022 - Conflicting Interests...pdf}
-gws drive files list --account eddyhu@gmail.com \
+gws drive files list --account <your-google-account> \
   --params '{"q": "name contains \"Egan et al. 2022 - Conflicting\" and mimeType = \"application/pdf\"", "fields": "files(id,name)", "pageSize": 1}'
 
 # Download by file ID
-gws drive files get --account eddyhu@gmail.com \
+gws drive files get --account <your-google-account> \
   --params '{"fileId": "<ID>", "alt": "media"}' -o /tmp/source.pdf
 
 # Search for the quote (rga extracts PDF text internally — no pdftotext needed)
