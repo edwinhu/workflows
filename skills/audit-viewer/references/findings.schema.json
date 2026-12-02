@@ -1,1 +1,300 @@
-{}
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:audit-viewer:audit-findings:1",
+  "title": "Audit Findings Document (audit-findings/1)",
+  "type": "object",
+  "required": ["schema", "producer", "title", "documents", "references", "findings"],
+  "properties": {
+    "schema": {
+      "const": "audit-findings/1"
+    },
+    "producer": {
+      "$ref": "#/$defs/producer"
+    },
+    "title": {
+      "type": "string"
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/document"
+      }
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reference"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    }
+  },
+  "$defs": {
+    "producer": {
+      "type": "object",
+      "required": ["name", "run"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run": {
+          "type": "string"
+        }
+      }
+    },
+    "documentRole": {
+      "type": "string",
+      "enum": ["manuscript", "source"]
+    },
+    "document": {
+      "type": "object",
+      "required": ["id", "role", "label"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "$ref": "#/$defs/documentRole"
+        },
+        "label": {
+          "type": "string"
+        },
+        "file": {
+          "type": ["string", "null"]
+        },
+        "refId": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "referenceStatus": {
+      "type": "string",
+      "enum": ["correct", "minor", "major", "unverified"]
+    },
+    "reference": {
+      "type": "object",
+      "required": ["id", "title", "authors", "status", "discrepancies"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "year": {
+          "type": ["string", "null"]
+        },
+        "venue": {
+          "type": ["string", "null"]
+        },
+        "doi": {
+          "type": ["string", "null"]
+        },
+        "url": {
+          "type": ["string", "null"]
+        },
+        "status": {
+          "$ref": "#/$defs/referenceStatus"
+        },
+        "discrepancies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["claim", "field"]
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "supported",
+        "inconclusive",
+        "contradicted",
+        "no_fulltext",
+        "grounded",
+        "rejected",
+        "ungrounded"
+      ]
+    },
+    "box": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "cell": {
+      "type": "object",
+      "required": ["row_index"],
+      "properties": {
+        "sheet_name": {
+          "type": ["string", "null"]
+        },
+        "row_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "integer", "minimum": 0 },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "anchor": {
+      "type": "object",
+      "required": ["doc"],
+      "properties": {
+        "doc": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quote": {
+          "type": ["string", "null"]
+        },
+        "box": {
+          "oneOf": [
+            { "$ref": "#/$defs/box" },
+            { "type": "null" }
+          ]
+        },
+        "line": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "cell": {
+          "oneOf": [
+            { "$ref": "#/$defs/cell" },
+            { "type": "null" }
+          ]
+        },
+        "page": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "tag": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": { "type": "integer" }
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "anyOf": [
+        { "required": ["quote"] },
+        {
+          "required": ["box"],
+          "properties": { "box": { "$ref": "#/$defs/box" } }
+        },
+        {
+          "required": ["line"],
+          "properties": { "line": { "type": "integer", "minimum": 1 } }
+        },
+        {
+          "required": ["cell"],
+          "properties": { "cell": { "$ref": "#/$defs/cell" } }
+        }
+      ]
+    },
+    "sourcePassage": {
+      "type": "object",
+      "required": ["text", "anchor"],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "anchor": {
+          "$ref": "#/$defs/anchor"
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "verdict",
+        "finding",
+        "rationale",
+        "refIds",
+        "anchor",
+        "sourcePassages"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "verdict": {
+          "$ref": "#/$defs/verdict"
+        },
+        "finding": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rationale": {
+          "type": ["string", "null"]
+        },
+        "refIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "anchor": {
+          "$ref": "#/$defs/anchor"
+        },
+        "sourcePassages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sourcePassage"
+          }
+        }
+      }
+    }
+  }
+}
