@@ -1,0 +1,9 @@
+{
+  "name": "audit-viewer",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "playwright-core": "1.64.0",
+    "pdfjs-dist": "6.1.200"
+  }
+}
