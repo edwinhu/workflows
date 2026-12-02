@@ -8,6 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { useTmp } from "../../../tests/helpers/tmp.ts";
 import type { Citation } from "../cite-extract";
+import { combine } from "../cite-check";
 import {
   pointId,
   readRunRecord,
@@ -182,5 +183,103 @@ describe("findings: run record and audit-findings/1 export", () => {
     const noFt = doc.findings.find((f: any) => f.verdict === "no_fulltext");
     expect(noFt.refIds).toEqual(["LostC"]);
     expect(noFt.anchor).toEqual({ doc: "ms:ch2.md", line: 18, quote: "Gears ZQ04 spun faster." });
+  });
+
+  it("toAuditFindings anchors each sourcePassage to its evidenceBibkeys entry and validates against audit-findings/1", () => {
+    const draftsDir = "/tmp/synthetic/drafts";
+    const cite = makeCite({
+      bibkey: "BibA",
+      file: `${draftsDir}/ch1.md`,
+      line: 42,
+      claim: "Widgets ZQ10 and sprockets ZQ11 both expanded.",
+    });
+    const point: RecordPoint = {
+      id: "p-compound",
+      cite,
+      point: "Widgets ZQ10 and sprockets ZQ11 both expanded.",
+      status: "SUPPORTED",
+      bibkeys: ["BibA", "BibB"],
+      evidence: ["Widgets expanded in plant A.", "Sprockets expanded in plant B."],
+      evidenceBibkeys: ["BibA", "BibB"],
+      rationale: "BibA: stated; BibB: stated",
+    };
+    const rec: RunRecord = {
+      schema: RUN_SCHEMA,
+      generated: "2026-12-02T00:00:00.000Z",
+      model: "gemini-mock-flash",
+      retryModel: "gemini-mock-pro",
+      draftsDir,
+      fileCount: 1,
+      citationCount: 2,
+      points: [point],
+      sources: {
+        BibA: { title: "Widget Plant A", fulltext: "original", path: "/tmp/synthetic/sources/biba.md" },
+        BibB: { title: "Sprocket Plant B", fulltext: "original", path: "/tmp/synthetic/sources/bibb.md" },
+      },
+    };
+
+    const doc = toAuditFindings(rec, { title: "Compound Cite Audit", run: "run-2026-12-02" });
+    expect(validateFindings(doc)).toEqual([]);
+    expect(doc.findings.length).toBe(1);
+    expect(doc.findings[0].sourcePassages).toEqual([
+      { text: "Widgets expanded in plant A.", anchor: { doc: "src:BibA", quote: "Widgets expanded in plant A." } },
+      { text: "Sprockets expanded in plant B.", anchor: { doc: "src:BibB", quote: "Sprockets expanded in plant B." } },
+    ]);
+  });
+
+  it("combine() records parallel evidenceBibkeys for SUPPORTED and INCONCLUSIVE compound cites and flows into toAuditFindings", () => {
+    const draftsDir = "/tmp/synthetic/drafts";
+    const cite = makeCite({
+      bibkey: "BibA",
+      file: `${draftsDir}/ch1.md`,
+      line: 55,
+      claim: "Compound claim ZQ20 across two sources.",
+    });
+
+    const supported = combine(
+      { cite, text: "Supported compound point ZQ20." },
+      ["BibA", "BibB"],
+      [
+        { bibkey: "BibA", j: { status: "SUPPORTED", evidence: ["Passage from A."], rationale: "ok A" } },
+        { bibkey: "BibB", j: { status: "SUPPORTED", evidence: ["Passage from B."], rationale: "ok B" } },
+      ],
+      [],
+    );
+    expect(supported.evidence).toEqual(["Passage from A.", "Passage from B."]);
+    expect(supported.evidenceBibkeys).toEqual(["BibA", "BibB"]);
+
+    const inconclusive = combine(
+      { cite, text: "Inconclusive compound point ZQ21." },
+      ["BibA", "BibB"],
+      [
+        { bibkey: "BibA", j: { status: "INCONCLUSIVE", evidence: ["Partial from A."], rationale: "weak A" } },
+        { bibkey: "BibB", j: { status: "INCONCLUSIVE", evidence: ["Partial from B."], rationale: "weak B" } },
+      ],
+      [],
+    );
+    expect(inconclusive.evidence).toEqual(["Partial from A.", "Partial from B."]);
+    expect(inconclusive.evidenceBibkeys).toEqual(["BibA", "BibB"]);
+
+    const rec: RunRecord = {
+      schema: RUN_SCHEMA,
+      generated: "2026-12-02T00:00:00.000Z",
+      model: "gemini-mock-flash",
+      retryModel: "gemini-mock-pro",
+      draftsDir,
+      fileCount: 1,
+      citationCount: 2,
+      points: [
+        { id: "p-sup", ...supported },
+        { id: "p-inc", ...inconclusive },
+      ],
+      sources: {
+        BibA: { title: "Source A", fulltext: "original", path: "/tmp/synthetic/sources/a.md" },
+        BibB: { title: "Source B", fulltext: "original", path: "/tmp/synthetic/sources/b.md" },
+      },
+    };
+    const doc = toAuditFindings(rec, { title: "Combined Audit", run: "run-2026-12-02" });
+    expect(validateFindings(doc)).toEqual([]);
+    expect(doc.findings[0].sourcePassages[1].anchor.doc).toBe("src:BibB");
+    expect(doc.findings[1].sourcePassages[1].anchor.doc).toBe("src:BibB");
   });
 });

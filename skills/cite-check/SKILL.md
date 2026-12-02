@@ -176,7 +176,7 @@ All bib entries are parsed; only sources for bibkeys cited in the drafts are rea
 
 ## Output
 
-`REVIEW-CITES.json` (`cite-check-run/1`, beside the md: `<out>` with `.json` for `.md`) is the run record: every point with its stable id, status, evidence and rationale, and every needed source with `fulltext: original | fetched | missing`, plus a route and reason. The md and the findings are rendered from it, so edit neither by hand.
+`REVIEW-CITES.json` (`cite-check-run/1`, beside the md: `<out>` with `.json` for `.md`) is the run record: every point with its stable id, status, evidence (with parallel `evidenceBibkeys`), and rationale, and every needed source with `fulltext: original | fetched | missing`, plus a route and reason. The md and the findings are rendered from it, so edit neither by hand.
 
 `--findings <path>` writes `audit-findings/1` for the audit viewer: one `ms:<draft>` document per draft, one `src:<bibkey>` document per source carrying a `fulltext: {status, route, reason}` marker, and one claim finding per SUPPORTED, INCONCLUSIVE or NO_FULLTEXT point. NOT_CHECKABLE and ERROR points are omitted: the viewer has no verdict for them.
 

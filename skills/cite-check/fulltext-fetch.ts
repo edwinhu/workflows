@@ -170,7 +170,8 @@ export async function fetchMissing(
         try {
           proxyPagesUsed += await runners.pageCount(dest);
         } catch (err) {
-          attempts[attempts.length - 1].detail += ` (page count unknown: ${errMsg(err)})`;
+          proxyPagesUsed = budget;
+          attempts[attempts.length - 1].detail += ` (page count failed: ${errMsg(err)})`;
         }
       }
     }
