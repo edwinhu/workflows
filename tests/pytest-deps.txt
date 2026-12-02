@@ -11,3 +11,4 @@ pyarrow
 pypdf
 pymupdf
 matplotlib
+openpyxl
