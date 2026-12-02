@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -287,9 +287,12 @@ beforeAll(async () => {
   ]);
   expect(setDocsRes.exitCode).toBe(0);
 
+  const chromeTmpDir = join(tmpDir, "chrome-tmp");
+  mkdirSync(chromeTmpDir, { recursive: true });
   browser = await chromium.launch({
     executablePath: "/usr/bin/chromium",
     headless: true,
+    env: { ...process.env, TMPDIR: chromeTmpDir },
   });
 }, 30_000);
 
