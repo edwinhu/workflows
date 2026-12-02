@@ -19,7 +19,8 @@ half a diagnosis and the other half is the eleven columns that did come.
 
 Extra columns are allowed by default: a SELECT gaining a field breaks nothing downstream, and
 refusing it would make every upstream addition a downstream outage. Pass `exact=True` where the
-column set itself is the contract — a file written and read by this pipeline alone.
+column set itself is the contract — a file written and read by this pipeline alone. A `provenance`
+column is never unexpected under `exact=True`: extracted rows carry it whatever the contract says.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ def check_schema(df, expected: Iterable[str], *, name: str, exact: bool = False,
             f"{name}: missing {missing}. Got {len(have)} column(s): {have}"
         )
     if exact:
-        extra = [c for c in have if c not in set(expected)]
+        extra = [c for c in have if c not in set(expected) and c != "provenance"]
         if extra:
             raise SchemaError(
                 f"{name}: unexpected column(s) {extra}. The contract is exact: {list(expected)}"
