@@ -78,3 +78,4 @@ skills/wrds/scripts/dual_class/tests/test_schema.py
 skills/batch-router/scripts/batch_router_test.py
 skills/edgar/scripts/edgar_filing_test.py
 skills/ds/scripts/ds_replay_test.py
+skills/batch-router/scripts/paper_manifest_test.py
