@@ -76,7 +76,7 @@ Follow these steps in order. One artifact per audit run: record the artifact slu
      --bundle "${TMPDIR:-/tmp}/audit-bundle-<run>" \
      --assets "${TMPDIR:-/tmp}/assets.json"
    ```
-   Exits 1 if any key is not a `documents[].id` in `findings.json`. Republish the updated `docs.json` to the same artifact slug using `publish_version` (or `publish_files`).
+   Exits 1 if any key is not a `documents[].id` in `findings.json`. Republish only `docs.json` with `publish_files` (patch mode, the default) on the same slug, passing the version the previous step returned as `base_version`; `publish_version` cannot do this, because it replaces the page HTML.
 
 7. **Report the artifact URL** and the recorded slug to the user.
 
