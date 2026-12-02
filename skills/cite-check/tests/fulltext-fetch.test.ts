@@ -4,7 +4,7 @@
  * All runners are injected; all data is synthetic.
  */
 import { describe, expect, it } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { useTmp } from "../../../tests/helpers/tmp.ts";
 import { DEFAULT_PROXY_PAGES, fetchMissing, type FetchTarget, type Runners } from "../fulltext-fetch";
@@ -257,5 +257,69 @@ describe("fulltext-fetch", () => {
       expect(typeof s.reason).toBe("string");
       expect(s.reason!.trim().length).toBeGreaterThan(0);
     }
+  });
+
+  it("default paperpile runner passes --bib when set and omits --bib when absent", async () => {
+    const binDir = mkTmp("cite-check-fake-paperpile-bin-");
+    const outDir = mkTmp("cite-check-fake-paperpile-out-");
+    const bibDir = mkTmp("cite-check-fake-paperpile-bib-");
+    const logPath = join(binDir, "argv.log");
+    const bibPath = join(bibDir, "synthetic.bib");
+    const fakeBin = join(binDir, "paperpile");
+
+    const script = [
+      "#!/bin/sh",
+      `printf '%s\\n' "$*" >> '${logPath}'`,
+      'out=""',
+      "while [ $# -gt 0 ]; do",
+      '  if [ "$1" = "--out" ]; then',
+      '    out="$2"',
+      "    shift 2",
+      "  else",
+      "    shift",
+      "  fi",
+      "done",
+      `printf '%%PDF-1.4\\n%% synthetic paperpile output\\n' > "$out/paper.pdf"`,
+      "exit 0",
+      "",
+    ].join("\n");
+    writeFileSync(fakeBin, script, "utf-8");
+    chmodSync(fakeBin, 0o755);
+
+    const failingStubs: Partial<Runners> = {
+      oa: async () => ({ ok: false, detail: "oa stub fail" }),
+      proxy: async () => ({ ok: false, detail: "proxy stub fail" }),
+      pageCount: async () => 1,
+    };
+
+    const origPath = process.env.PATH;
+    process.env.PATH = `${binDir}:${origPath ?? ""}`;
+    try {
+      const resWithBib = await fetchMissing(
+        [{ bibkey: "SynthWithBib", bib: bibPath }],
+        { outDir, runners: failingStubs },
+      );
+      const gotWithBib = resWithBib.get("SynthWithBib")!;
+      expect(gotWithBib.fulltext).toBe("fetched");
+      expect(gotWithBib.route).toBe("paperpile");
+
+      const resNoBib = await fetchMissing(
+        [{ bibkey: "SynthNoBib" }],
+        { outDir, runners: failingStubs },
+      );
+      const gotNoBib = resNoBib.get("SynthNoBib")!;
+      expect(gotNoBib.fulltext).toBe("fetched");
+      expect(gotNoBib.route).toBe("paperpile");
+    } finally {
+      if (origPath === undefined) delete process.env.PATH;
+      else process.env.PATH = origPath;
+    }
+
+    const lines = readFileSync(logPath, "utf-8").trim().split("\n");
+    expect(lines.length).toBe(2);
+    expect(lines[0]).toContain("fetch SynthWithBib");
+    expect(lines[0]).toContain(`--bib ${bibPath}`);
+    expect(lines[1]).toContain("fetch SynthNoBib");
+    expect(lines[1]).not.toContain("--bib");
   });
 });
