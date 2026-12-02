@@ -17,6 +17,7 @@ export type { Route };
 
 export interface FetchTarget {
   bibkey: string;
+  bib?: string;
   doi?: string;
   title?: string;
 }
@@ -68,7 +69,7 @@ export const defaultRunners: Runners = {
   async paperpile(t: FetchTarget, dest: string): Promise<RunnerResult> {
     const dir = mkdtempSync(join(tmpdir(), "cite-check-paperpile-"));
     try {
-      const r = await runCmd(["paperpile", "fetch", t.bibkey, "--out", dir]);
+      const r = await runCmd(["paperpile", "fetch", t.bibkey, ...(t.bib ? ["--bib", t.bib] : []), "--out", dir]);
       if (r.code !== 0) return { ok: false, detail: r.detail };
       const pdf = readdirSync(dir).find((f) => f.toLowerCase().endsWith(".pdf"));
       if (!pdf) return { ok: false, detail: "paperpile fetch wrote no PDF" };

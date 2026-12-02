@@ -142,7 +142,7 @@ bun cite-check.ts recheck --bib paperpile.bib --drafts ./drafts [--findings find
 
 Reads `<out>.json`, fetches every source a NO_FULLTEXT point cites, re-judges those points through the same tagged-text verdict path (retry model included), and rewrites the json, the md and, with `--findings`, the findings. Every other point is left byte-identical. Bib files are only read, for DOI and title.
 
-- **Routes, in order, one source at a time:** `paperpile fetch <bibkey>`, then `fetch-paper-oa` (DOI, else title), then `fetch-paper-browser https://doi.org/<doi>` (the proxy; skipped without a DOI). A route counts only when its file starts with `%PDF`.
+- **Routes, in order, one source at a time:** `paperpile fetch <bibkey>` (with the bib that defines the key), then `fetch-paper-oa` (DOI, else title), then `fetch-paper-browser https://doi.org/<doi>` (the proxy; skipped without a DOI). A route counts only when its file starts with `%PDF`.
 - **Proxy page budget:** `--proxy-pages <n>` (default 200) caps the pages fetched through the proxy, counted with `pdfinfo`. The budget is checked before each proxy call; once it is reached, later sources still try Paperpile and OA but not the proxy, and end `missing` with `deferred: proxy page budget (<n>) reached`. Raise it on a later run to continue.
 - **Files** land in `--fetch-dir` (default `<drafts>/../references/fetched`) as `<bibkey>.pdf`.
 - **Sources** are marked `fetched` with the route, or `missing` with a reason naming every route's outcome. A fetched PDF with no extractable text stays `missing`.

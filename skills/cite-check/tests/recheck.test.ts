@@ -7,10 +7,11 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { useTmp } from "../../../tests/helpers/tmp.ts";
 import { cmdCiteCheck } from "../cite-check";
 import { readRunRecord } from "../findings";
+import type { FetchTarget } from "../fulltext-fetch";
 import { __setGeminiClientForTesting } from "../gemini";
 import { cmdRecheck } from "../recheck";
 import { validateFindings } from "./fixtures/audit-findings-validate";
@@ -302,5 +303,83 @@ describe("cite-check recheck end-to-end", () => {
     const docsById = new Map<string, any>(findingsDoc.documents.map((d: any) => [d.id, d]));
     expect(docsById.get("src:FetchB")?.fulltext?.status).toBe("fetched");
     expect(docsById.get("src:LostC")?.fulltext?.status).toBe("missing");
+  }, 30_000);
+
+  it("passes the absolute path of the defining --bib file on each FetchTarget", async () => {
+    const base = mkTmp("cite-check-recheck-bib-");
+    const draftsDir = join(base, "drafts");
+    const sourcesDir = join(base, "sources");
+    const fetchDir = join(base, "fetched");
+    const outMd = join(draftsDir, "REVIEW-CITES.md");
+    const bib1Path = join(base, "first.bib");
+    const bib2Path = join(base, "second.bib");
+
+    mkdirSync(draftsDir, { recursive: true });
+    mkdirSync(sourcesDir, { recursive: true });
+    writeFileSync(join(sourcesDir, "smith.md"), SMITH_SRC);
+    writeFileSync(
+      bib1Path,
+      `@article{SmithA,
+  title = {A Study of Widgets},
+  author = {Smith, Alice},
+  year = {2020},
+  file = {sources/smith.md}
+}
+`,
+    );
+    writeFileSync(
+      bib2Path,
+      `@article{SecondOnlyB,
+  title = {Sprockets in Practice},
+  author = {Jones, Bob},
+  year = {2021},
+  doi = {10.1234/sprockets.2021.002}
+}
+`,
+    );
+    writeFileSync(
+      join(draftsDir, "draft.md"),
+      [
+        "Widget output ZQA1 rose ten percent in 2019 [@SmithA].",
+        "",
+        "Sprocket durability ZQB1 doubled after annealing [@SecondOnlyB].",
+        "",
+      ].join("\n"),
+    );
+
+    const mock = buildMock();
+    __setGeminiClientForTesting(mock.client as any);
+
+    const initCode = await cmdCiteCheck([], { drafts: draftsDir, out: outMd, sequential: true }, [bib1Path, bib2Path]);
+    expect(initCode).toBe(0);
+
+    const received: FetchTarget[] = [];
+    const recheckCode = await cmdRecheck(
+      {
+        drafts: draftsDir,
+        out: outMd,
+        sequential: true,
+        "fetch-dir": fetchDir,
+      },
+      [bib1Path, bib2Path],
+      {
+        runners: {
+          paperpile: async (t, dest) => {
+            received.push(t);
+            writeFileSync(dest, "%PDF-1.4 synthetic\n");
+            return { ok: true, detail: "stub paperpile ok" };
+          },
+          oa: async () => ({ ok: false, detail: "unused" }),
+          proxy: async () => ({ ok: false, detail: "unused" }),
+          pageCount: async () => 1,
+        },
+        extractText: async () => FETCHB_SRC,
+      },
+    );
+
+    expect(recheckCode).toBe(0);
+    const target = received.find((t) => t.bibkey === "SecondOnlyB");
+    expect(target).toBeDefined();
+    expect(target?.bib).toBe(resolve(bib2Path));
   }, 30_000);
 });

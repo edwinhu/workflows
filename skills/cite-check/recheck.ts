@@ -12,7 +12,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseBibFields } from "../source-verify/scripts/existence.ts";
 import {
   combine,
@@ -143,19 +143,25 @@ export async function cmdRecheck(flags: RecheckFlags, bibPaths: string[], deps: 
   // 2. Fetch them, DOI and title from the bib (read only).
   let bibTitles: Map<string, string | undefined>;
   const dois = new Map<string, string | undefined>();
+  const bibOf = new Map<string, string>();
   try {
     bibTitles = new Map([...loadBibMap(resolvedBibPaths)].map(([k, e]) => [k, e.title]));
     for (const bp of resolvedBibPaths) {
-      for (const [k, f] of parseBibFields(readFileSync(bp, "utf-8"))) if (!dois.has(k)) dois.set(k, f.doi);
+      const absBp = resolve(bp);
+      for (const [k, f] of parseBibFields(readFileSync(bp, "utf-8"))) {
+        if (!bibOf.has(k)) bibOf.set(k, absBp);
+        if (!dois.has(k)) dois.set(k, f.doi);
+      }
     }
   } catch (err) {
     printError(errMsg(err));
     return 1;
   }
   const targets: FetchTarget[] = keys.map((k) => {
+    const bib = bibOf.get(k);
     const doi = dois.get(k);
     const title = bibTitles.get(k) ?? rec.sources[k]?.title;
-    return { bibkey: k, ...(doi ? { doi } : {}), ...(title ? { title } : {}) };
+    return { bibkey: k, ...(bib ? { bib } : {}), ...(doi ? { doi } : {}), ...(title ? { title } : {}) };
   });
   log(`recheck: ${pending.length} NO_FULLTEXT point(s); fetching ${keys.length} source(s) into ${fetchDir}`);
   const fetched = await fetchMissing(targets, { outDir: fetchDir, proxyPages, runners: deps.runners });
