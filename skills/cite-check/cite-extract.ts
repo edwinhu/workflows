@@ -22,6 +22,10 @@
  * Pandoc-crossref filter: bibkeys starting with `tbl:`, `fig:`, `sec:`, `eq:`,
  * or `lst:` are pandoc-crossref internal anchors, not real citations. We
  * silently skip them.
+ *
+ * Short forms (`Id.`, `Ibid.`, `Author, supra note N`, `Author, supra`) are
+ * appended after the `@key` citations, resolved to a bibkey in reading order
+ * (a footnote's cites sit at its body marker) or marked `unresolved`.
  */
 
 export interface Citation {
@@ -47,6 +51,15 @@ export interface Citation {
   file: string;
   /** 1-indexed line number of the citation match. */
   line: number;
+  /** Set when the cite is a short form rather than an `@key`. */
+  shortForm?: "id" | "supra" | "short";
+  /** Why a short form could not be resolved; `bibkey` is then "". */
+  unresolved?: string;
+}
+
+export interface ExtractOptions {
+  /** Bib entries by key; `author` is what `Author, supra` is matched against. */
+  bib?: Map<string, { author?: string }>;
 }
 
 // Bibkey character class: word chars, hyphen, colon. Covers `Hirst2022-pq`,
@@ -326,9 +339,45 @@ function blankOutHtmlComments(text: string): string {
   return text.replace(/<!--[\s\S]*?-->/g, (match) => " ".repeat(match.length));
 }
 
+function enclosingFootnote(defs: FootnoteDef[], offset: number): FootnoteDef | undefined {
+  return defs.find((d) => offset >= d.start && offset < d.end);
+}
+
+/**
+ * The body sentence a cite at `offset` supports, plus the footnote body when
+ * the cite sits in a footnote definition. `sentenceText` is the text sentences
+ * are cut from (offset-aligned with `markdownText`).
+ */
+function claimContext(
+  sentenceText: string,
+  markdownText: string,
+  defs: FootnoteDef[],
+  offset: number,
+): { bodySentence: string; footnoteContext?: string } {
+  const fn = enclosingFootnote(defs, offset);
+  if (!fn) return { bodySentence: stripCitations(sentenceContaining(sentenceText, offset)) };
+  const markerOffset = findFootnoteMarker(markdownText, fn.id);
+  // Orphan footnote: no body reference, so the footnote body is the claim.
+  if (markerOffset < 0) return { bodySentence: stripCitations(fn.body) };
+  return {
+    bodySentence: stripCitations(
+      sentenceContaining(sentenceText, findSentenceEnd(sentenceText, markerOffset)),
+    ),
+    footnoteContext: stripCitations(fn.body),
+  };
+}
+
+/** One `@key` cite group, recorded for short-form resolution. */
+interface CiteGroup {
+  offset: number;
+  keys: string[];
+  fnId?: string;
+}
+
 export function extractCitations(
   markdownText: string,
   filePath: string,
+  opts: ExtractOptions = {},
 ): Citation[] {
   const out: Citation[] = [];
 
@@ -344,6 +393,7 @@ export function extractCitations(
   // Track [start, end) byte ranges of bracketed cite groups so we can skip
   // in-text matches that fall inside them.
   const bracketRanges: Array<[number, number]> = [];
+  const groups: CiteGroup[] = [];
 
   // Pass 1: bracketed citations (may be multi-cite).
   // Use a fresh RegExp each call to avoid lastIndex leaking across calls.
@@ -367,31 +417,9 @@ export function extractCitations(
       bracketRanges[bracketRanges.length - 1] = [matchStart, paren.end];
     }
 
-    // Footnote indirection: is this cite inside a footnote definition?
-    const enclosingFn = footnoteDefs.find(
-      (d) => matchStart >= d.start && matchStart < d.end,
+    const { bodySentence, footnoteContext } = claimContext(
+      cleanText, markdownText, footnoteDefs, matchStart,
     );
-    let bodySentence: string;
-    let footnoteContext: string | undefined;
-    if (enclosingFn) {
-      const markerOffset = findFootnoteMarker(markdownText, enclosingFn.id);
-      if (markerOffset >= 0) {
-        // Found a body marker -- use that sentence as the claim, and carry
-        // the footnote body as auxiliary context.
-        bodySentence = stripCitations(
-          sentenceContaining(cleanText, findSentenceEnd(cleanText, markerOffset)),
-        );
-        footnoteContext = stripCitations(enclosingFn.body);
-      } else {
-        // Orphan footnote: no body reference. Fall back to the footnote body
-        // as the claim and leave context undefined.
-        bodySentence = stripCitations(enclosingFn.body);
-        footnoteContext = undefined;
-      }
-    } else {
-      bodySentence = stripCitations(sentenceContaining(cleanText, matchStart));
-      footnoteContext = undefined;
-    }
 
     // When a parenthetical is present, it becomes the claim and the body
     // sentence is demoted to bodyContext.
@@ -400,12 +428,13 @@ export function extractCitations(
     const parenthetical = paren ? paren.text : undefined;
 
     // Split on `;` for multi-cite groups.
-    const pieces = inner.split(";");
-    for (const piece of pieces) {
+    const keys: string[] = [];
+    for (const piece of inner.split(";")) {
       const parsed = parseInnerCite(piece);
       if (!parsed) continue;
       // Skip pandoc-crossref internal anchors.
       if (CROSSREF_PREFIXES.test(parsed.bibkey)) continue;
+      keys.push(parsed.bibkey);
       out.push({
         bibkey: parsed.bibkey,
         locator: parsed.locator,
@@ -417,6 +446,9 @@ export function extractCitations(
         file: filePath,
         line,
       });
+    }
+    if (keys.length > 0) {
+      groups.push({ offset: matchStart, keys, fnId: enclosingFootnote(footnoteDefs, matchStart)?.id });
     }
   }
 
@@ -439,27 +471,9 @@ export function extractCitations(
     const signal = detectSignal(markdownText, matchStart);
     const paren = detectParenthetical(markdownText, matchEnd);
 
-    // Footnote indirection (same logic as Pass 1).
-    const enclosingFn = footnoteDefs.find(
-      (d) => matchStart >= d.start && matchStart < d.end,
+    const { bodySentence, footnoteContext } = claimContext(
+      cleanText, markdownText, footnoteDefs, matchStart,
     );
-    let bodySentence: string;
-    let footnoteContext: string | undefined;
-    if (enclosingFn) {
-      const markerOffset = findFootnoteMarker(markdownText, enclosingFn.id);
-      if (markerOffset >= 0) {
-        bodySentence = stripCitations(
-          sentenceContaining(cleanText, findSentenceEnd(cleanText, markerOffset)),
-        );
-        footnoteContext = stripCitations(enclosingFn.body);
-      } else {
-        bodySentence = stripCitations(enclosingFn.body);
-        footnoteContext = undefined;
-      }
-    } else {
-      bodySentence = stripCitations(sentenceContaining(cleanText, matchStart));
-      footnoteContext = undefined;
-    }
 
     const claim = paren ? paren.text : bodySentence;
     const bodyContext = paren ? bodySentence : undefined;
@@ -475,7 +489,170 @@ export function extractCitations(
       file: filePath,
       line,
     });
+    groups.push({ offset: matchStart, keys: [bibkey], fnId: enclosingFootnote(footnoteDefs, matchStart)?.id });
   }
 
+  out.push(
+    ...extractShortForms(markdownText, cleanText, filePath, footnoteDefs, bracketRanges, groups, opts.bib),
+  );
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Short forms
+// ---------------------------------------------------------------------------
+
+// `Id.` / `Ibid.`, optionally wrapped in `*` or `_`. Not preceded by a word
+// char, so "valid." never matches. All-caps `ID.` is left alone (identifier).
+const ID_RE = /(?<![\w@])([*_]?)(?:[Ii]bid|IBID|[Ii]d)\.\1(?!\w)/g;
+
+// `Smith, supra`, `Smith et al., *supra* note 3`. Group 1 is the surname (the
+// word right before the comma), group 3 the note number.
+const SUPRA_RE =
+  /(?<![\p{L}\p{N}])(\p{Lu}[\p{L}'’-]*)(?:\s+et\s+al\.)?,\s+([*_]?)supra\2(?:\s+notes?\s+(\d+))?(?![\p{L}\p{N}])/gu;
+
+// A pinpoint right after a short form: `, at 12`, ` at 5-6`, ` at 5 n.3`.
+const SHORT_LOCATOR_RE =
+  /^,?[ \t]+(at[ \t]+[¶§]*[ \t]*\d+(?:[-–—]\d+)?(?:[ \t]+nn?\.[ \t]*\d+)?)/;
+
+interface ShortFormHit {
+  start: number;
+  /** End of the short form including any locator. */
+  end: number;
+  form: "id" | "supra";
+  surname?: string;
+  note?: number;
+  locator?: string;
+  bibkey?: string;
+  unresolved?: string;
+}
+
+/** Whether a bib `author` field contains `surname` as a whole word. */
+function authorHas(author: string | undefined, surname: string): boolean {
+  if (!author) return false;
+  const esc = surname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, "iu").test(author);
+}
+
+function findShortForms(cleanText: string, bracketRanges: Array<[number, number]>): ShortFormHit[] {
+  const hits: ShortFormHit[] = [];
+  const inCite = (pos: number) => bracketRanges.some(([s, e]) => pos >= s && pos < e);
+  const withLocator = (hit: ShortFormHit): ShortFormHit => {
+    const loc = SHORT_LOCATOR_RE.exec(cleanText.slice(hit.end, hit.end + 80));
+    return loc ? { ...hit, locator: loc[1], end: hit.end + loc[0].length } : hit;
+  };
+  for (const m of cleanText.matchAll(ID_RE)) {
+    if (inCite(m.index)) continue;
+    hits.push(withLocator({ start: m.index, end: m.index + m[0].length, form: "id" }));
+  }
+  for (const m of cleanText.matchAll(SUPRA_RE)) {
+    if (inCite(m.index)) continue;
+    hits.push(withLocator({
+      start: m.index,
+      end: m.index + m[0].length,
+      form: "supra",
+      surname: m[1],
+      note: m[3] ? Number(m[3]) : undefined,
+    }));
+  }
+  return hits.sort((a, b) => a.start - b.start);
+}
+
+function extractShortForms(
+  markdownText: string,
+  cleanText: string,
+  filePath: string,
+  defs: FootnoteDef[],
+  bracketRanges: Array<[number, number]>,
+  groups: CiteGroup[],
+  bib: Map<string, { author?: string }> | undefined,
+): Citation[] {
+  const hits = findShortForms(cleanText, bracketRanges);
+  if (hits.length === 0) return [];
+
+  // Footnote numbers follow the order of first body markers.
+  const markerAt = new Map<string, number>();
+  for (const mk of cleanText.matchAll(/\[\^([\w-]+)\](?!:)/g)) {
+    if (!markerAt.has(mk[1])) markerAt.set(mk[1], mk.index);
+  }
+  const noteIds = [...markerAt.keys()];
+
+  // Reading order: a footnote's contents sit at its body marker.
+  const readingPos = (offset: number): [number, number] => {
+    const fn = enclosingFootnote(defs, offset);
+    const mk = fn ? markerAt.get(fn.id) : undefined;
+    return mk === undefined ? [offset, 0] : [mk, 1 + offset];
+  };
+  type Event = { pos: [number, number] } & ({ group: CiteGroup } | { hit: ShortFormHit });
+  const events: Event[] = [
+    ...groups.map((group) => ({ pos: readingPos(group.offset), group })),
+    ...hits.map((hit) => ({ pos: readingPos(hit.start), hit })),
+  ].sort((a, b) => a.pos[0] - b.pos[0] || a.pos[1] - b.pos[1]);
+
+  let prev: { bibkey?: string; multi?: boolean } | undefined;
+  const cited = new Set<string>();
+  for (const ev of events) {
+    if ("group" in ev) {
+      prev = ev.group.keys.length > 1 ? { multi: true } : { bibkey: ev.group.keys[0] };
+      for (const k of ev.group.keys) cited.add(k);
+      continue;
+    }
+    const hit = ev.hit;
+    if (hit.form === "id") {
+      if (!prev) hit.unresolved = "Id. with no antecedent";
+      else if (prev.multi) hit.unresolved = "ambiguous Id.";
+      else if (prev.bibkey) hit.bibkey = prev.bibkey;
+      else hit.unresolved = "Id. after an unresolved short form";
+    } else {
+      const surname = hit.surname!;
+      const label = hit.note ? `${surname}, supra note ${hit.note}` : `${surname}, supra`;
+      let pool: string[];
+      if (hit.note) {
+        const fnId = noteIds[hit.note - 1];
+        pool = [...new Set(groups.filter((g) => fnId !== undefined && g.fnId === fnId).flatMap((g) => g.keys))];
+      } else {
+        pool = [...cited];
+      }
+      const matches = pool.filter((k) => authorHas(bib?.get(k)?.author, surname));
+      if (matches.length === 1) hit.bibkey = matches[0];
+      else if (!bib) hit.unresolved = `${label}: no bib to match the author against`;
+      else if (matches.length === 0) {
+        hit.unresolved = hit.note && noteIds[hit.note - 1] === undefined
+          ? `${label}: there is no footnote ${hit.note}`
+          : `${label}: no ${surname} work cited ${hit.note ? `in note ${hit.note}` : "earlier"}`;
+      } else hit.unresolved = `${label}: matches ${matches.join(", ")}`;
+    }
+    prev = hit.bibkey ? { bibkey: hit.bibkey } : {};
+    if (hit.bibkey) cited.add(hit.bibkey);
+  }
+
+  // Blank every short form (and its locator) so a sentence is not cut at the
+  // period in `Id.` and the short form is stripped from the claim, as a
+  // `@key` marker is. An `Id.` with no pinpoint keeps its period, which may
+  // also be the sentence's own.
+  let masked = cleanText;
+  for (const h of hits) {
+    const span = cleanText.slice(h.start, h.end);
+    const keep = h.form === "id" && h.locator === undefined ? span.lastIndexOf(".") : -1;
+    const blank = Array.from({ length: span.length }, (_, i) => (i === keep ? "." : " ")).join("");
+    masked = masked.slice(0, h.start) + blank + masked.slice(h.end);
+  }
+
+  return hits.map((hit): Citation => {
+    const { bodySentence, footnoteContext } = claimContext(masked, markdownText, defs, hit.start);
+    const paren = detectParenthetical(markdownText, hit.end);
+    return {
+      bibkey: hit.bibkey ?? "",
+      locator: hit.locator,
+      claim: paren ? paren.text : bodySentence,
+      parenthetical: paren ? paren.text : undefined,
+      signal: detectSignal(markdownText, hit.start),
+      bodyContext: paren ? bodySentence : undefined,
+      footnoteContext,
+      file: filePath,
+      line: lineNumberOf(markdownText, hit.start),
+      shortForm: hit.form,
+      ...(hit.unresolved ? { unresolved: hit.unresolved } : {}),
+    };
+  });
 }

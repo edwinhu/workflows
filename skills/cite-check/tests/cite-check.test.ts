@@ -1,10 +1,10 @@
 import { describe, expect, it, afterEach, beforeEach } from "bun:test";
 import { useTmp } from "../../../tests/helpers/tmp.ts";
 import { join } from "node:path";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { cmdCiteCheck, cmdAsk, buildGroupPrompt } from "../cite-check";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cmdCiteCheck, cmdAsk } from "../cite-check";
 import type { CiteCheckFlags, AskFlags } from "../cite-check";
-import { __setGeminiClientForTesting } from "../gemini";
+import { DEFAULT_MODEL, __setGeminiClientForTesting } from "../gemini";
 
 const mkTmp = useTmp();
 
@@ -587,667 +587,602 @@ describe("cmdCiteCheck cross-directory audit", () => {
   });
 });
 
-describe("cmdCiteCheck File Search Store pipeline", () => {
+describe("cmdCiteCheck inline-source pipeline", () => {
   let tmpBase = "";
-  beforeEach(() => { tmpBase = mkTmp("cite-check-filesearch-integ-test-"); });
+  beforeEach(() => { tmpBase = mkTmp("cite-check-inline-test-"); });
 
   afterEach(() => {
     __setGeminiClientForTesting(null);
   });
 
-  /**
-   * Build a mock client that supports File Search Store operations:
-   * - fileSearchStores.create / delete / uploadToFileSearchStore
-   * - operations.get
-   * - models.generateContent (returns fileSearch response with grounding)
-   * - batches.create / get (batch fileSearch mode)
-   */
-  function buildFileSearchMockClient(opts?: {
-    onStoreCreate?: () => void;
-    onStoreUpload?: (bibkey: string) => void;
-    batchResponses?: Array<{ key: string; status: string; passage: string; explanation: string }>;
-    sequentialResponse?: { status: string; passage: string; explanation: string };
-  }) {
-    return {
-      fileSearchStores: {
-        create: async () => {
-          opts?.onStoreCreate?.();
-          return { name: "fileSearchStores/test-store-123" };
-        },
-        delete: async () => {},
-        uploadToFileSearchStore: async (uploadOpts: any) => {
-          const displayName = uploadOpts.config?.displayName ?? "unknown";
-          opts?.onStoreUpload?.(displayName);
-          return { done: true, name: "operations/upload-done" };
-        },
-      },
-      operations: {
-        get: async () => ({ done: true }),
-      },
-      models: {
-        generateContent: async () => ({
-          text: JSON.stringify(opts?.sequentialResponse ?? {
-            status: "SUPPORTED",
-            supporting_passage: "expense ratios declined by 40%",
-            explanation: "The source directly supports this claim.",
-          }),
-          candidates: [{
-            groundingMetadata: {
-              groundingChunks: [{
-                retrievedContext: {
-                  text: "expense ratios declined by 40% over the decade",
-                  title: "paper.pdf",
-                  customMetadata: [{ key: "bibkey", stringValue: "Hu2024-bm" }],
-                },
-              }],
-            },
-          }],
-        }),
-      },
-      batches: {
-        create: async () => ({
-          name: "batches/test-batch-123",
-          state: "JOB_STATE_SUCCEEDED",
-          dest: {
-            inlinedResponses: (opts?.batchResponses ?? [{
-              key: "",
-              status: "SUPPORTED",
-              passage: "expense ratios declined by 40%",
-              explanation: "The source supports this claim.",
-            }]).map((r) => ({
-              metadata: { key: r.key },
-              response: {
-                text: JSON.stringify({
-                  status: r.status,
-                  supporting_passage: r.passage,
-                  explanation: r.explanation,
-                }),
-                candidates: [{
-                  content: {
-                    parts: [{ text: JSON.stringify({
-                      status: r.status,
-                      supporting_passage: r.passage,
-                      explanation: r.explanation,
-                    }) }],
-                  },
-                  groundingMetadata: {
-                    groundingChunks: [{
-                      retrievedContext: {
-                        text: r.passage,
-                        title: "paper.pdf",
-                        customMetadata: [{ key: "bibkey", stringValue: "Hu2024-bm" }],
-                      },
-                    }],
-                  },
-                }],
-              },
-            })),
-          },
-        }),
-        get: async () => ({
-          name: "batches/test-batch-123",
-          state: "JOB_STATE_SUCCEEDED",
-          dest: {
-            inlinedResponses: (opts?.batchResponses ?? [{
-              key: "",
-              status: "SUPPORTED",
-              passage: "expense ratios declined by 40%",
-              explanation: "The source supports this claim.",
-            }]).map((r) => ({
-              metadata: { key: r.key },
-              response: {
-                text: JSON.stringify({
-                  status: r.status,
-                  supporting_passage: r.passage,
-                  explanation: r.explanation,
-                }),
-                candidates: [{
-                  content: {
-                    parts: [{ text: JSON.stringify({
-                      status: r.status,
-                      supporting_passage: r.passage,
-                      explanation: r.explanation,
-                    }) }],
-                  },
-                  groundingMetadata: {
-                    groundingChunks: [{
-                      retrievedContext: {
-                        text: r.passage,
-                        title: "paper.pdf",
-                        customMetadata: [{ key: "bibkey", stringValue: "Hu2024-bm" }],
-                      },
-                    }],
-                  },
-                }],
-              },
-            })),
-          },
-        }),
-      },
-      // Keep files API for cmdAsk backward compat
-      files: {
-        upload: async (uploadOpts: any) => ({
-          name: `files/${uploadOpts.config.displayName}`,
-          uri: `https://example.com/files/${uploadOpts.config.displayName}`,
-          mimeType: "application/pdf",
-          state: "ACTIVE",
-        }),
-        get: async () => ({ state: "ACTIVE" }),
-      },
-    };
+  const RIVETS = "Rivets were first used in 1850.";
+  const BOLTS = "Bolts replaced them by 1900.";
+
+  /** A one-page PDF whose text layer holds `lines`, one per line (Helvetica, real xref offsets). */
+  function tinyPdf(lines: string[]): string {
+    const esc = (s: string) => s.replace(/[\\()]/g, (c) => "\\" + c);
+    const ops = ["BT", "/F1 12 Tf", "14 TL", "72 720 Td", ...lines.map((l) => `(${esc(l)}) Tj T*`), "ET"].join("\n");
+    const objs = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+      `<< /Length ${ops.length} >>\nstream\n${ops}\nendstream`,
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ];
+    let out = "%PDF-1.4\n";
+    const offsets: number[] = [];
+    objs.forEach((o, i) => {
+      offsets.push(out.length);
+      out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    });
+    const xref = out.length;
+    out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    out += offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("");
+    out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return out;
   }
 
-  it("creates store and imports files on first run (batch mode)", async () => {
+  /** bib entries → refs.bib; files → written under tmpBase; draft → drafts/draft.md. */
+  function fixture(
+    entries: Array<{ key: string; file?: string; title?: string }>,
+    files: Record<string, string>,
+    draft: string,
+  ): { bibPath: string; draftsDir: string } {
     mkdirSync(join(tmpBase, "drafts"), { recursive: true });
-    mkdirSync(join(tmpBase, "pdfs"), { recursive: true });
-    writeFileSync(join(tmpBase, "pdfs/paper.pdf"), "fake-pdf");
+    for (const [rel, body] of Object.entries(files)) {
+      mkdirSync(join(tmpBase, rel, ".."), { recursive: true });
+      writeFileSync(join(tmpBase, rel), body);
+    }
+    const bib = entries
+      .map((e) => [
+        `@article{${e.key},`,
+        `  title = {${e.title ?? `Title of ${e.key}`}},`,
+        ...(e.file ? [`  file = {${e.file}},`] : []),
+        `  year = {2024}`,
+        `}`,
+      ].join("\n"))
+      .join("\n\n");
+    writeFileSync(join(tmpBase, "refs.bib"), bib + "\n");
+    writeFileSync(join(tmpBase, "drafts", "draft.md"), draft);
+    return { bibPath: join(tmpBase, "refs.bib"), draftsDir: join(tmpBase, "drafts") };
+  }
 
-    writeFileSync(
-      join(tmpBase, "test.bib"),
-      `@article{Hu2024-bm,
-  title = {{Custom proxy voting advice}},
-  file = {pdfs/paper.pdf},
-  year = {2024}
-}`,
-    );
+  interface Call { via: "generate" | "batch"; kind: "triage" | "verdict"; model: string; prompt: string }
 
-    writeFileSync(
-      join(tmpBase, "drafts", "draft.md"),
-      "Hu says X [@Hu2024-bm].",
-    );
+  /** Every string under a `text` key in a contents/parts tree. */
+  function textOf(x: unknown): string {
+    if (typeof x === "string") return x;
+    if (Array.isArray(x)) return x.map(textOf).join("\n");
+    if (x && typeof x === "object") {
+      return Object.entries(x as Record<string, unknown>)
+        .map(([k, v]) => (k === "text" && typeof v === "string" ? v : typeof v === "object" ? textOf(v) : ""))
+        .filter(Boolean)
+        .join("\n");
+    }
+    return "";
+  }
 
-    let storeCreated = false;
-    const importedBibkeys: string[] = [];
+  const claimNumbers = (prompt: string) => [...prompt.matchAll(/^Claim (\d+):/gm)].map((m) => Number(m[1]));
 
-    const groupKey = `${join(tmpBase, "drafts", "draft.md")}:1:Hu says X.`;
-    const mockClient = buildFileSearchMockClient({
-      onStoreCreate: () => { storeCreated = true; },
-      onStoreUpload: (bibkey) => { importedBibkeys.push(bibkey); },
-      batchResponses: [{
-        key: groupKey,
-        status: "SUPPORTED",
-        passage: "expense ratios declined by 40%",
-        explanation: "The source supports this claim.",
-      }],
-    });
-    __setGeminiClientForTesting(mockClient as any);
-
-    const code = await cmdCiteCheck(
-      [],
-      { drafts: join(tmpBase, "drafts") } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
-    );
-
-    expect(code).toBe(0);
-    expect(storeCreated).toBe(true);
-    expect(importedBibkeys).toContain("Hu2024-bm");
-
-    // Store state file should exist
-    const storeStatePath = join(tmpBase, "drafts", ".cite-check-store.json");
-    expect(existsSync(storeStatePath)).toBe(true);
-
-    const storeState = JSON.parse(readFileSync(storeStatePath, "utf-8"));
-    expect(storeState.storeName).toBe("fileSearchStores/test-store-123");
-    expect(storeState.importedBibkeys).toContain("Hu2024-bm");
-
-    // Report should be written
-    const reportPath = join(tmpBase, "drafts", "REVIEW-CITES.md");
-    expect(existsSync(reportPath)).toBe(true);
-    const report = readFileSync(reportPath, "utf-8");
-    expect(report).toContain("SUPPORTED");
-  });
-
-  it("reuses existing store when sources unchanged (no importToStore call)", async () => {
-    mkdirSync(join(tmpBase, "drafts"), { recursive: true });
-    mkdirSync(join(tmpBase, "pdfs"), { recursive: true });
-    writeFileSync(join(tmpBase, "pdfs/paper.pdf"), "fake-pdf");
-
-    writeFileSync(
-      join(tmpBase, "test.bib"),
-      `@article{Hu2024-bm,
-  title = {{Custom proxy voting advice}},
-  file = {pdfs/paper.pdf},
-  year = {2024}
-}`,
-    );
-
-    writeFileSync(
-      join(tmpBase, "drafts", "draft.md"),
-      "Hu says X [@Hu2024-bm].",
-    );
-
-    // Pre-populate store state with matching hash
-    const { computeSourceHash, computeKeyHashes } = await import("../gemini");
-    const bibMap = new Map([["Hu2024-bm", {
-      bibkey: "Hu2024-bm",
-      filePath: join(tmpBase, "pdfs/paper.pdf"),
-      title: "Custom proxy voting advice",
-    }]]);
-    const hash = computeSourceHash(bibMap, ["Hu2024-bm"]);
-
-    const storeStatePath = join(tmpBase, "drafts", ".cite-check-store.json");
-    writeFileSync(storeStatePath, JSON.stringify({
-      storeName: "fileSearchStores/existing-store-456",
-      sourceHash: hash,
-      importedBibkeys: ["Hu2024-bm"],
-      createdAt: Date.now(),
-      keyHashes: computeKeyHashes(bibMap, ["Hu2024-bm"]),
-    }));
-
-    let storeCreated = false;
-    const importedBibkeys: string[] = [];
-
-    const groupKey = `${join(tmpBase, "drafts", "draft.md")}:1:Hu says X.`;
-    const mockClient = buildFileSearchMockClient({
-      onStoreCreate: () => { storeCreated = true; },
-      onStoreUpload: (bibkey) => { importedBibkeys.push(bibkey); },
-      batchResponses: [{
-        key: groupKey,
-        status: "SUPPORTED",
-        passage: "quote from the paper",
-        explanation: "supported",
-      }],
-    });
-    __setGeminiClientForTesting(mockClient as any);
-
-    const code = await cmdCiteCheck(
-      [],
-      { drafts: join(tmpBase, "drafts") } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
-    );
-
-    expect(code).toBe(0);
-    // Store should NOT be created again (reused)
-    expect(storeCreated).toBe(false);
-    // No files should be imported (already in store)
-    expect(importedBibkeys).toHaveLength(0);
-  });
-
-  it("uses queryCitationFileSearch in sequential mode", async () => {
-    mkdirSync(join(tmpBase, "drafts"), { recursive: true });
-    mkdirSync(join(tmpBase, "pdfs"), { recursive: true });
-    writeFileSync(join(tmpBase, "pdfs/paper.pdf"), "fake-pdf");
-
-    writeFileSync(
-      join(tmpBase, "test.bib"),
-      `@article{Hu2024-bm,
-  title = {{Custom proxy voting advice}},
-  file = {pdfs/paper.pdf},
-  year = {2024}
-}`,
-    );
-
-    writeFileSync(
-      join(tmpBase, "drafts", "draft.md"),
-      "Hu says X [@Hu2024-bm].",
-    );
-
-    let generateContentCalled = false;
-    const mockClient = buildFileSearchMockClient({
-      sequentialResponse: {
-        status: "SUPPORTED",
-        passage: "expense ratios fell",
-        explanation: "confirmed",
+  /**
+   * Mock client. Triage replies `{"citations":[]}` unless `triage` says otherwise (so every
+   * cite falls back to its whole claim); every claim in a verdict prompt gets `verdict(prompt, model)`.
+   * `wrap` sends the verdict reply as a one-element array. `fail` returning a message makes that
+   * call fail: a direct call throws it, a batch item comes back with it as its per-request error.
+   */
+  function inlineMock(opts: {
+    verdict: (prompt: string, model: string) => { verdict: string; evidence_tags: number[][]; rationale?: string };
+    triage?: (prompt: string) => string;
+    batchState?: string;
+    wrap?: boolean;
+    fail?: (call: Call) => string | undefined;
+  }) {
+    const calls: Call[] = [];
+    const kindOf = (config: any): Call["kind"] =>
+      "verdicts" in (config?.responseJsonSchema?.properties ?? config?.responseSchema?.properties ?? {}) ? "verdict" : "triage";
+    const reply = (kind: Call["kind"], prompt: string, model: string): string => {
+      if (kind === "triage") return opts.triage ? opts.triage(prompt) : JSON.stringify({ citations: [] });
+      const verdicts = claimNumbers(prompt).map((n) => ({ claim_number: n, rationale: "mock", ...opts.verdict(prompt, model) }));
+      return JSON.stringify(opts.wrap ? [{ verdicts }] : { verdicts });
+    };
+    let jobs = 0;
+    const client = {
+      models: {
+        generateContent: async (req: any) => {
+          const kind = kindOf(req.config);
+          const prompt = textOf(req.contents);
+          const call: Call = { via: "generate", kind, model: req.model, prompt };
+          calls.push(call);
+          const failure = opts.fail?.(call);
+          if (failure) throw new Error(failure);
+          const text = reply(kind, prompt, req.model);
+          return { text, candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }] };
+        },
       },
-    });
-    // Override generateContent to track the call and check for fileSearch tool
-    mockClient.models.generateContent = async (req: any) => {
-      generateContentCalled = true;
-      // Verify fileSearch tool is passed (not fileData)
-      expect(req.config?.tools).toBeDefined();
-      expect(req.config.tools[0]?.fileSearch).toBeDefined();
-      expect(req.config.tools[0].fileSearch.fileSearchStoreNames).toContain("fileSearchStores/test-store-123");
-      return {
-        text: JSON.stringify({
-          status: "SUPPORTED",
-          supporting_passage: "expense ratios fell",
-          explanation: "confirmed",
-        }),
-        candidates: [{
-          groundingMetadata: {
-            groundingChunks: [{
-              retrievedContext: {
-                text: "expense ratios fell over the period",
-                customMetadata: [{ key: "bibkey", stringValue: "Hu2024-bm" }],
-              },
-            }],
-          },
-        }],
-      };
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const code = await cmdCiteCheck(
-      [],
-      { drafts: join(tmpBase, "drafts"), sequential: true } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
-    );
-
-    expect(code).toBe(0);
-    expect(generateContentCalled).toBe(true);
-
-    // Report should be written
-    const report = readFileSync(join(tmpBase, "drafts", "REVIEW-CITES.md"), "utf-8");
-    expect(report).toContain("SUPPORTED");
-  });
-
-  it("uses concurrent queryCitationFileSearch in fast mode", async () => {
-    mkdirSync(join(tmpBase, "drafts"), { recursive: true });
-    mkdirSync(join(tmpBase, "pdfs"), { recursive: true });
-    writeFileSync(join(tmpBase, "pdfs/paper.pdf"), "fake-pdf");
-
-    writeFileSync(
-      join(tmpBase, "test.bib"),
-      `@article{Hu2024-bm,
-  title = {{Custom proxy voting advice}},
-  file = {pdfs/paper.pdf},
-  year = {2024}
-}`,
-    );
-
-    writeFileSync(
-      join(tmpBase, "drafts", "draft.md"),
-      "Hu says X [@Hu2024-bm].",
-    );
-
-    let generateContentCallCount = 0;
-    let batchCreateCalled = false;
-    const mockClient = buildFileSearchMockClient({
-      sequentialResponse: {
-        status: "SUPPORTED",
-        passage: "expense ratios fell",
-        explanation: "confirmed",
+      batches: {
+        create: async (req: any) => {
+          const src: any[] = Array.isArray(req.src) ? req.src : req.src?.inlinedRequests ?? [];
+          const inlinedResponses = src.map((item) => {
+            const kind = kindOf(item.config);
+            const prompt = textOf(item.contents);
+            const call: Call = { via: "batch", kind, model: req.model, prompt };
+            calls.push(call);
+            const failure = opts.fail?.(call);
+            if (failure) return { metadata: item.metadata, error: { code: 500, message: failure } };
+            const text = reply(kind, prompt, req.model);
+            return { metadata: item.metadata, response: { candidates: [{ content: { role: "model", parts: [{ text }] } }] } };
+          });
+          return { name: `batches/inline-${++jobs}`, state: opts.batchState ?? "JOB_STATE_SUCCEEDED", dest: { inlinedResponses } };
+        },
+        get: async ({ name }: { name: string }) => ({ name, state: opts.batchState ?? "JOB_STATE_SUCCEEDED", dest: { inlinedResponses: [] } }),
       },
-    });
-    // Track generateContent calls (should be used in fast mode, NOT batches.create)
-    const origGenerateContent = mockClient.models.generateContent;
-    mockClient.models.generateContent = async (req: any) => {
-      generateContentCallCount++;
-      return origGenerateContent(req);
     };
-    mockClient.batches.create = async () => {
-      batchCreateCalled = true;
-      return { name: "batches/b", state: "JOB_STATE_SUCCEEDED", dest: { inlinedResponses: [] } };
-    };
-    __setGeminiClientForTesting(mockClient as any);
+    return { client, calls, verdictCalls: () => calls.filter((c) => c.kind === "verdict") };
+  }
 
-    const code = await cmdCiteCheck(
-      [],
-      { drafts: join(tmpBase, "drafts"), fast: true } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
+  function report(draftsDir: string): string {
+    return readFileSync(join(draftsDir, "REVIEW-CITES.md"), "utf-8");
+  }
+
+  function rowsWith(rep: string, needle: string): string[] {
+    return rep.split("\n").filter((l) => l.startsWith("|") && l.includes(needle));
+  }
+
+  /** Cells of a `| a | b | c |` row, trimmed. */
+  function cells(row: string): string[] {
+    return row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
+  }
+
+  function section(rep: string, prefix: string): string {
+    const lines = rep.split("\n");
+    const start = lines.findIndex((l) => l.startsWith(`## ${prefix}`));
+    if (start < 0) return "";
+    const next = lines.findIndex((l, i) => i > start && l.startsWith("## "));
+    return lines.slice(start, next < 0 ? undefined : next).join("\n");
+  }
+
+  /** The `- ` lines of a report section. */
+  function bullets(rep: string, prefix: string): string[] {
+    return section(rep, prefix).split("\n").filter((l) => l.startsWith("- "));
+  }
+
+  /** A row's cells with the status glyph dropped, so the status cell is the bare status. */
+  function rowCells(row: string): string[] {
+    const c = cells(row);
+    return [c[0].replace(/^\S+ (?=[A-Z_]+$)/, ""), ...c.slice(1)];
+  }
+
+  /** The source text a verdict prompt carries between its <cited_source> tags. */
+  function citedSource(prompt: string): string {
+    return prompt.match(/<cited_source>\n([\s\S]*?)\n<\/cited_source>/)?.[1] ?? "";
+  }
+
+  /** The `Claim N: …` lines of a verdict prompt, in order. */
+  function claimLines(prompt: string): string[] {
+    return prompt.split("\n").filter((l) => /^Claim \d+: /.test(l));
+  }
+
+  /** How each recorded call travelled and what it asked for, in call order. */
+  const route = (calls: Call[]) => calls.map((c) => `${c.via}:${c.kind}`);
+
+  /** `src` holding RIVETS then BOLTS, as one verdict prompt shows it. */
+  const taggedRB = (key: string) => `Title: Title of ${key}\n\n(1, 1, 1) ${RIVETS}\n(1, 1, 2) ${BOLTS}`;
+
+  it("extracts a PDF source to text and sends it sentence-tagged; evidence is the tagged sentence", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "RivetPdf", file: "pdfs/rivets.pdf" }],
+      { "pdfs/rivets.pdf": tinyPdf([RIVETS, BOLTS]) },
+      "Bolts displaced rivets around 1900 [@RivetPdf].\n",
     );
+    const mock = inlineMock({ verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 2]] }) });
+    __setGeminiClientForTesting(mock.client as any);
 
-    expect(code).toBe(0);
-    // Fast mode should use generateContent (queryCitationFileSearch), not batches.create
-    expect(generateContentCallCount).toBeGreaterThanOrEqual(1);
-    expect(batchCreateCalled).toBe(false);
-
-    // Report should be written with correct results
-    const report = readFileSync(join(tmpBase, "drafts", "REVIEW-CITES.md"), "utf-8");
-    expect(report).toContain("SUPPORTED");
-  });
-
-  it("uses verifyGroundingWithFallback with groundingChunks from query results", async () => {
-    mkdirSync(join(tmpBase, "drafts"), { recursive: true });
-    mkdirSync(join(tmpBase, "pdfs"), { recursive: true });
-    writeFileSync(join(tmpBase, "pdfs/paper.pdf"), "fake-pdf");
-
-    writeFileSync(
-      join(tmpBase, "test.bib"),
-      `@article{Hu2024-bm,
-  title = {{Custom proxy voting advice}},
-  file = {pdfs/paper.pdf},
-  year = {2024}
-}`,
-    );
-
-    writeFileSync(
-      join(tmpBase, "drafts", "draft.md"),
-      "Hu says X [@Hu2024-bm].",
-    );
-
-    // Mock returns grounding chunks that confirm the source
-    const groupKey = `${join(tmpBase, "drafts", "draft.md")}:1:Hu says X.`;
-    const mockClient = buildFileSearchMockClient({
-      batchResponses: [{
-        key: groupKey,
-        status: "SUPPORTED",
-        passage: "expense ratios declined by 40%",
-        explanation: "Directly supported.",
-      }],
-    });
-    __setGeminiClientForTesting(mockClient as any);
-
-    const code = await cmdCiteCheck(
-      [],
-      { drafts: join(tmpBase, "drafts") } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
-    );
-
-    expect(code).toBe(0);
-
-    // The report should NOT contain [UNGROUNDED] since grounding chunks confirm the passage
-    const report = readFileSync(join(tmpBase, "drafts", "REVIEW-CITES.md"), "utf-8");
-    expect(report).not.toContain("UNGROUNDED");
-    expect(report).toContain("SUPPORTED");
-  });
-
-  it("marks NOT_IN_STORE for bibkeys without file paths", async () => {
-    mkdirSync(join(tmpBase, "drafts"), { recursive: true });
-
-    writeFileSync(
-      join(tmpBase, "test.bib"),
-      `@article{NoPdf2024-aa,
-  title = {{A paper without PDF}},
-  year = {2024}
-}
-@article{Hu2024-bm,
-  title = {{Has PDF}},
-  file = {pdfs/paper.pdf},
-  year = {2024}
-}`,
-    );
-    mkdirSync(join(tmpBase, "pdfs"), { recursive: true });
-    writeFileSync(join(tmpBase, "pdfs/paper.pdf"), "fake-pdf");
-
-    writeFileSync(
-      join(tmpBase, "drafts", "draft.md"),
-      "No pdf says Y [@NoPdf2024-aa]. Hu says X [@Hu2024-bm].",
-    );
-
-    const groupKey = `${join(tmpBase, "drafts", "draft.md")}:1:Hu says X.`;
-    const mockClient = buildFileSearchMockClient({
-      batchResponses: [{
-        key: groupKey,
-        status: "SUPPORTED",
-        passage: "quote",
-        explanation: "supported",
-      }],
-    });
-    __setGeminiClientForTesting(mockClient as any);
-
-    const code = await cmdCiteCheck(
-      [],
-      { drafts: join(tmpBase, "drafts") } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
-    );
-
+    const code = await cmdCiteCheck([], { drafts: draftsDir, sequential: true }, [bibPath]);
     expect(code).toBe(0);
 
-    const report = readFileSync(join(tmpBase, "drafts", "REVIEW-CITES.md"), "utf-8");
-    expect(report).toContain("NOT IN STORE");
-    expect(report).toContain("NoPdf2024-aa");
-  });
-
-  it("marks NOT_IN_STORE for bibkeys whose import failed (timeout)", async () => {
-    mkdirSync(join(tmpBase, "drafts"), { recursive: true });
-    mkdirSync(join(tmpBase, "pdfs"), { recursive: true });
-    writeFileSync(join(tmpBase, "pdfs/success.pdf"), "fake-pdf");
-    // Note: no failure.pdf exists on disk, but we simulate a file that resolves
-    // but fails during import (e.g., timeout uploading to store)
-
-    writeFileSync(
-      join(tmpBase, "test.bib"),
-      `@article{SuccessKey2024-aa,
-  title = {{Successful Import}},
-  file = {pdfs/success.pdf},
-  year = {2024}
-}
-@article{FailedKey2024-bb,
-  title = {{Failed Import}},
-  file = {pdfs/failure.pdf},
-  year = {2024}
-}`,
-    );
-    // Create the failure.pdf so it resolves (importableBibkeys would include it)
-    // but mock the import to fail for it
-    writeFileSync(join(tmpBase, "pdfs/failure.pdf"), "fake-pdf-will-timeout");
-
-    writeFileSync(
-      join(tmpBase, "drafts", "draft.md"),
-      "Success claim [@SuccessKey2024-aa]. Failure claim [@FailedKey2024-bb].",
-    );
-
-    const successGroupKey = `${join(tmpBase, "drafts", "draft.md")}:1:Success claim.`;
-    const mockClient = buildFileSearchMockClient({
-      onStoreUpload: (bibkey) => {
-        // Simulate timeout for FailedKey2024-bb
-        if (bibkey === "FailedKey2024-bb") {
-          throw new Error("Import stuck for FailedKey2024-bb after 300s");
-        }
-      },
-      batchResponses: [{
-        key: successGroupKey,
-        status: "SUPPORTED",
-        passage: "evidence from the paper",
-        explanation: "Directly supported.",
-      }],
-    });
-
-    // Override uploadToFileSearchStore to throw for failed bibkeys
-    mockClient.fileSearchStores.uploadToFileSearchStore = async (uploadOpts: Record<string, unknown>) => {
-      const displayName = (uploadOpts.config as Record<string, unknown>)?.displayName as string ?? "unknown";
-      if (displayName === "FailedKey2024-bb") {
-        throw new Error("Import stuck for FailedKey2024-bb after 300s");
-      }
-      return { done: true, name: "operations/upload-done" };
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const code = await cmdCiteCheck(
-      [],
-      { drafts: join(tmpBase, "drafts") } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
-    );
-
-    expect(code).toBe(0);
-
-    // Read the report
-    const report = readFileSync(join(tmpBase, "drafts", "REVIEW-CITES.md"), "utf-8");
-
-    // SuccessKey should be SUPPORTED (queried normally)
-    expect(report).toContain("SUPPORTED");
-    expect(report).toContain("SuccessKey2024-aa");
-
-    // FailedKey should be NOT_IN_STORE (import failed, should NOT be queried)
-    expect(report).toContain("NOT IN STORE");
-    expect(report).toContain("FailedKey2024-bb");
-  });
-
-  it("loads importedBibkeys from store state on reuse (failed imports stay NOT_IN_STORE)", async () => {
-    mkdirSync(join(tmpBase, "drafts"), { recursive: true });
-    mkdirSync(join(tmpBase, "pdfs"), { recursive: true });
-    writeFileSync(join(tmpBase, "pdfs/success.pdf"), "fake-pdf");
-    writeFileSync(join(tmpBase, "pdfs/failure.pdf"), "fake-pdf");
-
-    writeFileSync(
-      join(tmpBase, "test.bib"),
-      `@article{SuccessKey2024-aa,
-  title = {{Successful Import}},
-  file = {pdfs/success.pdf},
-  year = {2024}
-}
-@article{FailedKey2024-bb,
-  title = {{Failed Import}},
-  file = {pdfs/failure.pdf},
-  year = {2024}
-}`,
-    );
-
-    writeFileSync(
-      join(tmpBase, "drafts", "draft.md"),
-      "Success claim [@SuccessKey2024-aa]. Failure claim [@FailedKey2024-bb].",
-    );
-
-    // Pre-populate store state: only SuccessKey was actually imported
-    // (FailedKey timed out on previous run)
-    const { computeSourceHash, computeKeyHashes } = await import("../gemini");
-    const bibMap = new Map([
-      ["SuccessKey2024-aa", {
-        bibkey: "SuccessKey2024-aa",
-        filePath: join(tmpBase, "pdfs/success.pdf"),
-        title: "Successful Import",
-      }],
-      ["FailedKey2024-bb", {
-        bibkey: "FailedKey2024-bb",
-        filePath: join(tmpBase, "pdfs/failure.pdf"),
-        title: "Failed Import",
-      }],
+    expect(route(mock.calls)).toEqual(["generate:triage", "generate:verdict"]);
+    const [sent] = mock.verdictCalls();
+    expect(citedSource(sent.prompt)).toBe(taggedRB("RivetPdf"));
+    expect(claimLines(sent.prompt)).toEqual(["Claim 1: Bolts displaced rivets around 1900."]);
+    expect(rowsWith(report(draftsDir), "RivetPdf").map(rowCells)).toEqual([
+      ["SUPPORTED", "drafts/draft.md:1", "RivetPdf", "Bolts displaced rivets around 1900.", `"${BOLTS}"`, "mock"],
     ]);
-    const hash = computeSourceHash(bibMap, ["SuccessKey2024-aa", "FailedKey2024-bb"]);
+  }, 120_000);
 
-    const storeStatePath = join(tmpBase, "drafts", ".cite-check-store.json");
-    writeFileSync(storeStatePath, JSON.stringify({
-      storeName: "fileSearchStores/existing-store-789",
-      sourceHash: hash,
-      importedBibkeys: ["SuccessKey2024-aa"], // Only success - failed not included
-      createdAt: Date.now(),
-      keyHashes: computeKeyHashes(bibMap, ["SuccessKey2024-aa", "FailedKey2024-bb"]),
-    }));
+  it("falls back to pdftotext when uv is not on PATH", async () => {
+    const pdftotext = Bun.which("pdftotext");
+    expect(pdftotext).toBeTruthy();
+    const binDir = join(tmpBase, "bin");
+    mkdirSync(binDir, { recursive: true });
+    symlinkSync(pdftotext!, join(binDir, "pdftotext"));
 
-    const successGroupKey = `${join(tmpBase, "drafts", "draft.md")}:1:Success claim.`;
-    const mockClient = buildFileSearchMockClient({
-      batchResponses: [{
-        key: successGroupKey,
-        status: "SUPPORTED",
-        passage: "evidence from success paper",
-        explanation: "Supported.",
-      }],
-    });
-    __setGeminiClientForTesting(mockClient as any);
-
-    const code = await cmdCiteCheck(
-      [],
-      { drafts: join(tmpBase, "drafts") } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "RivetPdf", file: "pdfs/rivets.pdf" }],
+      { "pdfs/rivets.pdf": tinyPdf([RIVETS, BOLTS]) },
+      "Bolts displaced rivets around 1900 [@RivetPdf].\n",
     );
+    const mock = inlineMock({ verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 2]] }) });
+    __setGeminiClientForTesting(mock.client as any);
 
+    const logged: string[] = [];
+    const origWrite = process.stderr.write;
+    const savedPath = process.env.PATH;
+    process.env.PATH = binDir;
+    (process.stderr as any).write = (s: unknown) => {
+      logged.push(String(s));
+      return true;
+    };
+    let code: number;
+    try {
+      code = await cmdCiteCheck([], { drafts: draftsDir, sequential: true, debug: true }, [bibPath]);
+    } finally {
+      process.stderr.write = origWrite;
+      process.env.PATH = savedPath;
+    }
     expect(code).toBe(0);
+    expect(logged.filter((l) => l.startsWith("[source] RivetPdf:"))).toEqual([
+      expect.stringMatching(/^\[source\] RivetPdf: \d+ chars via pdftotext\n$/),
+    ]);
+    expect(route(mock.calls)).toEqual(["generate:triage", "generate:verdict"]);
+    expect(citedSource(mock.verdictCalls()[0].prompt)).toBe(taggedRB("RivetPdf"));
+    expect(rowsWith(report(draftsDir), "RivetPdf").map(rowCells)).toEqual([
+      ["SUPPORTED", "drafts/draft.md:1", "RivetPdf", "Bolts displaced rivets around 1900.", `"${BOLTS}"`, "mock"],
+    ]);
+  }, 120_000);
 
-    const report = readFileSync(join(tmpBase, "drafts", "REVIEW-CITES.md"), "utf-8");
-    // SuccessKey should be SUPPORTED
-    expect(report).toContain("SUPPORTED");
-    // FailedKey should be NOT_IN_STORE (not in importedBibkeys from state)
-    expect(report).toContain("NOT IN STORE");
-    expect(report).toContain("FailedKey2024-bb");
+  it("a PDF neither extractor can read is NO_FULLTEXT and is never sent for a verdict", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "BrokenPdf", file: "pdfs/broken.pdf" }],
+      { "pdfs/broken.pdf": "fake-pdf" },
+      "Corrupt files say nothing [@BrokenPdf].\n",
+    );
+    const mock = inlineMock({ verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] }) });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const code = await cmdCiteCheck([], { drafts: draftsDir, sequential: true }, [bibPath]);
+    expect(code).toBe(0);
+    expect(route(mock.calls)).toEqual(["generate:triage"]);
+    const rep = report(draftsDir);
+    const rows = rowsWith(rep, "BrokenPdf").map(rowCells);
+    expect(rows.map((r) => r.slice(0, 5))).toEqual([
+      ["NO_FULLTEXT", "drafts/draft.md:1", "BrokenPdf", "Corrupt files say nothing.", ""],
+    ]);
+    expect(rows[0][5]).toMatch(/^no full text \(no text could be extracted \(uv .+; pdftotext /);
+    expect(bullets(rep, "No full text")).toEqual([
+      expect.stringMatching(/^- BrokenPdf "Title of BrokenPdf" \(1 point\): no text could be extracted \(uv .+; pdftotext .+\)$/),
+    ]);
+  }, 120_000);
+
+  it("a bibkey with no local file is NO_FULLTEXT; a sourced one in the same draft is still judged", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "NoPdf2024-aa" }, { key: "Hu2024-bm", file: "src/hu.md" }],
+      { "src/hu.md": `${RIVETS} ${BOLTS}\n` },
+      "No pdf says Y [@NoPdf2024-aa]. Hu says rivets came first [@Hu2024-bm].\n",
+    );
+    const mock = inlineMock({ verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] }) });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const code = await cmdCiteCheck([], { drafts: draftsDir }, [bibPath]);
+    expect(code).toBe(0);
+    expect(route(mock.calls)).toEqual(["generate:triage", "batch:verdict"]);
+    const [sent] = mock.verdictCalls();
+    expect(citedSource(sent.prompt)).toBe(taggedRB("Hu2024-bm"));
+    expect(claimLines(sent.prompt)).toEqual(["Claim 1: Hu says rivets came first."]);
+
+    const rep = report(draftsDir);
+    expect(rowsWith(rep, "drafts/draft.md").map(rowCells)).toEqual([
+      ["NO_FULLTEXT", "drafts/draft.md:1", "NoPdf2024-aa", "No pdf says Y.", "", "no full text (the bib entry has no file field)"],
+      ["SUPPORTED", "drafts/draft.md:1", "Hu2024-bm", "Hu says rivets came first.", `"${RIVETS}"`, "mock"],
+    ]);
+    expect(bullets(rep, "No full text")).toEqual([
+      `- NoPdf2024-aa "Title of NoPdf2024-aa" (1 point): the bib entry has no file field`,
+    ]);
+    expect(existsSync(join(draftsDir, ".cite-check-store.json"))).toBe(false);
   });
 
-  it("does not create store in dry-run mode", async () => {
-    mkdirSync(join(tmpBase, "drafts"), { recursive: true });
-    writeFileSync(
-      join(tmpBase, "test.bib"),
-      `@article{Hu2024-bm, title={{Test}}, year={2024}}`,
+  it("compound cite: SUPPORTED when any one source supports it, and the row names that source", async () => {
+    const ALPHA = "Alpha mills used only rivets.";
+    const BETA = "Beta mills switched to bolts in 1900.";
+    const { bibPath, draftsDir } = fixture(
+      [
+        { key: "AlphaKey", file: "src/alpha.md" },
+        { key: "BetaKey", file: "src/beta.md" },
+      ],
+      { "src/alpha.md": `${ALPHA}\n`, "src/beta.md": `${BETA}\n` },
+      "Mills moved from rivets to bolts by 1900 [@AlphaKey; @BetaKey].\n",
     );
-    writeFileSync(join(tmpBase, "drafts", "draft.md"), "X [@Hu2024-bm].");
+    const mock = inlineMock({
+      verdict: (prompt) =>
+        prompt.includes(BETA) ? { verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] } : { verdict: "INCONCLUSIVE", evidence_tags: [] },
+    });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const code = await cmdCiteCheck([], { drafts: draftsDir, sequential: true }, [bibPath]);
+    expect(code).toBe(0);
+
+    expect(route(mock.calls)).toEqual(["generate:triage", "generate:verdict", "generate:verdict"]);
+    expect(mock.verdictCalls().map((c) => [citedSource(c.prompt), claimLines(c.prompt)])).toEqual([
+      [`Title: Title of AlphaKey\n\n(1, 1, 1) ${ALPHA}`, ["Claim 1: Mills moved from rivets to bolts by 1900."]],
+      [`Title: Title of BetaKey\n\n(1, 1, 1) ${BETA}`, ["Claim 1: Mills moved from rivets to bolts by 1900."]],
+    ]);
+    expect(rowsWith(report(draftsDir), "drafts/draft.md").map(rowCells)).toEqual([
+      ["SUPPORTED", "drafts/draft.md:1", "BetaKey", "Mills moved from rivets to bolts by 1900.", `"${BETA}"`, "BetaKey: mock"],
+    ]);
+  });
+
+  it("--retry-model re-judges an INCONCLUSIVE point with the stronger model", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "Hu2024-bm", file: "src/hu.md" }],
+      { "src/hu.md": `${RIVETS} ${BOLTS}\n` },
+      "Rivets predate bolts [@Hu2024-bm].\n",
+    );
+    const mock = inlineMock({
+      verdict: (_p, model) =>
+        model === "stronger-model-x" ? { verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] } : { verdict: "INCONCLUSIVE", evidence_tags: [] },
+    });
+    __setGeminiClientForTesting(mock.client as any);
 
     const code = await cmdCiteCheck(
       [],
-      { drafts: join(tmpBase, "drafts"), "dry-run": true } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
+      { drafts: draftsDir, sequential: true, "retry-model": "stronger-model-x" },
+      [bibPath],
     );
+    expect(code).toBe(0);
+
+    const sent = mock.verdictCalls();
+    expect(sent.map((c) => c.model)).toEqual([DEFAULT_MODEL, "stronger-model-x"]);
+    expect(sent[1].prompt).toBe(sent[0].prompt);
+    const rep = report(draftsDir);
+    expect(rep.split("\n")).toContain(`Model: ${DEFAULT_MODEL} (retry: stronger-model-x)`);
+    expect(rowsWith(rep, "drafts/draft.md").map(rowCells)).toEqual([
+      ["SUPPORTED", "drafts/draft.md:1", "Hu2024-bm", "Rivets predate bolts.", `"${RIVETS}"`, "mock (re-judged by stronger-model-x)"],
+    ]);
+  });
+
+  it("a point the retry model cannot support either keeps the first model's INCONCLUSIVE verdict", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "Hu2024-bm", file: "src/hu.md" }],
+      { "src/hu.md": `${RIVETS} ${BOLTS}\n` },
+      "Rivets predate bolts [@Hu2024-bm].\n",
+    );
+    const mock = inlineMock({
+      verdict: (_p, model) =>
+        model === "stronger-model-x"
+          ? { verdict: "INCONCLUSIVE", evidence_tags: [[1, 1, 2]], rationale: "retry: order not stated" }
+          : { verdict: "INCONCLUSIVE", evidence_tags: [[1, 1, 1]], rationale: "first: order not stated" },
+    });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const code = await cmdCiteCheck(
+      [],
+      { drafts: draftsDir, sequential: true, "retry-model": "stronger-model-x" },
+      [bibPath],
+    );
+    expect(code).toBe(0);
+    expect(mock.verdictCalls().map((c) => c.model)).toEqual([DEFAULT_MODEL, "stronger-model-x"]);
+    expect(rowsWith(report(draftsDir), "drafts/draft.md").map(rowCells)).toEqual([
+      ["INCONCLUSIVE", "drafts/draft.md:1", "Hu2024-bm", "Rivets predate bolts.", `"${RIVETS}"`, "first: order not stated"],
+    ]);
+  });
+
+  it("a failed triage call does not hide a claim: the whole claim is judged", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "Hu2024-bm", file: "src/hu.md" }],
+      { "src/hu.md": `${RIVETS} ${BOLTS}\n` },
+      "Rivets predate bolts [@Hu2024-bm].\n",
+    );
+    const mock = inlineMock({
+      triage: () => { throw new Error("triage backend unavailable"); },
+      verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] }),
+    });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const code = await cmdCiteCheck([], { drafts: draftsDir, sequential: true }, [bibPath]);
+    expect(code).toBe(0);
+    expect(route(mock.calls)).toEqual(["generate:triage", "generate:verdict"]);
+    expect(claimLines(mock.verdictCalls()[0].prompt)).toEqual(["Claim 1: Rivets predate bolts."]);
+    expect(rowsWith(report(draftsDir), "drafts/draft.md").map(rowCells)).toEqual([
+      ["SUPPORTED", "drafts/draft.md:1", "Hu2024-bm", "Rivets predate bolts.", `"${RIVETS}"`, "mock"],
+    ]);
+  });
+
+  it("--fast sends verdicts through models.generateContent, never batches.create", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "Hu2024-bm", file: "src/hu.md" }],
+      { "src/hu.md": `${RIVETS} ${BOLTS}\n` },
+      "Rivets predate bolts [@Hu2024-bm].\n",
+    );
+    const mock = inlineMock({ verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] }) });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const code = await cmdCiteCheck([], { drafts: draftsDir, fast: true }, [bibPath]);
+    expect(code).toBe(0);
+    expect(route(mock.calls)).toEqual(["generate:triage", "generate:verdict"]);
+    expect(citedSource(mock.verdictCalls()[0].prompt)).toBe(taggedRB("Hu2024-bm"));
+    expect(rowsWith(report(draftsDir), "drafts/draft.md").map(rowCells)).toEqual([
+      ["SUPPORTED", "drafts/draft.md:1", "Hu2024-bm", "Rivets predate bolts.", `"${RIVETS}"`, "mock"],
+    ]);
+  });
+
+  it("a batch job that does not succeed falls back to direct requests", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "Hu2024-bm", file: "src/hu.md" }],
+      { "src/hu.md": `${RIVETS} ${BOLTS}\n` },
+      "Rivets predate bolts [@Hu2024-bm].\n",
+    );
+    const mock = inlineMock({
+      batchState: "JOB_STATE_FAILED",
+      verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] }),
+    });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const code = await cmdCiteCheck([], { drafts: draftsDir }, [bibPath]);
+    expect(code).toBe(0);
+    expect(route(mock.calls)).toEqual(["generate:triage", "batch:verdict", "generate:verdict"]);
+    const [viaBatch, viaDirect] = mock.verdictCalls();
+    expect(viaDirect.prompt).toBe(viaBatch.prompt);
+    expect(rowsWith(report(draftsDir), "drafts/draft.md").map(rowCells)).toEqual([
+      ["SUPPORTED", "drafts/draft.md:1", "Hu2024-bm", "Rivets predate bolts.", `"${RIVETS}"`, "mock"],
+    ]);
+  });
+
+  it("a verdict reply wrapped in a one-element array is read like the bare object", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "Hu2024-bm", file: "src/hu.md" }],
+      { "src/hu.md": `${RIVETS} ${BOLTS}\n` },
+      "Bolts came second [@Hu2024-bm].\n",
+    );
+    const mock = inlineMock({ wrap: true, verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 2]] }) });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const code = await cmdCiteCheck([], { drafts: draftsDir }, [bibPath]);
+    expect(code).toBe(0);
+    expect(route(mock.calls)).toEqual(["generate:triage", "batch:verdict"]);
+    expect(rowsWith(report(draftsDir), "drafts/draft.md").map(rowCells)).toEqual([
+      ["SUPPORTED", "drafts/draft.md:1", "Hu2024-bm", "Bolts came second.", `"${BOLTS}"`, "mock"],
+    ]);
+  });
+
+  it("a batch request that errors is re-sent alone; one that fails again is ERROR naming the failure", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [
+        { key: "OkKey", file: "src/ok.md" },
+        { key: "BadKey", file: "src/bad.md" },
+      ],
+      { "src/ok.md": `${RIVETS} ${BOLTS}\n`, "src/bad.md": `${RIVETS} ${BOLTS}\n` },
+      "Rivets predate bolts [@OkKey]. Bolts came second [@BadKey].\n",
+    );
+    const mock = inlineMock({
+      verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] }),
+      fail: (c) =>
+        c.kind === "verdict" && (c.via === "batch" || c.prompt.includes("Title: Title of BadKey")) ? "backend overloaded" : undefined,
+    });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const code = await cmdCiteCheck([], { drafts: draftsDir }, [bibPath]);
+    expect(code).toBe(0);
+    expect(route(mock.calls)).toEqual([
+      "generate:triage",
+      "batch:verdict",
+      "batch:verdict",
+      "generate:verdict",
+      "generate:verdict",
+    ]);
+    const sent = mock.verdictCalls();
+    expect(sent[2].prompt).toBe(sent[0].prompt);
+    expect(sent[3].prompt).toBe(sent[1].prompt);
+    expect(rowsWith(report(draftsDir), "drafts/draft.md").map(rowCells)).toEqual([
+      ["SUPPORTED", "drafts/draft.md:1", "OkKey", "Rivets predate bolts.", `"${RIVETS}"`, "mock"],
+      ["ERROR", "drafts/draft.md:1", "BadKey", "Bolts came second.", "", "no verdict returned, even when sent alone (backend overloaded)"],
+    ]);
+  });
+
+  it("an unresolved short form is listed with its reason and never sent", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "Hu2024-bm", file: "src/hu.md" }],
+      { "src/hu.md": `${RIVETS}\n` },
+      "Orphan claims float freely.[^1]\n\n[^1]: Id. at 4.\n",
+    );
+    const mock = inlineMock({ verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] }) });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const code = await cmdCiteCheck([], { drafts: draftsDir, sequential: true }, [bibPath]);
+    expect(code).toBe(0);
+    expect(mock.calls).toEqual([]);
+    const rep = report(draftsDir);
+    expect(bullets(rep, "Unresolved short forms")).toEqual([
+      `- drafts/draft.md:3 Id.: "Orphan claims float freely." — Id. with no antecedent`,
+    ]);
+    expect(rowsWith(rep, "drafts/draft.md").map(rowCells)).toEqual([
+      ["NOT_CHECKABLE", "drafts/draft.md:3", "—", "(Id.) Orphan claims float freely. (see fn)", "", "unresolved short form: Id. with no antecedent"],
+    ]);
+  });
+
+  it("resolves `Author, supra note N` against every author in the bib entry, not just the first", async () => {
+    mkdirSync(join(tmpBase, "drafts"), { recursive: true });
+    mkdirSync(join(tmpBase, "src"), { recursive: true });
+    writeFileSync(join(tmpBase, "src", "pair.md"), `${RIVETS} ${BOLTS}\n`);
+    writeFileSync(
+      join(tmpBase, "refs.bib"),
+      `@article{PairKey,\n  title = {Fasteners},\n  author = {Smith, Alice and Lee, Cy},\n  year = {2020},\n  file = {src/pair.md}\n}\n`,
+    );
+    writeFileSync(
+      join(tmpBase, "drafts", "draft.md"),
+      "Rivets came early.[^1] Bolts came later.[^2]\n\n[^1]: See [@PairKey].\n[^2]: Lee, supra note 1, at 3.\n",
+    );
+    const mock = inlineMock({
+      verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] }),
+    });
+    __setGeminiClientForTesting(mock.client as any);
+
+    const code = await cmdCiteCheck([], { drafts: join(tmpBase, "drafts"), sequential: true }, [join(tmpBase, "refs.bib")]);
+    expect(code).toBe(0);
+    expect(route(mock.calls)).toEqual(["generate:triage", "generate:verdict"]);
+    const [sent] = mock.verdictCalls();
+    expect(citedSource(sent.prompt)).toBe(`Title: Fasteners\n\n(1, 1, 1) ${RIVETS}\n(1, 1, 2) ${BOLTS}`);
+    expect(claimLines(sent.prompt)).toEqual(["Claim 1: Rivets came early.", "Claim 2: Bolts came later."]);
+    const rep = report(join(tmpBase, "drafts"));
+    expect(rowsWith(rep, "drafts/draft.md").map(rowCells)).toEqual([
+      ["SUPPORTED", "drafts/draft.md:3", "PairKey", "[see] Rivets came early. (see fn)", `"${RIVETS}"`, "mock"],
+      ["SUPPORTED", "drafts/draft.md:4", "PairKey", "(supra) Bolts came later. (see fn)", `"${RIVETS}"`, "mock"],
+    ]);
+    expect(section(rep, "Unresolved short forms")).toBe("");
+  });
+
+  it("--store is retired: the run fails and the message names the change", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "Hu2024-bm", file: "src/hu.md" }],
+      { "src/hu.md": `${RIVETS}\n` },
+      "Rivets predate bolts [@Hu2024-bm].\n",
+    );
+    const mock = inlineMock({ verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] }) });
+    __setGeminiClientForTesting(mock.client as any);
+    const errors: string[] = [];
+    const origError = console.error;
+    console.error = (...a: unknown[]) => { errors.push(a.map(String).join(" ")); };
+    let code: number;
+    try {
+      code = await cmdCiteCheck([], { drafts: draftsDir, store: "fileSearchStores/old" } as CiteCheckFlags, [bibPath]);
+    } finally {
+      console.error = origError;
+    }
+    expect(code).toBe(1);
+    expect(mock.calls).toEqual([]);
+    expect(existsSync(join(draftsDir, "REVIEW-CITES.md"))).toBe(false);
+    expect(errors).toEqual([
+      expect.stringMatching(/^error: --store is retired: cite-check no longer uses a Gemini File Search store\. .*Drop --store\.$/),
+    ]);
+  });
+
+  it("dry-run sends nothing and writes nothing, and prints the triage prompt and each source's location", async () => {
+    const { bibPath, draftsDir } = fixture(
+      [{ key: "Hu2024-bm", file: "src/hu.md" }, { key: "NoPdf2024-aa" }],
+      { "src/hu.md": `${RIVETS}\n` },
+      "Rivets predate bolts [@Hu2024-bm]. No pdf says Y [@NoPdf2024-aa].\n",
+    );
+    const mock = inlineMock({ verdict: () => ({ verdict: "SUPPORTED", evidence_tags: [[1, 1, 1]] }) });
+    __setGeminiClientForTesting(mock.client as any);
+    const printed: string[] = [];
+    const origLog = console.log;
+    console.log = (...a: unknown[]) => { printed.push(a.map(String).join(" ")); };
+    let code: number;
+    try {
+      code = await cmdCiteCheck([], { drafts: draftsDir, "dry-run": true } as CiteCheckFlags, [bibPath]);
+    } finally {
+      console.log = origLog;
+    }
 
     expect(code).toBe(0);
-    expect(existsSync(join(tmpBase, "drafts", ".cite-check-store.json"))).toBe(false);
+    expect(mock.calls).toEqual([]);
+    expect(existsSync(join(draftsDir, "REVIEW-CITES.md"))).toBe(false);
+    expect(existsSync(join(draftsDir, ".cite-check-store.json"))).toBe(false);
+    expect(printed.slice(1)).toEqual([
+      "--- sources ---",
+      `Hu2024-bm: ${join(tmpBase, "src", "hu.md")}`,
+      "NoPdf2024-aa: no local file",
+    ]);
+    expect(printed[0]).toStartWith("--- triage 1/1 ---\n");
+    expect(printed[0]).toContain("Cite 1:\nClaim: Rivets predate bolts.\n\nCite 2:\nClaim: No pdf says Y.\n</citations>");
   });
 });
 
@@ -1259,173 +1194,6 @@ describe("cmdCiteCheck manifest persistence (legacy)", () => {
     __setGeminiClientForTesting(null);
   });
 
-  it("creates .cite-check-store.json in drafts dir after sequential run", async () => {
-    mkdirSync(join(tmpBase, "drafts"), { recursive: true });
-    mkdirSync(join(tmpBase, "pdfs"), { recursive: true });
-    writeFileSync(join(tmpBase, "pdfs/paper.pdf"), "fake-pdf");
-
-    writeFileSync(
-      join(tmpBase, "test.bib"),
-      `@article{Hu2024-bm,
-  title = {{Custom proxy voting advice}},
-  file = {pdfs/paper.pdf},
-  year = {2024}
-}`,
-    );
-
-    writeFileSync(
-      join(tmpBase, "drafts", "draft.md"),
-      "Hu says X [@Hu2024-bm].",
-    );
-
-    const mockClient = {
-      fileSearchStores: {
-        create: async () => ({ name: "fileSearchStores/test-store-123" }),
-        delete: async () => {},
-        uploadToFileSearchStore: async () => ({ done: true, name: "operations/done" }),
-      },
-      operations: {
-        get: async () => ({ done: true }),
-      },
-      files: {
-        upload: async (opts: any) => ({
-          name: `files/${opts.config.displayName}`,
-          uri: `https://example.com/files/${opts.config.displayName}`,
-          mimeType: "application/pdf",
-          state: "ACTIVE",
-        }),
-        get: async () => ({ state: "ACTIVE" }),
-      },
-      models: {
-        generateContent: async () => ({
-          text: JSON.stringify({
-            status: "SUPPORTED",
-            supporting_passage: "quote",
-            explanation: "ok",
-          }),
-          candidates: [{
-            groundingMetadata: {
-              groundingChunks: [{
-                retrievedContext: {
-                  text: "quote from the source",
-                  customMetadata: [{ key: "bibkey", stringValue: "Hu2024-bm" }],
-                },
-              }],
-            },
-          }],
-        }),
-      },
-      batches: {
-        create: async () => ({ name: "batches/b", state: "JOB_STATE_SUCCEEDED", dest: { inlinedResponses: [] } }),
-        get: async () => ({ name: "batches/b", state: "JOB_STATE_SUCCEEDED", dest: { inlinedResponses: [] } }),
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    const code = await cmdCiteCheck(
-      [],
-      { drafts: join(tmpBase, "drafts"), sequential: true } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
-    );
-
-    expect(code).toBe(0);
-
-    // Store state file should exist
-    const manifestPath = join(tmpBase, "drafts", ".cite-check-store.json");
-    expect(existsSync(manifestPath)).toBe(true);
-
-    // Store state should have storeName and importedBibkeys
-    const storeState = JSON.parse(readFileSync(manifestPath, "utf-8"));
-    expect(storeState.storeName).toBeDefined();
-    expect(storeState.importedBibkeys).toContain("Hu2024-bm");
-  });
-
-  it("skips import on second run using store state cache", async () => {
-    mkdirSync(join(tmpBase, "drafts"), { recursive: true });
-    mkdirSync(join(tmpBase, "pdfs"), { recursive: true });
-    writeFileSync(join(tmpBase, "pdfs/paper.pdf"), "fake-pdf");
-
-    writeFileSync(
-      join(tmpBase, "test.bib"),
-      `@article{Hu2024-bm,
-  title = {{Custom proxy voting advice}},
-  file = {pdfs/paper.pdf},
-  year = {2024}
-}`,
-    );
-
-    writeFileSync(
-      join(tmpBase, "drafts", "draft.md"),
-      "Hu says X [@Hu2024-bm].",
-    );
-
-    let storeCreateCount = 0;
-    let importCount = 0;
-    const mockClient = {
-      fileSearchStores: {
-        create: async () => { storeCreateCount++; return { name: "fileSearchStores/test-store-123" }; },
-        delete: async () => {},
-        uploadToFileSearchStore: async () => { importCount++; return { done: true, name: "operations/done" }; },
-      },
-      operations: {
-        get: async () => ({ done: true }),
-      },
-      files: {
-        upload: async (opts: any) => ({
-          name: `files/${opts.config.displayName}`,
-          uri: `https://example.com/files/${opts.config.displayName}`,
-          mimeType: "application/pdf",
-          state: "ACTIVE",
-        }),
-        get: async () => ({ state: "ACTIVE" }),
-      },
-      models: {
-        generateContent: async () => ({
-          text: JSON.stringify({
-            status: "SUPPORTED",
-            supporting_passage: "quote",
-            explanation: "ok",
-          }),
-          candidates: [{
-            groundingMetadata: {
-              groundingChunks: [{
-                retrievedContext: {
-                  text: "quote from source",
-                  customMetadata: [{ key: "bibkey", stringValue: "Hu2024-bm" }],
-                },
-              }],
-            },
-          }],
-        }),
-      },
-      batches: {
-        create: async () => ({ name: "batches/b", state: "JOB_STATE_SUCCEEDED", dest: { inlinedResponses: [] } }),
-        get: async () => ({ name: "batches/b", state: "JOB_STATE_SUCCEEDED", dest: { inlinedResponses: [] } }),
-      },
-    };
-    __setGeminiClientForTesting(mockClient as any);
-
-    // First run: should create store and import
-    await cmdCiteCheck(
-      [],
-      { drafts: join(tmpBase, "drafts"), sequential: true } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
-    );
-    expect(storeCreateCount).toBe(1);
-    expect(importCount).toBe(1);
-
-    // Second run: should skip store creation and import (cached)
-    storeCreateCount = 0;
-    importCount = 0;
-    await cmdCiteCheck(
-      [],
-      { drafts: join(tmpBase, "drafts"), sequential: true } as CiteCheckFlags,
-      [join(tmpBase, "test.bib")],
-    );
-    expect(storeCreateCount).toBe(0);
-    expect(importCount).toBe(0);
-  });
-
   it("does not create manifest in dry-run mode", async () => {
     mkdirSync(join(tmpBase, "drafts"), { recursive: true });
     writeFileSync(
@@ -1433,6 +1201,11 @@ describe("cmdCiteCheck manifest persistence (legacy)", () => {
       `@article{Hu2024-bm, title={{Test}}, year={2024}}`,
     );
     writeFileSync(join(tmpBase, "drafts", "draft.md"), "X [@Hu2024-bm].");
+    const calls: string[] = [];
+    __setGeminiClientForTesting({
+      models: { generateContent: async () => { calls.push("models.generateContent"); throw new Error("dry-run must not call the model"); } },
+      batches: { create: async () => { calls.push("batches.create"); throw new Error("dry-run must not submit a batch"); } },
+    } as any);
 
     const code = await cmdCiteCheck(
       [],
@@ -1441,69 +1214,9 @@ describe("cmdCiteCheck manifest persistence (legacy)", () => {
     );
 
     expect(code).toBe(0);
+    expect(calls).toEqual([]);
     expect(existsSync(join(tmpBase, "drafts", ".cite-check-store.json"))).toBe(false);
-  });
-});
-
-describe("buildGroupPrompt compound cite improvements", () => {
-  it("uses 'compound citation' and 'authorial synthesis' for non-signal compound cites", () => {
-    const cites = [
-      { bibkey: "AuthorA2020-xx", claim: "Both sources show X", file: "draft.md", line: 1, signal: "" },
-      { bibkey: "AuthorB2021-yy", claim: "Both sources show X", file: "draft.md", line: 1, signal: "" },
-    ];
-    const prompt = buildGroupPrompt(cites as any);
-
-    expect(prompt).toContain("compound citation");
-    expect(prompt).toContain("authorial synthesis");
-    expect(prompt).toContain("considered as a set");
-    expect(prompt).not.toContain("taken together");
-  });
-
-  it("uses 'compound citation' for signal compound cites", () => {
-    const cites = [
-      { bibkey: "AuthorA2020-xx", claim: "Both sources relate to X", file: "draft.md", line: 1, signal: "see" },
-      { bibkey: "AuthorB2021-yy", claim: "Both sources relate to X", file: "draft.md", line: 1, signal: "see" },
-    ];
-    const prompt = buildGroupPrompt(cites as any);
-
-    expect(prompt).toContain("compound citation");
-    expect(prompt).toContain("considered as a set");
-    expect(prompt).not.toContain("taken together");
-  });
-
-  it("asks for passage from 'whichever source' not 'each source' for non-signal compound", () => {
-    const cites = [
-      { bibkey: "A2020-aa", claim: "Claim text", file: "draft.md", line: 1, signal: "" },
-      { bibkey: "B2020-bb", claim: "Claim text", file: "draft.md", line: 1, signal: "" },
-    ];
-    const prompt = buildGroupPrompt(cites as any);
-
-    expect(prompt).toContain("whichever source");
-    expect(prompt).not.toContain("from each source");
-  });
-
-  it("asks for passage from 'whichever source' not 'each source' for signal compound", () => {
-    const cites = [
-      { bibkey: "A2020-aa", claim: "Claim text", file: "draft.md", line: 1, signal: "see" },
-      { bibkey: "B2020-bb", claim: "Claim text", file: "draft.md", line: 1, signal: "see" },
-    ];
-    const prompt = buildGroupPrompt(cites as any);
-
-    expect(prompt).toContain("whichever source");
-    expect(prompt).not.toContain("from each source");
-  });
-
-  it("does not change single-source prompts", () => {
-    const cites = [
-      { bibkey: "Solo2024-aa", claim: "Single source claim", file: "draft.md", line: 1, signal: "" },
-    ];
-    const prompt = buildGroupPrompt(cites as any);
-
-    // Single-source prompt should NOT contain compound language
-    expect(prompt).not.toContain("compound citation");
-    expect(prompt).not.toContain("authorial synthesis");
-    expect(prompt).not.toContain("considered as a set");
-    // Single-source prompt should keep "each source" pattern (existing behavior)
-    expect(prompt).toContain("from each source");
+    expect(existsSync(join(tmpBase, ".cite-check-store.json"))).toBe(false);
+    expect(existsSync(join(tmpBase, "drafts", "REVIEW-CITES.md"))).toBe(false);
   });
 });
