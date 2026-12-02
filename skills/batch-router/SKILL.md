@@ -60,6 +60,16 @@ Then invoke the skill the top row names (`workflows:claude-batch`, `workflows:op
 `workflows:gemini-vertex`) and follow it: `validate` exit 0 → one `verify` → 5–10 row pilot whose
 `results --input` exits 0 → Eddy's yes to the printed cost → full run → `results --input` exit 0.
 
+## Preprocess papers
+
+Before extracting from a paper, run `uv run ${CLAUDE_SKILL_DIR}/scripts/paper_manifest.py <paper.pdf|paper-dir> [--out DIR]`
+(default `DIR` is `<INPUT dir>/processed`). Read `DIR/manifest.json` for each table's and figure's
+`page_number` and `box` (`{x, y, width, height}` in [0,1], top-left origin) and for the PDF's
+page-marked `text_file`, where `<TABLE>` and `<FIGURE>` tags sit in reading order. A record's
+provenance takes `file_path` from the entry's `source`, plus its `page_number` and `box`. Exit 1 means
+nothing was processable or a PDF entry carries `error` (often a paywall page saved as `.pdf`): fix that
+input, never extract from it.
+
 ## Facts
 
 - **Who pays for Gemini.** Research batches run on Vertex in the research project
