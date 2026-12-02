@@ -9,7 +9,7 @@ user-invocable: true
 **What this skill carries** — grep `references/` for any subject the names below miss:
 !`d=${CLAUDE_SKILL_DIR}; command -v skill-toc >/dev/null 2>&1 && exec skill-toc "$d"; s=$HOME/.claude/skills/plugin-utils/bin/skill-toc; [ -x "$s" ] && exec "$s" "$d"; echo "(skill-toc unavailable: references and scripts are NOT listed here — install the plugin-utils plugin, or start a new session so its bin/ reaches PATH)"`
 
-Check each citation in pandoc-flavored markdown drafts against the full text of the source it cites, and write a REVIEW-CITES.md report. Each source's text is sent inline, one `(section, paragraph, sentence)`-tagged line per sentence; the evidence in the report is the source text the model's tags name, so every passage it shows is verbatim.
+Check each citation in pandoc-flavored markdown drafts against the full text of the source it cites, and write a REVIEW-CITES.md report (rendered from the run record `REVIEW-CITES.json`). Each source's text is sent inline, one `(section, paragraph, sentence)`-tagged line per sentence; the evidence in the report is the source text the model's tags name, so every passage it shows is verbatim.
 
 Design adapted from Google's Scientific Literature plugin (Apache-2.0).
 
@@ -71,6 +71,7 @@ bun cite-check.ts \
 | `--fast` | No | false | Direct `generateContent` calls, 10 at a time, instead of the Batch API |
 | `--retry-model <model>` | No | the `pro` role | Re-judge INCONCLUSIVE points with a stronger model; its answer is kept only when SUPPORTED |
 | `--existence` | No | false | Append a field-level CrossRef/OpenAlex check of every cited bib entry |
+| `--findings <path>` | No | -- | Also write an `audit-findings/1` document for the audit viewer |
 | `--audit` | No | false | Report which cited sources have a local file, then exit; no Gemini calls |
 | `--debug` | No | false | Verbose logging |
 
@@ -107,7 +108,7 @@ When multiple `--bib` files are provided, file paths are resolved across all bib
 5. **Judge in batches of 8** — up to 8 points per request, all against one source's tagged text. A point the reply leaves out is re-sent alone; one still unanswered is ERROR.
 6. **Resolve evidence** — the model returns sentence tags (paragraph tags when one sentence is too narrow) and the report shows the text those tags name. A SUPPORTED verdict whose tags name nothing in the source is downgraded to INCONCLUSIVE with the note `no valid evidence tags`.
 7. **Combine compound cites** — a point from `[@a; @b]` is judged against each source and is SUPPORTED if any one source supports it; the row names that source.
-8. **Write report** to REVIEW-CITES.md.
+8. **Write the run record** `REVIEW-CITES.json`, then REVIEW-CITES.md (and `--findings`) rendered from it.
 
 ### Verdicts
 
@@ -116,7 +117,7 @@ When multiple `--bib` files are provided, file paths are resolved across all bib
 | SUPPORTED | The source states the point or plainly entails it; the evidence is quoted from it verbatim |
 | INCONCLUSIVE | Not supported by, or not confirmable from, this source |
 | NOT_CHECKABLE | Held back by the gate: not directly verifiable, not unambiguously attributed, or an unresolved short form |
-| NO_FULLTEXT | No local text for any source the point cites; fetch it and rerun |
+| NO_FULLTEXT | No local text for any source the point cites; run `recheck` |
 | ERROR | No verdict came back, even when the point was sent alone |
 
 The judge has two verdicts, applied per point. A cite that makes three assertions becomes three points, so partial support reads as "2 of 3 points SUPPORTED", which says more than a single "partial" verdict on the whole cite. The negative is INCONCLUSIVE, not "unsupported": reading one source's text can show that the text does not confirm a point, never that the source refutes it. Treat INCONCLUSIVE as "read the source", not "the cite is wrong".
@@ -129,9 +130,24 @@ The judge has two verdicts, applied per point. A cite that makes three assertion
 - Either supra form matching no bibkey, or more than one, is unresolved.
 - A pinpoint (`at 5`) becomes the locator. An unresolved short form is never sent; it is listed under `## Unresolved short forms`.
 
-### NO_FULLTEXT: Fetch, Then Rerun
+### NO_FULLTEXT: Recheck
 
-Sources with no local text are listed under `## No full text — fetch with the fetch-paper skill, then rerun`, each with its reason, such as no bib entry, no `file` field, file not found, or no text extracted. Get the PDF with the fetch-paper skill, which routes paywalled law and finance journals through the institutional tunnels, point the bib entry's `file` field at it (Paperpile, or `references/` via `materialize-sources.ts`), and rerun.
+Sources with no local text are listed under `## No full text`, each with its reason, such as no bib entry, no `file` field, file not found, or no text extracted. Run `recheck` (below) to fetch them and re-judge only their points. For a source recheck cannot get, use the fetch-paper skill by hand, point the bib entry's `file` field at the PDF, and rerun.
+
+## Recheck: Fetch Missing Sources
+
+```bash
+bun cite-check.ts recheck --bib paperpile.bib --drafts ./drafts [--findings findings.json] [--proxy-pages 200]
+```
+
+Reads `<out>.json`, fetches every source a NO_FULLTEXT point cites, re-judges those points through the same tagged-text verdict path (retry model included), and rewrites the json, the md and, with `--findings`, the findings. Every other point is left byte-identical. Bib files are only read, for DOI and title.
+
+- **Routes, in order, one source at a time:** `paperpile fetch <bibkey>`, then `fetch-paper-oa` (DOI, else title), then `fetch-paper-browser https://doi.org/<doi>` (the proxy; skipped without a DOI). A route counts only when its file starts with `%PDF`.
+- **Proxy page budget:** `--proxy-pages <n>` (default 200) caps the pages fetched through the proxy, counted with `pdfinfo`. The budget is checked before each proxy call; once it is reached, later sources still try Paperpile and OA but not the proxy, and end `missing` with `deferred: proxy page budget (<n>) reached`. Raise it on a later run to continue.
+- **Files** land in `--fetch-dir` (default `<drafts>/../references/fetched`) as `<bibkey>.pdf`.
+- **Sources** are marked `fetched` with the route, or `missing` with a reason naming every route's outcome. A fetched PDF with no extractable text stays `missing`.
+- **stderr** prints `before:` and `after:` status counts and a per-source route table.
+- Takes `--out`, `--sequential` and `--fast` as the main command does.
 
 ### Bib File Format
 
@@ -160,12 +176,17 @@ All bib entries are parsed; only sources for bibkeys cited in the drafts are rea
 
 ## Output
 
+`REVIEW-CITES.json` (`cite-check-run/1`, beside the md: `<out>` with `.json` for `.md`) is the run record: every point with its stable id, status, evidence and rationale, and every needed source with `fulltext: original | fetched | missing`, plus a route and reason. The md and the findings are rendered from it, so edit neither by hand.
+
+`--findings <path>` writes `audit-findings/1` for the audit viewer: one `ms:<draft>` document per draft, one `src:<bibkey>` document per source carrying a `fulltext: {status, route, reason}` marker, and one claim finding per SUPPORTED, INCONCLUSIVE or NO_FULLTEXT point. NOT_CHECKABLE and ERROR points are omitted: the viewer has no verdict for them.
+
 REVIEW-CITES.md with:
 - A header naming the judge and retry models and the files, citations and points scanned
 - `## Summary` — count per status
 - `## Details` — one row per point: `| Status | File:Line | Bibkey | Point | Evidence | Rationale |`
 - `## Not checkable` — gated points with the gate's reason
-- `## No full text — fetch with the fetch-paper skill, then rerun`
+- `## No full text` — each missing source with its reason
+- `## Fetched sources` — sources `recheck` fetched, with their route and path
 - `## Unresolved short forms`
 - `## Reference existence` — with `--existence` only
 
@@ -214,5 +235,8 @@ sentence-tags.ts         -- (section, paragraph, sentence) tagging and evidence-
 verdict-batch.ts         -- Verdict prompt for up to 8 claims, schema, parser
 gemini.ts                -- Gemini client, bib parsing, JSON requests and Batch API, ask-mode upload, rclone FUSE bypass
 materialize-sources.ts   -- Copy Paperpile PDFs + Readwise articles to references/
-cite-check.ts            -- CLI orchestrator (extract -> triage -> load + tag -> judge -> report)
+cite-check.ts            -- CLI orchestrator (extract -> triage -> load + tag -> judge -> record -> report)
+findings.ts              -- Run record (cite-check-run/1) read/write; audit-findings/1 export
+fulltext-fetch.ts        -- Sequential paperpile -> OA -> proxy fetcher with the proxy page budget
+recheck.ts               -- `recheck` subcommand: fetch NO_FULLTEXT sources, re-judge only their points
 ```
