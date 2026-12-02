@@ -2,9 +2,179 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Audit viewer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audit Viewer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./viewer.css">
 </head>
 <body>
-  <p>not implemented</p>
+  <div id="app" class="app">
+    <section class="pdf-pane" id="pdf-pane" aria-label="Document viewer">
+      <header class="pdf-toolbar">
+        <div class="pdf-toolbar-left">
+          <button type="button" id="to-manuscript" class="btn btn-accent-subtle" hidden>← Return to manuscript</button>
+          <span id="pdf-label" class="pdf-label"></span>
+          <span id="pdf-status" class="pdf-status" aria-live="polite"></span>
+        </div>
+        <div class="pdf-toolbar-center">
+          <span id="doc-title" class="doc-title"></span>
+        </div>
+        <div class="pdf-toolbar-right">
+          <div class="pager" aria-label="Page navigation">
+            <button type="button" id="page-prev" class="icon-btn" title="Previous page" aria-label="Previous page">‹</button>
+            <span id="page-ind" class="page-ind">Page — / —</span>
+            <button type="button" id="page-next" class="icon-btn" title="Next page" aria-label="Next page">›</button>
+          </div>
+          <div class="zoom-controls" aria-label="Zoom controls">
+            <button type="button" id="zoom-out" class="icon-btn" title="Zoom out" aria-label="Zoom out">−</button>
+            <span id="zoom-ind" class="zoom-ind">100%</span>
+            <button type="button" id="zoom-in" class="icon-btn" title="Zoom in" aria-label="Zoom in">+</button>
+          </div>
+          <button type="button" id="theme-toggle" class="icon-btn" title="Toggle light or dark theme" aria-label="Toggle theme">◐</button>
+        </div>
+      </header>
+      <div id="pdf-viewport" class="pdf-viewport">
+        <div id="pdf-empty" class="pdf-empty" hidden>No PDF for this document</div>
+        <div id="pdf-page-wrap" class="pdf-page-wrap" hidden>
+          <canvas id="pdf-canvas" class="pdf-canvas"></canvas>
+          <div id="pdf-text-layer" class="textLayer"></div>
+          <div id="pdf-box-layer" class="box-layer"></div>
+        </div>
+      </div>
+    </section>
+
+    <div id="split-divider" class="split-divider" role="separator" aria-orientation="horizontal" aria-label="Resize document pane" tabindex="0">
+      <div class="split-handle"></div>
+    </div>
+
+    <section class="lower-pane" id="lower-pane" aria-label="Audit findings and references">
+      <div class="tab-bar" role="tablist">
+        <div class="tabs-left">
+          <button type="button" id="tab-findings" class="tab active" role="tab" aria-selected="true" aria-controls="panel-findings">
+            <span>Findings</span>
+            <span id="tab-findings-count" class="tab-count">0</span>
+          </button>
+          <button type="button" id="tab-references" class="tab" role="tab" aria-selected="false" aria-controls="panel-references">
+            <span>References</span>
+            <span id="tab-references-count" class="tab-count">0</span>
+          </button>
+        </div>
+        <div class="tabs-right">
+          <span id="viewer-identity" class="viewer-identity"></span>
+        </div>
+      </div>
+
+      <div id="panel-findings" class="tab-panel" role="tabpanel" aria-labelledby="tab-findings">
+        <div class="controls-bar">
+          <div id="filter" class="filter-bar" role="group" aria-label="Filter by verdict"></div>
+          <div class="controls-right">
+            <label class="toggle-label" for="hide-reviewed">
+              <input type="checkbox" id="hide-reviewed">
+              <span>Hide reviewed</span>
+            </label>
+            <div class="stepper-wrap" aria-label="Step through findings">
+              <span id="stepper" class="stepper">– of 0</span>
+              <button type="button" id="step-prev" class="icon-btn" title="Previous finding (ArrowUp)" aria-label="Previous finding">↑</button>
+              <button type="button" id="step-next" class="icon-btn" title="Next finding (ArrowDown)" aria-label="Next finding">↓</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="findings-workspace">
+          <div id="findings-list" class="findings-list" role="listbox" aria-label="Findings list"></div>
+
+          <aside id="detail-pane" class="detail-pane" aria-label="Finding detail">
+            <div id="detail-empty" class="detail-empty">
+              Select a finding to inspect its anchor, source passages, and review marks.
+            </div>
+            <div id="detail-content" class="detail-content" hidden>
+              <div class="detail-header">
+                <span id="detail-kind" class="kind-pill"></span>
+                <span id="detail-verdict" class="verdict-badge"></span>
+                <span id="detail-id" class="finding-id-mono"></span>
+              </div>
+
+              <section class="detail-block">
+                <h3 id="detail-finding-label" class="section-label">Attributed claim</h3>
+                <p id="detail-finding" class="detail-finding-text"></p>
+                <div id="detail-refs" class="ref-chips"></div>
+              </section>
+
+              <section id="detail-quote-block" class="detail-block">
+                <h3 class="section-label">Anchor quote</h3>
+                <blockquote id="detail-quote" class="quote-box"></blockquote>
+                <div id="detail-anchor-meta" class="anchor-meta"></div>
+              </section>
+
+              <section id="detail-rationale-block" class="detail-block">
+                <h3 class="section-label">Rationale</h3>
+                <p id="detail-rationale" class="detail-rationale-text"></p>
+              </section>
+
+              <section id="detail-passages-block" class="detail-block">
+                <div class="section-head-row">
+                  <h3 id="detail-passage-label" class="section-label">Source evidence</h3>
+                  <div id="passage-pager" class="passage-pager" hidden>
+                    <button type="button" id="passage-prev" class="icon-btn sm" aria-label="Previous passage">‹</button>
+                    <span id="passage-ind" class="passage-ind">1 / 1</span>
+                    <button type="button" id="passage-next" class="icon-btn sm" aria-label="Next passage">›</button>
+                  </div>
+                </div>
+                <blockquote id="detail-passage-text" class="quote-box source-quote"></blockquote>
+                <div class="passage-actions">
+                  <button type="button" id="to-source" class="btn btn-accent">See evidence in source</button>
+                </div>
+              </section>
+
+              <section class="detail-block review-block">
+                <div class="section-head-row">
+                  <h3 class="section-label">Your review</h3>
+                  <span id="save-status" class="save-status" aria-live="polite"></span>
+                </div>
+                <p id="auth-notice" class="auth-notice" hidden>Review marks require sign-in.</p>
+                <div class="mark-buttons" role="group" aria-label="Review mark">
+                  <button type="button" id="mark-fix" class="btn mark-btn mark-fix" aria-pressed="false">Needs fix</button>
+                  <button type="button" id="mark-fine" class="btn mark-btn mark-fine" aria-pressed="false">Fine</button>
+                  <button type="button" id="mark-dismiss" class="btn mark-btn mark-dismiss" aria-pressed="false">Dismiss</button>
+                </div>
+                <textarea id="note" class="note-input" rows="3" placeholder="Add a note for coauthors or the fix list…"></textarea>
+              </section>
+
+              <section class="detail-block">
+                <div class="section-head-row">
+                  <h3 class="section-label">Reviewers</h3>
+                  <span id="disputed-badge" class="disputed-badge" hidden>Disputed</span>
+                </div>
+                <div id="reviewers" class="reviewers-list"></div>
+              </section>
+
+              <section id="sample-section" class="detail-block sample-block" hidden>
+                <h3 class="section-label">Assistant actions</h3>
+                <div class="sample-buttons">
+                  <button type="button" id="act-recheck" class="btn btn-secondary">Re-check claim</button>
+                  <button type="button" id="act-explain" class="btn btn-secondary">Explain discrepancy</button>
+                  <button type="button" id="act-footnote" class="btn btn-secondary">Draft corrected footnote</button>
+                </div>
+                <div id="sample-out-wrap" class="sample-out-wrap" hidden>
+                  <pre id="sample-out" class="sample-out"></pre>
+                  <div class="sample-out-actions">
+                    <button type="button" id="sample-save" class="btn btn-accent-subtle">Save as note</button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <div id="panel-references" class="tab-panel" role="tabpanel" aria-labelledby="tab-references" hidden>
+        <div class="controls-bar">
+          <div id="ref-filter" class="filter-bar" role="group" aria-label="Filter references by status"></div>
+        </div>
+        <div id="references-list" class="references-list"></div>
+      </div>
+    </section>
+  </div>
+  <script type="module" src="./viewer.js"></script>
 </body>
 </html>
