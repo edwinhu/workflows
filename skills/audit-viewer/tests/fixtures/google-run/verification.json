@@ -1,0 +1,24 @@
+[
+  {
+    "ref_id": "ref-1",
+    "status": "CORRECT",
+    "discrepancies": [],
+    "crossref_doi": "10.5555/jsc.2021.0041",
+    "fulltext_url": "https://example.org/papers/okafor-2021.pdf",
+    "source_urls": [
+      "https://example.org/abstract/okafor-2021"
+    ]
+  },
+  {
+    "ref_id": "ref-2",
+    "status": "MINOR_INCONSISTENCY",
+    "discrepancies": [
+      "Title omits subtitle 'A Field Survey'"
+    ],
+    "crossref_doi": null,
+    "fulltext_url": null,
+    "source_urls": [
+      "https://example.org/papers/tanaka-2023"
+    ]
+  }
+]
