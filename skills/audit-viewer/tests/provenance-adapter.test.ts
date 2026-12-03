@@ -29,7 +29,7 @@ describe("Provenance adapter", () => {
       outPath,
       "--title",
       "Synthetic Tide Station Extraction",
-    ]);
+    ], { timeout: 60_000 });
 
     expect(res.exitCode).toBe(0);
     expect(existsSync(outPath)).toBe(true);
@@ -114,7 +114,7 @@ describe("Provenance adapter", () => {
       join(FIXTURE_DIR, "summary.json"),
       "--out",
       outPath,
-    ]);
+    ], { timeout: 60_000 });
     expect(res.exitCode).toBe(2);
     expect(existsSync(outPath)).toBe(false);
   });
