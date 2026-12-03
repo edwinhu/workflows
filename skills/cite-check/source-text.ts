@@ -62,7 +62,8 @@ export async function extractPdfText(
   return { reason: `no text could be extracted (${primary.detail}; ${fallback.detail})` };
 }
 
-async function readSource(path: string): Promise<SourceText> {
+/** The text of one local source file, or why there is none. */
+export async function readSource(path: string): Promise<SourceText> {
   const ext = extname(path).toLowerCase();
   if (TEXT_EXTENSIONS.has(ext)) {
     let text: string;

@@ -12,8 +12,8 @@ argue with a specific row.
 
 | rule id | cited findings | raw findings | false positives | true positives |
 |---|---|---|---|---|
-| positive-match-failure-vocabulary | 14 | 26 | 23 | 3 |
-| single-distinct-literal | 10 | 208 | 191 | 17 |
+| positive-match-failure-vocabulary | 12 | 14 | 11 | 3 |
+| single-distinct-literal | 9 | 207 | 190 | 17 |
 | existence-only-artifact | 2 | 2 | 2 | 0 |
 | injected-key-never-varied | 17 | 44 | 44 | 0 |
 
@@ -173,7 +173,7 @@ standard-library callee, which is definitionally not the input under test.
 
 ## positive-match-failure-vocabulary
 
-Raw 24, false positives 23, one true positive.
+Raw 12, false positives 11, one true positive.
 
 The one that survives is `skills/work/scripts/work-redispatch.test.ts::a run dir whose oldest archive is over 2h old triggers the self-eval early`:
 
@@ -187,7 +187,7 @@ assertion passes on either verdict, and the sibling test at line 765 shows the a
 pairing was needed — it writes `expect(r.out).not.toContain('CONVERGING')` where the distinction
 matters. This is the exact run-2 defect shape and the rule earns its keep on it.
 
-The 23 false positives come from two mechanisms.
+The 11 false positives come from two mechanisms.
 
 **A paired negative assertion the rule cannot see (1 finding).**
 `skills/work/scripts/converge-check.test.ts::a blocking sequence that clears to zero is CONVERGING` asserts `toContain('CONVERGING')` and is immediately
@@ -196,7 +196,7 @@ repair the rule wants. The rule reads assertions one at a time and has no notion
 assertion that neutralises the ambiguity, so a correctly written test scores the same as the
 defective one above it.
 
-**File-wide literal pooling across unrelated tests (22 findings).** The rule collects failure-
+**File-wide literal pooling across unrelated tests (10 findings).** The rule collects failure-
 vocabulary literals from the whole file and matches any positive assertion against all of them, so a
 fixture string defined for one test taints an assertion belonging to another that can never see it.
 `skills/workflow-creator/scripts/wc-probe.test.ts::a registered hook whose body is missing is a finding` asserts `findings[0].detail` contains
@@ -208,16 +208,11 @@ same mechanism produces `skills/workflow-creator/scripts/wc-probe.test.ts::a bro
 `skills/workflow-creator/scripts/wc-probe.test.ts::the dispatch marker is honoured vocabulary, not a P9 finding`; both
 `skills/work/scripts/work-dispatch.test.ts::a plan with no work:dispatch block fails loudly rather than printing a hash` and
 `skills/work/scripts/work-dispatch.test.ts::a block that is not valid JSON fails loudly rather than printing a hash`, whose matched literal is a malformed-plan fixture
-about 150 lines away at line 702; `tests/public-extension-contract.test.ts::ships without ignored planning files as public contract authority`, where the assertion
+about 150 lines away at line 702; and `tests/public-extension-contract.test.ts::ships without ignored planning files as public contract authority`, where the assertion
 is `toContain("specHash")` and the matched literal is a prose table cell at line 47 that happens to
-contain the word; and the three cite-check findings, two in
-`skills/cite-check/tests/cite-check.test.ts::marks NOT_IN_STORE for bibkeys whose import failed (timeout)`
-and one in `skills/cite-check/tests/cite-check.test.ts::loads importedBibkeys from store state on reuse (failed imports stay NOT_IN_STORE)`, where the matched literal is the input draft
-`'Success claim [@SuccessKey2024-aa]. Failure claim [@FailedKey2024-bb].'` at line 1133 and the
-assertion is on the generated report. The nine `scratch/` copies of those three cite-check findings
-inherit the same verdict.
+contain the word.
 
-Two of the 22 deserve a separate note because they are self-reference:
+Two of the 10 deserve a separate note because they are self-reference:
 `skills/work/scripts/suite-lint.test.ts::fires: /saved/i matches "plan NOT SAVED to disk", so the failure branch passes the test` and
 `skills/work/scripts/suite-lint-python.test.ts::fires: re.search(r"saved") matches the module's own "NOT SAVED" failure string` are flagged for the lint's **own**
 `/saved/i`-versus-`'plan NOT SAVED to disk'` fixture, which those suites embed as a string literal in
@@ -228,11 +223,11 @@ not.
 
 ## single-distinct-literal
 
-Raw 193, false positives 193, no true positives.
+Raw 192, false positives 192, no true positives.
 
 The rule's premise is that if every literal argument to a repeatedly-called function is the same
 value, no input in the file distinguishes the behaviours the tests claim differ. On this corpus that
-premise held in none of the 193 cases, for three reasons.
+premise held in none of the 192 cases, for three reasons.
 
 **The varying input is not a literal (the dominant case).**
 `skills/work/scripts/work-amend.test.ts::applying collapses the work cell to ONE round marker and prints a unified diff` is `amend(f, '--apply')`, one of five calls passing the
@@ -282,9 +277,8 @@ encoding argument of `readFileSync`, 15 the separator of `split`, 13 the index o
 11 the argument of `replace`, 10 of `slice`, 8 each of `join` and `execFileSync`, and so on down
 through `stringify`, `createHash`, `digest` and `sys.exit`. None of these is a value under test;
 varying them would break the test rather than strengthen it.
-`skills/cite-check/tests/cite-check.test.ts::creates store and imports files on first run (batch mode)` is the plainest case — nine `readFileSync(…, 'utf-8')`
-calls, flagged for the encoding. `skills/work/scripts/suite-lint.test.ts::BUDGET, end to end: the unanchored bomb is bounded too` is the same thing at
-the end of this run's own work: `execFileSync('bun', …)` at lines 462 and 486, the two out-of-process
+`skills/work/scripts/suite-lint.test.ts::BUDGET, end to end: the unanchored bomb is bounded too` is a
+plain case at the end of this run's own work: `execFileSync('bun', …)` at lines 462 and 486, the two out-of-process
 budget tests, flagged for the name of the interpreter. Those two tests differ in the fixture file they
 write — one unanchored pattern against a 400 KB literal, versus twenty guard-defeating patterns
 against twenty literals — and in their kill deadlines, 10 s and 20 s. Neither difference is a literal
