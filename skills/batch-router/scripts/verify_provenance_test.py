@@ -501,3 +501,81 @@ def test_library_verify_records_returns_verified_and_summary(tmp_path):
     assert len(verified) == 1
     assert verified[0]["provenance"]["fields"]["ret"]["line"] == 1
     assert summary["verified"] == 1 and summary["rejected"] == 0 and summary["testable"] == 1
+
+
+# --- --schema: "only these fields" wording never removes provenance ---------
+
+_WIDGET = "The widget board approved a budget of 42 units."
+_ONLY_THESE_SCHEMA = {
+    "type": "object",
+    "description": "Return ONLY these fields. Use EXACT key names. No extra fields.",
+    "properties": {"title": {"type": "string"}, "amount": {"type": "integer"}},
+    "required": ["title", "amount"],
+    "additionalProperties": False,
+}
+
+
+def _schema_fixture(tmp_path, schema, *, extra=None, provenance=True):
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (sources / "src.txt").write_text(f"Minutes.\n{_WIDGET}\nAdjourned.\n", encoding="utf-8")
+    rec = {"title": _WIDGET, "amount": None}
+    if provenance:
+        rec["provenance"] = {
+            "file_path": "src.txt",
+            "fields": {"title": {"target_text": _WIDGET}},
+        }
+    if extra:
+        rec.update(extra)
+    schema_path = tmp_path / "schema.json"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    in_path = _write_jsonl(tmp_path / "in.jsonl", [rec])
+    return in_path, sources, tmp_path / "out.jsonl", schema_path
+
+
+def test_only_these_fields_schema_keeps_provenance_end_to_end(tmp_path):
+    in_path, sources, out_path, schema_path = _schema_fixture(tmp_path, _ONLY_THESE_SCHEMA)
+    proc, summary, out_records = _run_verify(
+        in_path, sources, out_path, "--tier", "full", "--schema", str(schema_path)
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert summary["verified"] == 1
+    assert summary["rejected"] == 0
+    assert isinstance(out_records[0].get("provenance"), dict)
+    assert out_records[0]["provenance"]["fields"]["title"]["line"] == 2
+
+
+def test_schema_rejects_key_outside_schema_but_not_provenance(tmp_path):
+    in_path, sources, out_path, schema_path = _schema_fixture(
+        tmp_path, _ONLY_THESE_SCHEMA, extra={"notes": "x"}
+    )
+    proc, summary, _ = _run_verify(
+        in_path, sources, out_path, "--tier", "full", "--schema", str(schema_path)
+    )
+    assert proc.returncode == 1, proc.stderr
+    assert summary["rejected"] == 1
+    reason = summary["failures"][0]["reason"]
+    assert "notes" in reason
+    assert "provenance" not in reason
+
+
+def test_schema_still_requires_provenance(tmp_path):
+    in_path, sources, out_path, schema_path = _schema_fixture(
+        tmp_path, _ONLY_THESE_SCHEMA, provenance=False
+    )
+    proc, summary, _ = _run_verify(
+        in_path, sources, out_path, "--tier", "full", "--schema", str(schema_path)
+    )
+    assert summary is not None, proc.stderr
+    assert summary["rejected"] == 1
+    assert "provenance" in summary["failures"][0]["reason"]
+
+
+def test_schema_as_field_list(tmp_path):
+    in_path, sources, out_path, schema_path = _schema_fixture(tmp_path, ["title", "amount"])
+    proc, summary, out_records = _run_verify(
+        in_path, sources, out_path, "--tier", "full", "--schema", str(schema_path)
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert summary["verified"] == 1
+    assert isinstance(out_records[0].get("provenance"), dict)
