@@ -71,6 +71,8 @@ thresholds live only in `LARGE_RUN`. Above `LARGE_RUN`, the extraction schema ca
 verification runs `full`. Read `testable` beside `verified` in the summary so empty extractions cannot
 pass on silence (`${CLAUDE_PLUGIN_ROOT}/skills/gemini-vertex/references/scale-up-testing.md`, Gate Design).
 
+Every output record keeps its `provenance` object whatever the task, schema or example says: "only these fields", "EXACT key names" and "no extra fields" govern the schema's own fields, never provenance; pass the schema as `verify --schema` so the key check allows it. On an API or tool failure emit the empty container (schema fields null, provenance kept) with a logged warning, never synthesized values.
+
 ## Facts
 
 - **Who pays for Gemini.** Research batches run on Vertex in the research project

@@ -62,3 +62,14 @@ def test_quiet_suppresses_the_shape_line_but_not_the_failure(capsys):
 
 def test_SchemaError_is_a_KeyError_so_existing_handlers_still_catch_it():
     assert issubclass(SchemaError, KeyError)
+
+
+def test_exact_contract_allows_provenance_column():
+    df = _df(title="a", provenance="{}")
+    assert check_schema(df, ["title"], name="x", exact=True, quiet=True) is df
+
+
+def test_exact_contract_still_rejects_other_extras():
+    with pytest.raises(SchemaError) as e:
+        check_schema(_df(title="a", notes="b"), ["title"], name="x", exact=True, quiet=True)
+    assert "notes" in str(e.value)

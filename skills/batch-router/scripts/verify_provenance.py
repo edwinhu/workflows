@@ -14,7 +14,10 @@ Design adapted from Google's Scientific Literature plugin (Apache-2.0).
 
 Usage:
   verify_provenance.py tier --source-root DIR [--opt-in]
-  verify_provenance.py verify --records IN.jsonl --source-root DIR --out OUT.jsonl [--tier auto|light|full]
+  verify_provenance.py verify --records IN.jsonl --source-root DIR --out OUT.jsonl [--tier auto|light|full] [--schema SCHEMA.json]
+
+The schema (JSON array of field names, or JSON Schema with `properties`) governs its own fields;
+provenance is always allowed and required.
 
 Exit codes:
   0  all records verified and zero ungrounded extracted fields
@@ -43,6 +46,8 @@ XLSX_EXTS = frozenset({".xlsx", ".xlsm"})
 CSV_EXTS = frozenset({".csv"})
 TEXT_EXTS = frozenset({".txt", ".md", ".html", ".xml", ".tex"})
 SUPPORTED_EXTS = PDF_EXTS | XLSX_EXTS | CSV_EXTS | TEXT_EXTS
+
+PROVENANCE_KEY = "provenance"
 
 LARGE_RUN: dict[str, int] = {"docs": 10, "pages": 100}
 
@@ -727,6 +732,7 @@ def _verify_indexed_records(
     indexed_records: list[tuple[int, Any]],
     source_root: Path,
     tier: str = "full",
+    schema_fields: frozenset[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     if tier not in ("auto", "light", "full"):
         raise ValueError(f"unsupported tier: {tier!r}")
@@ -748,11 +754,23 @@ def _verify_indexed_records(
                 continue
 
             record = copy.deepcopy(raw_record)
-            prov = record.get("provenance")
+            prov = record.get(PROVENANCE_KEY)
             if not isinstance(prov, dict):
                 rejected += 1
                 failures.append({"index": index, "reason": "missing or invalid provenance object"})
                 continue
+
+            if schema_fields is not None:
+                extra = set(record) - (schema_fields | {PROVENANCE_KEY})
+                if extra:
+                    rejected += 1
+                    failures.append(
+                        {
+                            "index": index,
+                            "reason": f"keys outside schema: {sorted(extra)} (schema fields only)",
+                        }
+                    )
+                    continue
 
             rec_fp = prov.get("file_path")
             if not isinstance(rec_fp, str) or not rec_fp.strip():
@@ -812,7 +830,7 @@ def _verify_indexed_records(
                 testable += 1
 
             for key, value in record.items():
-                if key == "provenance":
+                if key == PROVENANCE_KEY:
                     continue
                 if _is_extracted(value) and key not in fields_map:
                     ungrounded_field_counts[key] = ungrounded_field_counts.get(key, 0) + 1
@@ -836,13 +854,27 @@ def verify_records(
     records: Iterable[dict[str, Any]],
     source_root: str | Path,
     tier: str = "full",
+    schema_fields: frozenset[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Verify extracted records against source documents under source_root.
 
     Returns (verified_records, summary).
     """
     indexed = list(enumerate(records, start=1))
-    return _verify_indexed_records(indexed, Path(source_root), tier=tier)
+    return _verify_indexed_records(indexed, Path(source_root), tier=tier, schema_fields=schema_fields)
+
+
+def load_schema_fields(path: str | Path) -> frozenset[str]:
+    """Field names from a JSON array of names or a JSON Schema object's `properties` keys."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read schema {path}: {exc}") from exc
+    if isinstance(data, list) and all(isinstance(x, str) for x in data):
+        return frozenset(data)
+    if isinstance(data, dict) and isinstance(data.get("properties"), dict):
+        return frozenset(data["properties"])
+    raise ValueError(f"schema {path} is neither a JSON array of field names nor a JSON Schema with properties")
 
 
 def _read_jsonl(path: Path) -> list[tuple[int, Any]]:
@@ -896,6 +928,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="Verification tier (auto, light, or full; default: auto via LARGE_RUN).",
     )
+    verify_p.add_argument(
+        "--schema",
+        type=Path,
+        default=None,
+        help="JSON array of field names or JSON Schema; records may carry only these keys plus provenance.",
+    )
     return parser
 
 
@@ -926,11 +964,14 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         try:
             indexed_records = _read_jsonl(args.records)
+            schema_fields = load_schema_fields(args.schema) if args.schema else None
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
-        verified, summary = _verify_indexed_records(indexed_records, args.source_root, tier=args.tier)
+        verified, summary = _verify_indexed_records(
+            indexed_records, args.source_root, tier=args.tier, schema_fields=schema_fields
+        )
         try:
             _write_jsonl(args.out, verified)
         except OSError as exc:
