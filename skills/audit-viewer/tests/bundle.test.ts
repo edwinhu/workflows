@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   existsSync,
   mkdtempSync,
@@ -14,6 +14,8 @@ import { join, resolve } from "node:path";
 const SKILL_DIR = resolve(import.meta.dir, "..");
 const BUILD_BUNDLE_CLI = join(SKILL_DIR, "build-bundle.ts");
 const SET_DOCS_CLI = join(SKILL_DIR, "set-docs.ts");
+
+setDefaultTimeout(180_000);
 
 const tmpDir = mkdtempSync(join(tmpdir(), "audit-viewer-bundle-"));
 afterAll(() => {

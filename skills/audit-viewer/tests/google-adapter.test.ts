@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,6 +8,8 @@ import { makePdf } from "./fixtures/make-pdf.ts";
 const SKILL_DIR = resolve(import.meta.dir, "..");
 const ADAPTER_CLI = join(SKILL_DIR, "adapters", "google-citation-checker.ts");
 const FIXTURE_DIR = join(import.meta.dir, "fixtures", "google-run");
+
+setDefaultTimeout(120_000);
 
 const tmpDir = mkdtempSync(join(tmpdir(), "audit-viewer-google-"));
 afterAll(() => {

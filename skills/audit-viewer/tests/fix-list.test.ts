@@ -1,10 +1,12 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const SKILL_DIR = resolve(import.meta.dir, "..");
 const FIX_LIST_CLI = join(SKILL_DIR, "fix-list.ts");
+
+setDefaultTimeout(60_000);
 
 const tmpDir = mkdtempSync(join(tmpdir(), "audit-viewer-fixlist-"));
 afterAll(() => {

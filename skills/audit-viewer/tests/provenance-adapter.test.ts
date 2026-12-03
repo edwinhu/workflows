@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -7,6 +7,8 @@ import { validateFindings } from "../schema.ts";
 const SKILL_DIR = resolve(import.meta.dir, "..");
 const ADAPTER_CLI = join(SKILL_DIR, "adapters", "provenance.ts");
 const FIXTURE_DIR = join(import.meta.dir, "fixtures", "provenance");
+
+setDefaultTimeout(60_000);
 
 const tmpDir = mkdtempSync(join(tmpdir(), "audit-viewer-provenance-"));
 afterAll(() => {

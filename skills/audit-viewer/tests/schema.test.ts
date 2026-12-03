@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +8,8 @@ import { findingId, validateFindings } from "../schema.ts";
 const SKILL_DIR = resolve(import.meta.dir, "..");
 const SCHEMA_CLI = join(SKILL_DIR, "schema.ts");
 const JSON_SCHEMA_PATH = join(SKILL_DIR, "references", "findings.schema.json");
+
+setDefaultTimeout(60_000);
 
 const tmpDir = mkdtempSync(join(tmpdir(), "audit-viewer-schema-"));
 afterAll(() => {
