@@ -349,3 +349,22 @@ def test_09_missing_input_exit_2(tmp_path):
 def test_10_attribution_line():
     assert SCRIPT.exists(), f"script not found: {SCRIPT}"
     assert "Design adapted from" in SCRIPT.read_text()
+
+
+def test_11_oversized_docx_refused_before_parse(tmp_path):
+    root = tmp_path / "paper"
+    root.mkdir()
+    big = root / "huge.docx"
+    with open(big, "wb") as f:  # sparse: no real disk use
+        f.truncate(100 * 1024**2 + 1)
+    make_pdf(root / "real.pdf")
+    out = tmp_path / "out"
+    proc, manifest = run_manifest(root, "--out", out, out=out)
+    assert manifest is not None, proc.stderr
+    skipped = [s for s in manifest["skipped"] if s["source"] == "huge.docx"]
+    assert len(skipped) == 1, manifest["skipped"]
+    reason = skipped[0]["reason"]
+    assert "too large" in reason and "100 MB" in reason, reason
+    assert "BadZipFile" not in reason and "unreadable" not in reason, reason
+    assert not any(s["source"] == "huge.docx" for s in manifest["supplements"])
+    assert not list(out.glob("huge.docx.parsed.txt"))

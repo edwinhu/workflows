@@ -48,6 +48,7 @@ MIN_FIGURE_PT = 50
 SAMPLE_ROWS = 3
 MAX_ZIP_DEPTH = 3
 MAX_UNPACK_BYTES = 2 * 1024**3  # per archive; a zip bomb stops here
+MAX_DOCX_BYTES = 100 * 1024**2  # a .docx above this is refused before it is opened
 TABLE_EXTS = {".xlsx", ".xlsm", ".csv", ".tsv"}
 TEXT_EXTS = {".docx", ".tex", ".txt", ".md"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif"}
@@ -265,6 +266,14 @@ class Builder:
         elif ext in TEXT_EXTS:
             try:
                 if ext == ".docx":
+                    size = path.stat().st_size
+                    if size > MAX_DOCX_BYTES:
+                        self.skipped.append({
+                            "source": src,
+                            "reason": f".docx too large: {size} bytes exceeds the "
+                                      f"{MAX_DOCX_BYTES // 1024**2} MB cap; not parsed",
+                        })
+                        return
                     text = _docx_text(path)
                 else:
                     text = path.read_text(encoding="utf-8", errors="replace")
