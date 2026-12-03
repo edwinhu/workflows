@@ -241,7 +241,7 @@ beforeAll(async () => {
     findingsPath,
     "--out",
     bundleDir,
-  ]);
+  ], { timeout: 60_000 });
   expect(buildRes.exitCode).toBe(0);
 
   makePdf(join(bundleDir, "manuscript.pdf"), [
@@ -284,7 +284,7 @@ beforeAll(async () => {
     bundleDir,
     "--assets",
     assetsPath,
-  ]);
+  ], { timeout: 60_000 });
   expect(setDocsRes.exitCode).toBe(0);
 
   const chromeTmpDir = join(tmpDir, "chrome-tmp");

@@ -185,7 +185,7 @@ describe("schema.ts validate CLI", () => {
   it("exits 0 on a valid findings file", () => {
     const validPath = join(tmpDir, "valid.json");
     writeFileSync(validPath, JSON.stringify(makeValidDoc(), null, 2));
-    const res = Bun.spawnSync(["bun", SCHEMA_CLI, "validate", validPath]);
+    const res = Bun.spawnSync(["bun", SCHEMA_CLI, "validate", validPath], { timeout: 60_000 });
     expect(res.exitCode).toBe(0);
   });
 
@@ -194,7 +194,7 @@ describe("schema.ts validate CLI", () => {
     invalidDoc.findings[0].verdict = "not_a_verdict";
     const invalidPath = join(tmpDir, "invalid.json");
     writeFileSync(invalidPath, JSON.stringify(invalidDoc, null, 2));
-    const res = Bun.spawnSync(["bun", SCHEMA_CLI, "validate", invalidPath]);
+    const res = Bun.spawnSync(["bun", SCHEMA_CLI, "validate", invalidPath], { timeout: 60_000 });
     expect(res.exitCode).toBe(1);
     const stderr = res.stderr.toString("utf-8").trim();
     expect(stderr.length).toBeGreaterThan(0);
@@ -207,7 +207,7 @@ describe("schema.ts validate CLI", () => {
       SCHEMA_CLI,
       "validate",
       join(tmpDir, "does-not-exist.json"),
-    ]);
+    ], { timeout: 60_000 });
     expect(res.exitCode).toBe(2);
   });
 });

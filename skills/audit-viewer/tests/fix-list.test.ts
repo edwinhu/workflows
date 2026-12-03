@@ -122,7 +122,7 @@ describe("fix-list.ts", () => {
       marksPath,
       "--profiles",
       profilesPath,
-    ]);
+    ], { timeout: 60_000 });
 
     expect(res.exitCode).toBe(0);
     const stdout = res.stdout.toString("utf-8");
@@ -157,7 +157,7 @@ describe("fix-list.ts", () => {
       findingsPath,
       "--marks",
       marksPath,
-    ]);
+    ], { timeout: 60_000 });
 
     expect(res.exitCode).toBe(0);
     const stdout = res.stdout.toString("utf-8");
@@ -176,7 +176,7 @@ describe("fix-list.ts", () => {
       "--profiles",
       profilesPath,
       "--json",
-    ]);
+    ], { timeout: 60_000 });
 
     expect(res.exitCode).toBe(0);
     const payload = JSON.parse(res.stdout.toString("utf-8"));
@@ -213,7 +213,7 @@ describe("fix-list.ts", () => {
       findingsPath,
       "--marks",
       noFixPath,
-    ]);
+    ], { timeout: 60_000 });
 
     expect(res.exitCode).toBe(0);
     expect(res.stdout.toString("utf-8").trim().length).toBeGreaterThan(0);
@@ -231,7 +231,7 @@ describe("fix-list.ts", () => {
       badFindingsPath,
       "--marks",
       marksPath,
-    ]);
+    ], { timeout: 60_000 });
     expect(res.exitCode).toBe(1);
   });
 
@@ -243,7 +243,7 @@ describe("fix-list.ts", () => {
       findingsPath,
       "--marks",
       join(tmpDir, "missing-marks.json"),
-    ]);
+    ], { timeout: 60_000 });
     expect(res.exitCode).toBe(2);
   });
 });

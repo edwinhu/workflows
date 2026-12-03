@@ -68,7 +68,7 @@ describe("build-bundle.ts and set-docs.ts", () => {
       findingsPath,
       "--out",
       bundleDir,
-    ]);
+    ], { timeout: 60_000 });
     expect(res.exitCode).toBe(0);
 
     const expectedFiles = [
@@ -103,7 +103,7 @@ describe("build-bundle.ts and set-docs.ts", () => {
       badPath,
       "--out",
       bundleDir,
-    ]);
+    ], { timeout: 60_000 });
     expect(res.exitCode).toBe(1);
     if (existsSync(bundleDir)) {
       expect(readdirSync(bundleDir)).toEqual([]);
@@ -122,7 +122,7 @@ describe("build-bundle.ts and set-docs.ts", () => {
       findingsPath,
       "--out",
       bundleDir,
-    ]);
+    ], { timeout: 60_000 });
     expect(buildRes.exitCode).toBe(0);
 
     const assetsOk = {
@@ -139,7 +139,7 @@ describe("build-bundle.ts and set-docs.ts", () => {
       bundleDir,
       "--assets",
       assetsOkPath,
-    ]);
+    ], { timeout: 60_000 });
     expect(okRes.exitCode).toBe(0);
     expect(JSON.parse(readFileSync(join(bundleDir, "docs.json"), "utf-8"))).toEqual(assetsOk);
 
@@ -155,7 +155,7 @@ describe("build-bundle.ts and set-docs.ts", () => {
       bundleDir,
       "--assets",
       assetsBadPath,
-    ]);
+    ], { timeout: 60_000 });
     expect(badRes.exitCode).toBe(1);
   });
 });

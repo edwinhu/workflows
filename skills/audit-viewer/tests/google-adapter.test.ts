@@ -39,7 +39,7 @@ describe("Google citation_checker adapter", () => {
       outPath,
       "--title",
       "Synthetic Paper on Tidal Clocks",
-    ]);
+    ], { timeout: 60_000 });
     expect(res.exitCode).toBe(0);
     expect(existsSync(outPath)).toBe(true);
 
@@ -132,8 +132,8 @@ describe("Google citation_checker adapter", () => {
     const out1 = join(tmpDir, "det-1.json");
     const out2 = join(tmpDir, "det-2.json");
 
-    const r1 = Bun.spawnSync(["bun", ADAPTER_CLI, "--run", runDir, "--out", out1]);
-    const r2 = Bun.spawnSync(["bun", ADAPTER_CLI, "--run", runDir, "--out", out2]);
+    const r1 = Bun.spawnSync(["bun", ADAPTER_CLI, "--run", runDir, "--out", out1], { timeout: 60_000 });
+    const r2 = Bun.spawnSync(["bun", ADAPTER_CLI, "--run", runDir, "--out", out2], { timeout: 60_000 });
     expect(r1.exitCode).toBe(0);
     expect(r2.exitCode).toBe(0);
 
@@ -147,7 +147,7 @@ describe("Google citation_checker adapter", () => {
     rmSync(join(runDir, "fact_check.json"));
     const outPath = join(tmpDir, "should-not-exist.json");
 
-    const res = Bun.spawnSync(["bun", ADAPTER_CLI, "--run", runDir, "--out", outPath]);
+    const res = Bun.spawnSync(["bun", ADAPTER_CLI, "--run", runDir, "--out", outPath], { timeout: 60_000 });
     expect(res.exitCode).toBe(2);
     expect(existsSync(outPath)).toBe(false);
   });
