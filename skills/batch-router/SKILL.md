@@ -73,6 +73,16 @@ pass on silence (`${CLAUDE_PLUGIN_ROOT}/skills/gemini-vertex/references/scale-up
 
 Every output record keeps its `provenance` object whatever the task, schema or example says: "only these fields", "EXACT key names" and "no extra fields" govern the schema's own fields, never provenance; pass the schema as `verify --schema` so the key check allows it. On an API or tool failure emit the empty container (schema fields null, provenance kept) with a logged warning, never synthesized values.
 
+## Preprocess papers
+
+Before extracting from a paper, run `uv run ${CLAUDE_SKILL_DIR}/scripts/paper_manifest.py <paper.pdf|paper-dir> [--out DIR]`
+(default `DIR` is `<INPUT dir>/processed`). Read `DIR/manifest.json` for each table's and figure's
+`page_number` and `box` (`{x, y, width, height}` in [0,1], top-left origin) and for the PDF's
+page-marked `text_file`, where `<TABLE>` and `<FIGURE>` tags sit in reading order. A record's
+provenance takes `file_path` from the entry's `source`, plus its `page_number` and `box`. Exit 1 means
+nothing was processable or a PDF entry carries `error` (often a paywall page saved as `.pdf`): fix that
+input, never extract from it.
+
 ## Facts
 
 - **Who pays for Gemini.** Research batches run on Vertex in the research project
