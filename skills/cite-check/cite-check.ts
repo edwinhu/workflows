@@ -15,11 +15,15 @@
  *      out is re-sent alone; one still unanswered is ERROR.
  *   5. Evidence is the source text the returned tags name, so every reported
  *      passage is verbatim; a SUPPORTED that names no real sentence is INCONCLUSIVE.
+ *   6. Write the run record `<out>.json` (findings.ts), then render REVIEW-CITES.md
+ *      and, with --findings, an audit-findings/1 document from it.
  *
  * Usage:
  *   bun cite-check.ts --bib <path> [--bib <path2>] [--drafts <dir>] [--out <path>]
  *                     [--limit N] [--dry-run] [--sequential | --fast] [--audit]
- *                     [--retry-model <model>] [--existence] [--debug]
+ *                     [--retry-model <model>] [--existence] [--findings <path>] [--debug]
+ *   bun cite-check.ts recheck --bib <path> [--drafts <dir>] [--out <path>] [--findings <path>]
+ *                     [--proxy-pages N] [--fetch-dir <dir>] [--sequential | --fast]
  *   bun cite-check.ts ask @Bibkey "question" --bib <path>
  *
  * Multiple --bib flags are supported. Entries from earlier files take
@@ -28,7 +32,7 @@
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, dirname, join, resolve } from "node:path";
+import { basename, isAbsolute, dirname, join, resolve } from "node:path";
 import { resolveModel } from "../../scripts/lib/gemini-models.ts";
 import {
   uploadCitedFiles,
@@ -65,6 +69,17 @@ import {
 } from "./verdict-batch.js";
 import { loadSourceTexts } from "./source-text.js";
 import {
+  pointId,
+  RUN_SCHEMA,
+  runRecordPath,
+  toAuditFindings,
+  writeRunRecord,
+  type PointStatus,
+  type RecordPoint,
+  type RunRecord,
+  type SourceStatus,
+} from "./findings.js";
+import {
   formatExistenceReport,
   lookupReference,
   parseBibFields,
@@ -76,16 +91,16 @@ import {
 // Helpers (formerly imported from librarian-cli internals).
 // ---------------------------------------------------------------------------
 
-function expandPath(p: string): string {
+export function expandPath(p: string): string {
   if (p.startsWith("~")) return p.replace(/^~/, homedir());
   return isAbsolute(p) ? p : resolve(p);
 }
 
-function printError(msg: string): void {
+export function printError(msg: string): void {
   console.error(`error: ${msg}`);
 }
 
-function log(msg: string): void {
+export function log(msg: string): void {
   process.stderr.write(`[cite-check] ${msg}\n`);
 }
 
@@ -124,6 +139,18 @@ function parseFlags(argv: string[]): {
   return { args, flags };
 }
 
+/** Every `--bib <path>` in argv; parseFlags keeps only the last of a repeated flag. */
+export function bibPathsFromArgv(raw: string[] = Bun.argv.slice(2)): string[] {
+  const paths: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "--bib" && i + 1 < raw.length) {
+      paths.push(expandPath(raw[i + 1]));
+      i++;
+    }
+  }
+  return paths;
+}
+
 /** Run `fn` over `xs` with at most `limit` in flight; results keep input order. */
 async function mapLimit<T, R>(xs: T[], limit: number, fn: (x: T, i: number) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(xs.length);
@@ -138,7 +165,7 @@ async function mapLimit<T, R>(xs: T[], limit: number, fn: (x: T, i: number) => P
   return out;
 }
 
-function errMsg(err: unknown): string {
+export function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
@@ -158,13 +185,15 @@ export interface CiteCheckFlags {
   audit?: string | boolean;
   "retry-model"?: string | boolean;
   existence?: string | boolean;
+  /** Also write an audit-findings/1 document here. */
+  findings?: string | boolean;
   /** Retired with the File Search store; passing it is an error. */
   store?: string | boolean;
 }
 
-export type CheckStatus = "SUPPORTED" | "INCONCLUSIVE" | "NOT_CHECKABLE" | "NO_FULLTEXT" | "ERROR";
+export type CheckStatus = PointStatus;
 
-const STATUSES: CheckStatus[] = ["SUPPORTED", "INCONCLUSIVE", "NOT_CHECKABLE", "NO_FULLTEXT", "ERROR"];
+export const STATUSES: CheckStatus[] = ["SUPPORTED", "INCONCLUSIVE", "NOT_CHECKABLE", "NO_FULLTEXT", "ERROR"];
 
 const STATUS_GLYPH: Record<CheckStatus, string> = {
   SUPPORTED: "✓",
@@ -189,20 +218,17 @@ interface CiteGroup {
   bibkeys: string[];
 }
 
-/** One row of the report. */
-interface PointResult {
-  cite: Citation;
-  point: string;
-  status: CheckStatus;
-  /** The bibkeys the row names: the supporting sources for SUPPORTED, else all of them. */
-  bibkeys: string[];
-  /** Verbatim source text, taken from the tags the model returned. */
-  evidence: string[];
-  rationale: string;
-}
+/**
+ * One row of the report. `bibkeys` names the supporting sources for SUPPORTED, else
+ * all of them; `evidence` is verbatim source text, taken from the tags the model returned.
+ */
+export type PointResult = Omit<RecordPoint, "id">;
+
+/** A point to judge: its text and the cite it came from. */
+export type PointToJudge = Pick<AttributedPoint, "cite" | "text">;
 
 /** One point judged against one source. */
-interface Judgement {
+export interface Judgement {
   status: "SUPPORTED" | "INCONCLUSIVE" | "ERROR";
   evidence: string[];
   rationale: string;
@@ -220,13 +246,40 @@ interface Chunk {
   jobs: Job[];
 }
 
-interface LoadedSource {
+export interface LoadedSource {
   doc: TaggedDocument;
   title?: string;
 }
 
 /** How verdict requests travel: one Batch API job, or direct calls `concurrency` at a time. */
-type Transport = { batch: true } | { batch: false; concurrency: number };
+export type Transport = { batch: true } | { batch: false; concurrency: number };
+
+export function transportOf(flags: { sequential?: string | boolean; fast?: string | boolean }): Transport {
+  return flags.sequential ? { batch: false, concurrency: 1 } : flags.fast ? { batch: false, concurrency: 10 } : { batch: true };
+}
+
+/** Parse and merge bib files: an entry with a file wins over one without, else the first bib wins. */
+export function loadBibMap(bibPaths: string[]): Map<string, BibEntry> {
+  const bibMap = new Map<string, BibEntry>();
+  for (const bp of bibPaths) {
+    let entries: Map<string, BibEntry>;
+    try {
+      entries = parseBibFile(bp);
+    } catch (err) {
+      throw new Error(`failed to parse bib file ${bp}: ${errMsg(err)}`);
+    }
+    for (const [key, entry] of entries) {
+      const existing = bibMap.get(key);
+      if (!existing) {
+        bibMap.set(key, entry);
+      } else if (!existing.filePath && !existing.fileRelPath && (entry.filePath || entry.fileRelPath)) {
+        bibMap.set(key, entry);
+      }
+    }
+    log(`parsed ${entries.size} entries from ${bp}`);
+  }
+  return bibMap;
+}
 
 function readMarkdownFiles(draftsDir: string): { path: string; text: string }[] {
   const entries = readdirSync(draftsDir, { withFileTypes: true });
@@ -256,7 +309,7 @@ function groupCites(cites: Citation[]): CiteGroup[] {
 }
 
 /** What the verdict prompt shows beside a point: the draft's own wording of it. */
-function claimFor(point: AttributedPoint): BatchClaim {
+function claimFor(point: PointToJudge): BatchClaim {
   const c = point.cite;
   const context: string[] = [];
   if (point.text !== c.claim) context.push(`The draft says: ${c.claim}`);
@@ -378,9 +431,76 @@ async function judgeChunks(
   return out;
 }
 
+/**
+ * Judge each point against every one of its `bibkeys` that has text in `sources`, then
+ * re-judge INCONCLUSIVE ones with `retryModel`, keeping its answer only when it finds
+ * support. Returns, per point, the judgements of the sources it was judged on.
+ */
+export async function judgePoints(
+  points: Array<PointToJudge & { bibkeys: string[] }>,
+  sources: Map<string, LoadedSource>,
+  opts: { model: string; retryModel: string; transport: Transport; debug: boolean },
+): Promise<Array<Array<{ bibkey: string; j: Judgement }>>> {
+  const jobs: Job[] = [];
+  const jobsOfPoint = points.map((p) =>
+    p.bibkeys.filter((k) => sources.has(k)).map((bibkey) => {
+      const job: Job = { id: jobs.length, bibkey, claim: claimFor(p) };
+      jobs.push(job);
+      return job;
+    }),
+  );
+  const judgements = await judgeChunks(chunkJobs(jobs), sources, { model: opts.model, transport: opts.transport, debug: opts.debug });
+
+  // A point another of its sources already supports is not INCONCLUSIVE, so it is not re-sent.
+  if (opts.retryModel !== opts.model) {
+    const supported = new Set(
+      jobsOfPoint.flatMap((js) => (js.some((j) => judgements.get(j.id)?.status === "SUPPORTED") ? js.map((j) => j.id) : [])),
+    );
+    const retryJobs = jobs.filter((j) => judgements.get(j.id)?.status === "INCONCLUSIVE" && !supported.has(j.id));
+    if (retryJobs.length > 0) {
+      log(`re-judging ${retryJobs.length} INCONCLUSIVE point(s) with ${opts.retryModel}`);
+      const retryTransport: Transport = opts.transport.batch ? { batch: false, concurrency: 5 } : opts.transport;
+      const second = await judgeChunks(chunkJobs(retryJobs), sources, {
+        model: opts.retryModel,
+        transport: retryTransport,
+        debug: opts.debug,
+      });
+      for (const j of retryJobs) {
+        const r = second.get(j.id);
+        if (r?.status === "SUPPORTED") judgements.set(j.id, { ...r, rationale: `${r.rationale} (re-judged by ${opts.retryModel})` });
+      }
+    }
+  }
+
+  return jobsOfPoint.map((js) =>
+    js.map((j) => ({
+      bibkey: j.bibkey,
+      j: judgements.get(j.id) ?? { status: "ERROR" as const, evidence: [], rationale: "no verdict recorded" },
+    })),
+  );
+}
+
+function collectEvidence(items: Array<{ bibkey: string; j: Judgement }>): {
+  evidence: string[];
+  evidenceBibkeys: string[];
+} {
+  const seen = new Set<string>();
+  const evidence: string[] = [];
+  const evidenceBibkeys: string[] = [];
+  for (const item of items) {
+    for (const text of item.j.evidence) {
+      if (seen.has(text)) continue;
+      seen.add(text);
+      evidence.push(text);
+      evidenceBibkeys.push(item.bibkey);
+    }
+  }
+  return { evidence, evidenceBibkeys };
+}
+
 /** One point's result across every source it cites: SUPPORTED if any one source supports it. */
-function combine(
-  point: AttributedPoint,
+export function combine(
+  point: PointToJudge,
   bibkeys: string[],
   judged: Array<{ bibkey: string; j: Judgement }>,
   noText: Array<{ bibkey: string; reason: string }>,
@@ -393,20 +513,24 @@ function combine(
   }
   const supporters = judged.filter((x) => x.j.status === "SUPPORTED");
   if (supporters.length > 0) {
+    const { evidence, evidenceBibkeys } = collectEvidence(supporters);
     return {
       ...base,
       status: "SUPPORTED",
       bibkeys: supporters.map((x) => x.bibkey),
-      evidence: [...new Set(supporters.flatMap((x) => x.j.evidence))],
+      evidence,
+      ...(evidence.length > 0 ? { evidenceBibkeys } : {}),
       rationale: supporters.map((x) => label(x.bibkey, x.j.rationale)).join("; "),
     };
   }
   const status = judged.some((x) => x.j.status === "ERROR") ? "ERROR" : "INCONCLUSIVE";
+  const { evidence, evidenceBibkeys } = collectEvidence(judged);
   return {
     ...base,
     status,
     bibkeys,
-    evidence: [...new Set(judged.flatMap((x) => x.j.evidence))],
+    evidence,
+    ...(evidence.length > 0 ? { evidenceBibkeys } : {}),
     rationale: [...judged.map((x) => label(x.bibkey, x.j.rationale)), ...noTextNote].join("; "),
   };
 }
@@ -439,35 +563,39 @@ function pointCell(r: PointResult): string {
   return signal + short + truncate(r.point, 160) + fn;
 }
 
-function renderReport(
-  results: PointResult[],
-  meta: {
-    fileCount: number;
-    citationCount: number;
-    draftsDir: string;
-    model: string;
-    retryModel: string;
-    noFullText: Array<{ bibkey: string; title?: string; reason: string; points: number }>;
-    existence?: Map<string, LookupResult>;
-  },
-): string {
+export function statusCounts(points: Array<{ status: CheckStatus }>): Record<CheckStatus, number> {
   const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<CheckStatus, number>;
-  for (const r of results) counts[r.status]++;
+  for (const r of points) counts[r.status]++;
+  return counts;
+}
 
-  const sorted = [...results].sort((a, b) =>
+/** `✓1 ?0 ⊘0 ⊗2 💥0` */
+export function formatCounts(points: Array<{ status: CheckStatus }>): string {
+  const counts = statusCounts(points);
+  return STATUSES.map((s) => `${STATUS_GLYPH[s]}${counts[s]}`).join(" ");
+}
+
+function byPosition<T extends { cite: Citation }>(points: T[]): T[] {
+  return [...points].sort((a, b) =>
     a.cite.file !== b.cite.file ? a.cite.file.localeCompare(b.cite.file) : a.cite.line - b.cite.line,
   );
-  const where = (r: PointResult) => `${relPath(r.cite.file, meta.draftsDir)}:${r.cite.line}`;
+}
+
+/** REVIEW-CITES.md, rendered from the run record alone. */
+export function renderReport(rec: RunRecord): string {
+  const counts = statusCounts(rec.points);
+  const sorted = byPosition(rec.points);
+  const where = (r: PointResult) => `${relPath(r.cite.file, rec.draftsDir)}:${r.cite.line}`;
 
   const lines: string[] = [];
   lines.push("# Citation Review");
   lines.push("");
-  lines.push(`Generated: ${new Date().toISOString()}`);
+  lines.push(`Generated: ${rec.generated}`);
   // Stamp the resolved models: a finding below is only traceable if the report says
   // which model produced it.
-  lines.push(`Model: ${meta.model} (retry: ${meta.retryModel})`);
+  lines.push(`Model: ${rec.model} (retry: ${rec.retryModel})`);
   lines.push(
-    `Drafts scanned: ${meta.fileCount} files, ${meta.citationCount} citations, ${results.length} points`,
+    `Drafts scanned: ${rec.fileCount} files, ${rec.citationCount} citations, ${rec.points.length} points`,
   );
   lines.push("");
   lines.push("## Summary");
@@ -499,12 +627,26 @@ function renderReport(
     lines.push("");
   }
 
-  if (meta.noFullText.length > 0) {
-    lines.push("## No full text — fetch with the fetch-paper skill, then rerun");
+  const sources = Object.entries(rec.sources);
+  const missing = sources.filter(([, s]) => s.fulltext === "missing");
+  if (missing.length > 0) {
+    lines.push("## No full text — run `cite-check.ts recheck`, or fetch with the fetch-paper skill and rerun");
     lines.push("");
-    for (const n of meta.noFullText) {
-      const title = n.title ? ` "${n.title}"` : "";
-      lines.push(`- ${n.bibkey}${title} (${n.points} point${n.points === 1 ? "" : "s"}): ${n.reason}`);
+    for (const [bibkey, s] of missing) {
+      const title = s.title ? ` "${s.title}"` : "";
+      const n = rec.points.filter((p) => p.status !== "NOT_CHECKABLE" && p.bibkeys.includes(bibkey)).length;
+      lines.push(`- ${bibkey}${title} (${n} point${n === 1 ? "" : "s"}): ${s.reason ?? "no full text"}`);
+    }
+    lines.push("");
+  }
+
+  const fetched = sources.filter(([, s]) => s.fulltext === "fetched");
+  if (fetched.length > 0) {
+    lines.push("## Fetched sources");
+    lines.push("");
+    for (const [bibkey, s] of fetched) {
+      const title = s.title ? ` "${s.title}"` : "";
+      lines.push(`- ${bibkey}${title}: ${s.route} → ${s.path}`);
     }
     lines.push("");
   }
@@ -520,15 +662,46 @@ function renderReport(
     lines.push("");
   }
 
-  if (meta.existence) {
+  if (rec.existence) {
     lines.push("## Reference existence");
     lines.push("");
     lines.push("Field-level CrossRef/OpenAlex check of each cited bib entry (source-verify).");
     lines.push("");
-    lines.push(formatExistenceReport(meta.existence));
+    lines.push(formatExistenceReport(new Map(Object.entries(rec.existence))));
     lines.push("");
   }
   return lines.join("\n");
+}
+
+/**
+ * Write the run record, then REVIEW-CITES.md and (when `findingsPath` is set) the
+ * audit-findings/1 document, both rendered from it. Returns an error message, or null.
+ */
+export function writeOutputs(rec: RunRecord, outPath: string, findingsPath?: string): string | null {
+  const jsonPath = runRecordPath(outPath);
+  const steps: Array<[string, () => void]> = [
+    [jsonPath, () => writeRunRecord(jsonPath, rec)],
+    [outPath, () => writeFileSync(outPath, renderReport(rec), "utf-8")],
+  ];
+  if (findingsPath) {
+    const doc = toAuditFindings(rec, { title: `Citation review: ${basename(rec.draftsDir)}`, run: rec.generated });
+    steps.push([findingsPath, () => writeFileSync(findingsPath, `${JSON.stringify(doc, null, 2)}\n`, "utf-8")]);
+  }
+  for (const [path, write] of steps) {
+    try {
+      write();
+    } catch (err) {
+      return `failed to write ${path}: ${errMsg(err)}`;
+    }
+  }
+  return null;
+}
+
+/** `--findings <path>`: undefined when absent; a bare flag is an error. */
+export function findingsPathOf(flag: string | boolean | undefined): string | undefined | Error {
+  if (flag === undefined || flag === false) return undefined;
+  if (flag === true) return new Error("--findings needs a path");
+  return expandPath(flag);
 }
 
 /** Field-level existence check of `bibkeys`, read from the bib files themselves. */
@@ -562,24 +735,17 @@ export async function cmdCiteCheck(
   }
 
   // Collect --bib paths: prefer explicit parameter, fall back to scanning argv.
-  const resolvedBibPaths: string[] = bibPaths
-    ? bibPaths.map(expandPath)
-    : (() => {
-        const raw = Bun.argv.slice(2);
-        const paths: string[] = [];
-        for (let i = 0; i < raw.length; i++) {
-          if (raw[i] === "--bib" && i + 1 < raw.length) {
-            paths.push(expandPath(raw[i + 1]));
-            i++; // skip value
-          }
-        }
-        return paths;
-      })();
+  const resolvedBibPaths: string[] = bibPaths ? bibPaths.map(expandPath) : bibPathsFromArgv();
 
   if (resolvedBibPaths.length === 0) {
     printError(
-      "Usage: cite-check --bib <path> [--bib <path2>] [--drafts <dir>] [--out <path>] [--dry-run] [--sequential] [--fast] [--audit] [--retry-model <model>] [--existence] [--limit <n>] [--debug]",
+      "Usage: cite-check --bib <path> [--bib <path2>] [--drafts <dir>] [--out <path>] [--dry-run] [--sequential] [--fast] [--audit] [--retry-model <model>] [--existence] [--findings <path>] [--limit <n>] [--debug]",
     );
+    return 1;
+  }
+  const findingsPath = findingsPathOf(flags.findings);
+  if (findingsPath instanceof Error) {
+    printError(findingsPath.message);
     return 1;
   }
 
@@ -606,11 +772,7 @@ export async function cmdCiteCheck(
     }
     return undefined;
   })();
-  const transport: Transport = flags.sequential
-    ? { batch: false, concurrency: 1 }
-    : flags.fast
-      ? { batch: false, concurrency: 10 }
-      : { batch: true };
+  const transport = transportOf(flags);
 
   // 1. Read drafts.
   let files: { path: string; text: string }[];
@@ -632,24 +794,12 @@ export async function cmdCiteCheck(
   }
 
   // 2. Parse bib files (merge all; entry with file wins over entry without).
-  const bibMap = new Map<string, BibEntry>();
-  for (const bp of resolvedBibPaths) {
-    try {
-      const entries = parseBibFile(bp);
-      // Among entries that both have (or both lack) file fields, first bib wins.
-      for (const [key, entry] of entries) {
-        const existing = bibMap.get(key);
-        if (!existing) {
-          bibMap.set(key, entry);
-        } else if (!existing.filePath && !existing.fileRelPath && (entry.filePath || entry.fileRelPath)) {
-          bibMap.set(key, entry);
-        }
-      }
-      log(`parsed ${entries.size} entries from ${bp}`);
-    } catch (err) {
-      printError(`failed to parse bib file ${bp}: ${errMsg(err)}`);
-      return 1;
-    }
+  let bibMap: Map<string, BibEntry>;
+  try {
+    bibMap = loadBibMap(resolvedBibPaths);
+  } catch (err) {
+    printError(errMsg(err));
+    return 1;
   }
   const withFile = [...bibMap.values()].filter((e) => e.filePath).length;
   log(`${bibMap.size} total bib entries (${withFile} with files) across ${resolvedBibPaths.length} file(s)`);
@@ -768,78 +918,54 @@ export async function cmdCiteCheck(
   const { checkable, notCheckable } = partitionPoints(triaged.flat());
   log(`triage: ${checkable.length} checkable point(s), ${notCheckable.length} not checkable`);
 
-  const results: PointResult[] = notCheckable.map((p) => ({
-    cite: p.cite,
-    point: p.text,
-    status: "NOT_CHECKABLE",
-    bibkeys: groupOf.get(p.cite)!.bibkeys,
-    evidence: [],
-    rationale: gateReason(p),
-  }));
+  /** A row with the id its whole cite group gives it, stable across runs and rechecks. */
+  const withId = (r: PointResult): RecordPoint => ({ id: pointId(r.cite, groupOf.get(r.cite)!.bibkeys, r.point), ...r });
+
+  const results: RecordPoint[] = notCheckable.map((p) =>
+    withId({
+      cite: p.cite,
+      point: p.text,
+      status: "NOT_CHECKABLE",
+      bibkeys: groupOf.get(p.cite)!.bibkeys,
+      evidence: [],
+      rationale: gateReason(p),
+    }),
+  );
 
   // 5. Load and tag the full text of every source a checkable point cites.
   const neededKeys = [...new Set(checkable.flatMap((p) => groupOf.get(p.cite)!.bibkeys))];
   const texts = await loadSourceTexts(neededKeys, bibMap, bibDirs, { debug });
   const sources = new Map<string, LoadedSource>();
-  const noTextReason = new Map<string, string>();
+  const sourceStatus: Record<string, SourceStatus> = {};
   for (const k of neededKeys) {
     const t = texts.get(k);
+    const title = bibMap.get(k)?.title;
     if (t?.ok) {
       const doc = tagDocument(t.text);
       if (doc.tags.size > 0) {
-        sources.set(k, { doc, title: bibMap.get(k)?.title });
+        sources.set(k, { doc, title });
+        sourceStatus[k] = { title, fulltext: "original", path: t.path };
         continue;
       }
     }
-    noTextReason.set(k, t && !t.ok ? t.reason : "no text in the file");
+    const reason = t && !t.ok ? t.reason : "no text in the file";
+    sourceStatus[k] = { title, fulltext: "missing", ...(t?.path ? { path: t.path } : {}), reason };
   }
-  log(`sources: ${sources.size} with full text, ${noTextReason.size} without`);
+  log(`sources: ${sources.size} with full text, ${neededKeys.length - sources.size} without`);
 
-  // 6. Verdicts: one job per (point, source with text), chunked per source.
-  const jobs: Job[] = [];
-  const jobsOfPoint = checkable.map((p) =>
-    groupOf.get(p.cite)!.bibkeys.filter((k) => sources.has(k)).map((bibkey) => {
-      const job: Job = { id: jobs.length, bibkey, claim: claimFor(p) };
-      jobs.push(job);
-      return job;
-    }),
+  // 6. Verdicts: one job per (point, source with text), chunked per source; INCONCLUSIVE re-judged.
+  const judged = await judgePoints(
+    checkable.map((p) => ({ cite: p.cite, text: p.text, bibkeys: groupOf.get(p.cite)!.bibkeys })),
+    sources,
+    { model: DEFAULT_MODEL, retryModel, transport, debug },
   );
-  const judgements = await judgeChunks(chunkJobs(jobs), sources, { model: DEFAULT_MODEL, transport, debug });
-
-  // 6b. Re-judge INCONCLUSIVE with the retry model; keep its answer only when it finds support.
-  // A point another of its sources already supports is not INCONCLUSIVE, so it is not re-sent.
-  if (retryModel !== DEFAULT_MODEL) {
-    const supported = new Set(
-      jobsOfPoint.flatMap((js) => (js.some((j) => judgements.get(j.id)?.status === "SUPPORTED") ? js.map((j) => j.id) : [])),
-    );
-    const retryJobs = jobs.filter((j) => judgements.get(j.id)?.status === "INCONCLUSIVE" && !supported.has(j.id));
-    if (retryJobs.length > 0) {
-      log(`re-judging ${retryJobs.length} INCONCLUSIVE point(s) with ${retryModel}`);
-      const retryTransport: Transport = transport.batch ? { batch: false, concurrency: 5 } : transport;
-      const second = await judgeChunks(chunkJobs(retryJobs), sources, { model: retryModel, transport: retryTransport, debug });
-      for (const j of retryJobs) {
-        const r = second.get(j.id);
-        if (r?.status === "SUPPORTED") judgements.set(j.id, { ...r, rationale: `${r.rationale} (re-judged by ${retryModel})` });
-      }
-    }
-  }
-
   checkable.forEach((p, i) => {
     const bibkeys = groupOf.get(p.cite)!.bibkeys;
-    const judged = jobsOfPoint[i].map((j) => ({
-      bibkey: j.bibkey,
-      j: judgements.get(j.id) ?? { status: "ERROR" as const, evidence: [], rationale: "no verdict recorded" },
-    }));
-    const noText = bibkeys.filter((k) => !sources.has(k)).map((k) => ({ bibkey: k, reason: noTextReason.get(k)! }));
-    results.push(combine(p, bibkeys, judged, noText));
+    const noText = bibkeys
+      .filter((k) => !sources.has(k))
+      .map((k) => ({ bibkey: k, reason: sourceStatus[k].reason! }));
+    results.push(withId(combine(p, bibkeys, judged[i], noText)));
   });
-
-  const noFullText = [...noTextReason].map(([bibkey, reason]) => ({
-    bibkey,
-    reason,
-    title: bibMap.get(bibkey)?.title,
-    points: checkable.filter((p) => groupOf.get(p.cite)!.bibkeys.includes(bibkey)).length,
-  }));
 
   // 7. Optional field-level existence check of the cited entries.
   let existence: Map<string, LookupResult> | undefined;
@@ -848,29 +974,26 @@ export async function cmdCiteCheck(
     existence = await checkExistence(resolvedBibPaths, citedBibkeys);
   }
 
-  // 8. Write the report.
-  const report = renderReport(results, {
-    fileCount: files.length,
-    citationCount: allCites.length,
-    draftsDir,
+  // 8. Write the run record, then the report rendered from it.
+  const rec: RunRecord = {
+    schema: RUN_SCHEMA,
+    generated: new Date().toISOString(),
     model: DEFAULT_MODEL,
     retryModel,
-    noFullText,
-    existence,
-  });
-
-  try {
-    writeFileSync(outPath, report, "utf-8");
-  } catch (err) {
-    printError(`failed to write report ${outPath}: ${errMsg(err)}`);
+    draftsDir,
+    fileCount: files.length,
+    citationCount: allCites.length,
+    points: byPosition(results),
+    sources: sourceStatus,
+    ...(existence ? { existence: Object.fromEntries(existence) } : {}),
+  };
+  const failed = writeOutputs(rec, outPath, findingsPath);
+  if (failed) {
+    printError(failed);
     return 1;
   }
 
-  const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<CheckStatus, number>;
-  for (const r of results) counts[r.status]++;
-  log(
-    `${results.length} points: ${STATUSES.map((s) => `${STATUS_GLYPH[s]}${counts[s]}`).join(" ")} → wrote ${outPath}`,
-  );
+  log(`${results.length} points: ${formatCounts(results)} → wrote ${outPath}`);
   console.log(outPath);
   return 0;
 }
@@ -1028,9 +1151,14 @@ if (import.meta.main) {
   const rawArgs = Bun.argv.slice(2);
   const { args, flags } = parseFlags(rawArgs);
 
-  // Dispatch: "ask" subcommand vs default cite-check
+  // Dispatch: "ask" and "recheck" subcommands vs default cite-check
   if (args[0] === "ask") {
     cmdAsk(args, flags as AskFlags).then((code) => process.exit(code));
+  } else if (args[0] === "recheck") {
+    // Imported here: recheck.ts imports this module's shared helpers.
+    import("./recheck.js")
+      .then((m) => m.cmdRecheck(flags, bibPathsFromArgv()))
+      .then((code) => process.exit(code));
   } else {
     cmdCiteCheck(args, flags as CiteCheckFlags).then((code) =>
       process.exit(code),
