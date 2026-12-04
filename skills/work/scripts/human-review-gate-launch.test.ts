@@ -6,7 +6,7 @@
  * loop polled for a sentinel with no notice and no exit condition — a closed tab, or a `pane run`
  * that never started tuicr, would have held it forever.
  *
- * herdr and tuicr are stubbed on PATH so no real tab opens. Run:
+ * hc (down by default, up in the hc case), herdr and tuicr are stubbed on PATH so no real tab opens. Run:
  *   bun test ${CLAUDE_PLUGIN_ROOT}/skills/work/scripts/human-review-gate-launch.test.ts
  */
 import { describe, expect, test } from 'bun:test'
@@ -18,10 +18,31 @@ import { useTmp } from '../../../tests/helpers/tmp.ts'
 const mkTmp = useTmp()
 const GATE = `${import.meta.dir}/human-review-gate.sh`
 
+const HC = `#!/usr/bin/env bash
+st="$STUB_STATE"
+if [ "\${STUB_HC:-down}" = up ]; then
+  case "$1 $2" in
+    "server status") exit 0 ;;
+    "run "*)
+      cmd="\${@: -1}"
+      (sh -c "$cmd" >/dev/null 2>&1 &)
+      echo '{"address":"t7"}'
+      exit 0 ;;
+    "get t7")
+      echo '{"labels":{"where":"space-1"},"state":"live","finished_ms":null}'
+      exit 0 ;;
+  esac
+  exit 1
+fi
+[ "$1 $2" = "server status" ] && exit 1
+touch "$st/hc-called"
+exit 1
+`
 // mode: ok = pane runs the command; closed = pane disappears without running it; hang = tuicr
 // waits on the human forever; runfail = `pane run` errors.
 const HERDR = `#!/usr/bin/env bash
 st="$STUB_STATE"
+touch "$st/herdr-called"
 case "$1 $2" in
   "tab list") exit 0 ;;
   "tab create") echo '{"result":{"tab":{"tab_id":"wX:t9"},"root_pane":{"pane_id":"wX:p9"}}}' ;;
@@ -48,6 +69,7 @@ function run(mode: string, extraEnv: Record<string, string> = {}) {
   const bin = join(dir, 'bin'); mkdirSync(bin)
   const st = join(dir, 'state'); mkdirSync(st)
   const home = join(dir, 'home'); mkdirSync(home)
+  writeFileSync(join(bin, 'hc'), HC); chmodSync(join(bin, 'hc'), 0o755)
   writeFileSync(join(bin, 'herdr'), HERDR); chmodSync(join(bin, 'herdr'), 0o755)
   writeFileSync(join(bin, 'tuicr'), TUICR); chmodSync(join(bin, 'tuicr'), 0o755)
   writeFileSync(join(dir, 'findings.md'), '# findings\n')
@@ -60,7 +82,7 @@ function run(mode: string, extraEnv: Record<string, string> = {}) {
     },
     encoding: 'utf8', timeout: 20_000, stdio: ['ignore', 'pipe', 'pipe'],
   })
-  return { ...r, secs: (Date.now() - t0) / 1000, dir }
+  return { ...r, secs: (Date.now() - t0) / 1000, dir, st }
 }
 
 describe('human-review-gate launch', () => {
@@ -70,6 +92,7 @@ describe('human-review-gate launch', () => {
     expect(r.secs).toBeLessThan(15)
     expect(r.stderr).toMatch(/closed before tuicr exited/)
     expect(JSON.parse(r.stdout).verdict).toBe('unreviewed')
+    expect(existsSync(join(r.st, 'hc-called'))).toBe(false)
   }, 30_000)
 
   test('a failing pane run fails fast with a message', () => {
@@ -77,6 +100,7 @@ describe('human-review-gate launch', () => {
     expect(r.signal).toBeNull()
     expect(r.status).not.toBe(0)
     expect(r.stderr).toMatch(/could not start tuicr/)
+    expect(existsSync(join(r.st, 'hc-called'))).toBe(false)
   }, 30_000)
 
   test('while the human reviews, stderr names the tab before blocking', () => {
@@ -85,6 +109,7 @@ describe('human-review-gate launch', () => {
     expect(r.stderr).toMatch(/waiting for review in herdr tab wX:t9/)
     expect(r.stderr).toMatch(/still open after 3s/)
     expect(r.status).not.toBe(0)
+    expect(existsSync(join(r.st, 'hc-called'))).toBe(false)
   }, 30_000)
 
   test('a normal quit still yields the verdict JSON', () => {
@@ -94,5 +119,16 @@ describe('human-review-gate launch', () => {
     expect(r.stderr).toMatch(/TUICR_RC=0/)
     expect(JSON.parse(r.stdout).verdict).toBe('unreviewed')
     expect(existsSync(r.dir)).toBe(true)
+    expect(existsSync(join(r.st, 'hc-called'))).toBe(false)
+  }, 30_000)
+
+  test('with an hc server up, the review opens in an hc terminal and herdr is never called', () => {
+    const r = run('ok', { STUB_HC: 'up' })
+    expect(r.signal).toBeNull()
+    expect(r.status).toBe(0)
+    expect(r.stderr).toMatch(/waiting for review in hc terminal t7 \(space-1\)/)
+    expect(r.stderr).toMatch(/TUICR_RC=0/)
+    expect(JSON.parse(r.stdout).verdict).toBe('unreviewed')
+    expect(existsSync(join(r.st, 'herdr-called'))).toBe(false)
   }, 30_000)
 })
