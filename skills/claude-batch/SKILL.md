@@ -42,6 +42,11 @@ unless all of them reconciled. Pick the model from the current
 [models overview](https://platform.claude.com/docs/en/about-claude/models/overview.md) at use time,
 never from memory; the price table the script uses is in [limits and prices](references/message-batches.md).
 
+**Read `usage` at `verify` and on the pilot.** Pilot rows after the first show
+`cache_read_input_tokens > 0`, and each row's uncached `input_tokens` matches the expected slice size.
+Zero cache reads across the pilot means a silent invalidator before the breakpoint (a timestamp, a
+per-row ID, unsorted JSON) or a prefix under the minimum: fix it before asking Eddy for the full run.
+
 ## Facts
 
 - **Credit:** $200/month per Ultra plan to ONE linked org; covers the Claude API including Message
@@ -60,10 +65,35 @@ never from memory; the price table the script uses is in [limits and prices](ref
   `max_tokens: 0` are rejected in batch. PDFs past the cap: `upload` under the SAME `--account` as
   `submit` and reference the `file_id` (proven in a batch 2026-11-05; another org's key gets 404) —
   [Files API](references/message-batches.md#files-api-documents-by-file_id).
-- **Shared prefix:** use 1-hour prompt caching (`cache_control` with `ttl: "1h"`); a 5-minute cache entry
-  expires before most batch rows run.
 - **Spend counts toward the org's monthly spend cap** (resets on the 1st), and a batch can overshoot the
   workspace spend limit slightly.
+
+## Cost facts
+
+Detail and sources: [cost levers](references/message-batches.md#cost-levers-checked-2026-12-03).
+
+- **Every token sent bills; there is no server-side page or section selection** (nothing like Gemini 4's
+  `page_options`). A PDF page bills its text (~1,500–3,000 tokens) plus a page image (up to 1,568). Slice
+  each document in code to the sections the question needs and send extracted text, not PDF pages, unless
+  layout or scans matter. A new slicer passes only when every provision the full-document pilot rows
+  found falls inside the slice. The Nevada board-power batch (2026-12-03) sent whole charters and bylaws:
+  377 requests, 14.6M uncached input tokens (~39K each), $14.65 of an $18.03 `claude-sonnet-5-5` batch;
+  only the 2.5K-token system prompt cached.
+- **Cache the shared prefix.** Render order is tools → system → messages: put shared instructions,
+  schema, tools and shared reference text first, and set `cache_control: {"type": "ephemeral", "ttl": "1h"}`
+  on the last shared block (a 5-minute entry expires before most batch rows run). 1h writes cost 2x base
+  input, reads 0.1x (0.05x on `claude-sonnet-5-5` and `claude-opus-5-5`), stacked on the batch 50%; break-even
+  is 3 requests sharing the prefix. Below 512 tokens on the 5.5/5 models (1024 on Sonnet 5 and Opus 4.8,
+  4096 on Haiku 4.5) nothing caches and nothing errors. In a batch, hits are best-effort. Per-document text
+  never caches, so caching is no substitute for slicing.
+- **Images** cost by pixel area (~1 token per 28×28 patch, up to ~4,784 per image at a 2576 px long edge):
+  downscale to what the task needs and send only the relevant scanned pages.
+- **Model and effort:** batch `claude-haiku-5-5` is $0.05/$0.25 per MTok against `claude-sonnet-5-5`
+  $1/$5; use the cheapest model the pilot shows holds quality. Set `output_config.effort` explicitly
+  (default `medium` on Opus 5.5 and Haiku 5.5, `high` on Sonnet 5.5); thinking bills as output.
+- **The Files API saves upload bytes** against the 256 MB cap, not tokens.
+- **`claude_batch.py`'s printed cost prices cache reads and writes at the full input rate**, so with a
+  cached prefix it is an upper bound once reads outnumber writes (reads really cost 0.1x or less).
 
 ## Red flags — STOP
 
@@ -71,6 +101,7 @@ never from memory; the price table the script uses is in [limits and prices](ref
 |---|---|
 | `submit --run` without a verify and a 5–10 row pilot on the same model and params | Run them; a paid full batch needs Eddy's go-ahead |
 | Create an API key for the UVA or NYU org | Ask Eddy; record the key source in accounts.toml once he has made one |
+| Build requests that carry whole documents | Slice to the needed sections first and check recall on the pilot |
 | Loop `messages.create` over many rows | Build JSONL and submit a batch: 50% off and no rate-limit fight |
 | Accept `processing_status: ended` as success | `results --input`; done only on exit 0, else resubmit the custom_ids it lists |
 | Poll status from the model turn by turn | `status --wait` in a background Bash, notified on exit |
