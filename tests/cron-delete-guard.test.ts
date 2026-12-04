@@ -396,6 +396,39 @@ describe('the hold gate: CronDelete waits on an ARMED hold, and on nothing else'
     expect(r.stdout.trim()).toBe('') // allow: the hold gate never ran
   })
 
+  // An armed hold watches its own run. A heartbeat a different, already-finished run claims is not
+  // that hold's wake-up: refusing it kept a dead run's loop firing for hours while a newer run held.
+  const holdOn = (run: string) => {
+    const h = holdLedger([['armed', '{"check":"false"}']], { armed: true })
+    const path = join(h.dir, `work-hold-${h.sid}.json`)
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), run }))
+    return h
+  }
+
+  test('a finished OTHER run’s heartbeat deletes while the hold watches its own run', () => {
+    const cwd = newCwd()
+    mkRun(cwd, 'run-a', { crons: ['912f3ac6'], finished: true })
+    const b = mkRun(cwd, 'run-b', { crons: ['ab12cd34'] })
+    const r = guardIn(cwd, '912f3ac6', holdOn(b))
+    expect(r.decision).toBe('allow')
+    expect(r.stdout.trim()).toBe('')
+  })
+
+  test('the hold’s OWN run’s heartbeat, and an id no run claims, stay denied', () => {
+    const cwd = newCwd()
+    mkRun(cwd, 'run-a', { crons: ['912f3ac6'], finished: true })
+    const b = mkRun(cwd, 'run-b', { crons: ['ab12cd34'] })
+    const own = guardIn(cwd, 'ab12cd34', holdOn(b))
+    expect(own.decision).toBe('deny')
+    expect(own.reason).toContain('ARMED')
+    const unclaimed = guardIn(cwd, 'deadbeef', holdOn(b))
+    expect(unclaimed.decision).toBe('deny')
+    expect(unclaimed.reason).toContain('ARMED')
+    // Once the hold's own run has a verdict, its heartbeat is still the hold's to release.
+    writeFileSync(join(b, 'result.json'), JSON.stringify({ verdict: 'FAIL' }))
+    expect(guardIn(cwd, 'ab12cd34', holdOn(b)).decision).toBe('deny')
+  }, 360_000)
+
   test('a settled hold still does not strand an in-flight run — the two rules are independent', () => {
     const busy = newCwd()
     mkRun(busy, 'run-b', { crons: ['ab12cd34'] })
