@@ -55,6 +55,7 @@ Only a **text** job reaches the credit ranking:
 
 Over a provider's per-batch limit (Claude 100k / 256 MB, OpenAI 50k / 200 MB, Gemini 200k) the row says
 how many shards. Details, prices and limits: [routing rules](references/routing.md).
+`--in-tokens` is the per-request count AFTER slicing; `route_batch.py` prices all input uncached, so with a cached shared prefix the estimate is an upper bound.
 
 Then invoke the skill the top row names (`workflows:claude-batch`, `workflows:openai-batch` or
 `workflows:gemini-vertex`) and follow it: `validate` exit 0 → one `verify` → 5–10 row pilot whose
