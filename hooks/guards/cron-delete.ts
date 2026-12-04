@@ -124,6 +124,37 @@ export const cronRecord: Guard = async (payload, io) => {
   return {}
 }
 
+const trimSlash = (p: string): string => p.replace(/\/+$/, '')
+
+/** The runs an armed hold watches: its own `run` and every queued hold's, trailing slashes trimmed. */
+function holdRuns(state: Record<string, unknown> | null): Set<string> {
+  const out = new Set<string>()
+  if (!state || typeof state !== 'object') return out
+  const holds = [state, ...(Array.isArray(state.queued) ? state.queued : [])]
+  for (const h of holds) {
+    const run = (h as Record<string, unknown> | null)?.run
+    if (typeof run === 'string' && run) out.add(trimSlash(run))
+  }
+  return out
+}
+
+/**
+ * True only when some run under `cwd` claims `id` in heartbeatCrons and EVERY claimant is a run the
+ * hold does not watch and that already has a non-empty result.json. An unclaimed id, or one the
+ * hold's own run claims, is false: the hold decides those. So is any id while the hold names no run.
+ */
+async function claimedOnlyByOtherFinishedRuns(
+  io: GuardIO, cwd: string, id: string, state: Record<string, unknown> | null,
+): Promise<boolean> {
+  const own = holdRuns(state)
+  // A hold that names no run (an afk mandate, a hold armed outside a dispatch) has no 'own' run to
+  // tell others apart from, so it keeps deciding every delete.
+  if (!id || !own.size) return false
+  const claiming = ((await runsUnder(io, cwd)) ?? []).filter(r => r.crons.includes(id))
+  if (!claiming.length) return false
+  return claiming.every(r => !r.inFlight && !own.has(trimSlash(joinPath(cwd, r.base, r.name))))
+}
+
 const HOLD_ARMED =
   'A hold is ARMED for this session, so its objective has not closed yet. The heartbeat ' +
   'is what re-enters the session while the hold is working; deleting it now leaves the hold ' +
@@ -152,12 +183,16 @@ export const cronDeleteGuard: Guard = async (payload, io) => {
   const statePath = joinPath(tmp(io), holdStateName(session))
   if (session && (await io.stat(statePath))) {
     let skew: string | null = null
+    let state: Record<string, unknown> | null = null
     try {
-      skew = unevaluatedNote(JSON.parse((await io.read(statePath)) ?? ''), Math.floor(io.nowMs() / 1000))
+      state = JSON.parse((await io.read(statePath)) ?? '')
+      skew = unevaluatedNote(state as { startedAt: number; lastEvaluatedAt?: number }, Math.floor(io.nowMs() / 1000))
     } catch {
       // An unreadable state file says nothing about the hook's liveness; the deny is unchanged.
     }
-    return {
+    // The hold watches its own run(s). A heartbeat claimed only by OTHER runs that already have a
+    // verdict is not this hold's wake-up, so it falls through to the per-run rule below.
+    if (!(await claimedOnlyByOtherFinishedRuns(io, cwd, deleteId, state))) return {
       deny:
         (skew ? `The hold for this session was ${skew}. Until that is fixed the hold cannot release itself, so this delete stays refused — reload, then let the hold run. ` : '') +
         HOLD_ARMED,

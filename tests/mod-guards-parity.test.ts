@@ -257,8 +257,10 @@ let baseRoot: string | null = null
  *   command RULE 3 flags.
  *   image-read-guard (2026-11-28): .svg is XML markup, not raster pixels, so Read is allowed.
  *   Reach: a Read on a .svg path (case-insensitive).
+ *   cron-delete-guard (2026-12-04): an armed hold no longer refuses a heartbeat that only OTHER,
+ *   finished runs claim. Reach: a CronDelete whose session's hold ledger names a run.
  */
-const CHANGED_SINCE_BASE: Record<string, (p: Record<string, unknown>) => boolean> = {
+const CHANGED_SINCE_BASE: Record<string, (p: Record<string, unknown>, r: Rec) => boolean> = {
   'typst-convention-guard.ts': p =>
     typeof p.session_id === 'string' ||
     (p.tool_name === 'Edit' && typeof (p.tool_input as Record<string, unknown> | undefined)?.new_string === 'string'),
@@ -270,8 +272,18 @@ const CHANGED_SINCE_BASE: Record<string, (p: Record<string, unknown>) => boolean
     const fp = (p.tool_input as Record<string, unknown> | undefined)?.file_path
     return p.tool_name === 'Read' && typeof fp === 'string' && fp.toLowerCase().endsWith('.svg')
   },
+  'cron-delete-guard.ts': (p, r) => {
+    const sid = p.session_id
+    if (p.tool_name !== 'CronDelete' || typeof sid !== 'string' || !sid) return false
+    const ledger = Object.entries(r.observed).find(([path]) => path.endsWith(`/work-hold-${sid}.json`))?.[1]?.text
+    try {
+      return typeof ledger === 'string' && typeof JSON.parse(ledger).run === 'string'
+    } catch {
+      return false
+    }
+  },
 }
-const changedSinceBase = (r: Rec): boolean => CHANGED_SINCE_BASE[r.script]?.(JSON.parse(r.stdin)) ?? false
+const changedSinceBase = (r: Rec): boolean => CHANGED_SINCE_BASE[r.script]?.(JSON.parse(r.stdin), r) ?? false
 
 // ── tests ──────────────────────────────────────────────────────────────────────────────────────
 const reachable = records.filter(r => unreachable(r) === null)
