@@ -30,6 +30,7 @@ Do not hand-roll a harvester. These are working, resumable and manifest-writing:
 | `scripts/da_grab.py` | Docket Alarm: serial, boring, survives hanging documents |
 | `scripts/fetch_opinion_pdfs.py` | opinion/decision PDFs from a plan parquet |
 | `scripts/bl_docket_list.py` | Bloomberg Law: every docket matching facets + term, as a list (no PDFs) |
+| `scripts/build_adjudication_data.py` | coder-disagreement CSVs → data.json for the human adjudication page (`assets/adjudication-page/`; `references/adjudication-page.md`) |
 
 Copy them into the project and adapt. Rewriting from the reference doc reproduces bugs that took
 hours to find.
