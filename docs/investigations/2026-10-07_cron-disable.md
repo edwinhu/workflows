@@ -10,7 +10,7 @@ Transcripts under `~/.claude/projects/*/*.jsonl` modified in the last 4 days (1,
 
 ## Findings
 
-The cause in every case was **the agent deleting its own cron at a run boundary**. None of the observed gaps came from the 7-day expiry or from a cron that existed but failed to fire. Where a cron existed, it fired hourly, with CC's usual 0–15 min jitter (`7 * * * *` fires at :17 or :26). Session exit (session-only crons die with the process) explains only the noise: work-dispatch child sessions that created crons and exited within minutes.
+The cause in every case was **the agent deleting its own cron at a run boundary**. None of the observed gaps came from the 7-day expiry (now 30 days as of v2.1.330) or from a cron that existed but failed to fire. Where a cron existed, it fired hourly, with CC's usual 0–15 min jitter (`7 * * * *` fires at :17 or :26). Session exit (session-only crons die with the process) explains only the noise: work-dispatch child sessions that created crons and exited within minutes.
 
 | Session | Time | What happened | Cause |
 |---|---|---|---|

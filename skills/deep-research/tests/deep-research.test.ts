@@ -347,10 +347,13 @@ describe("project structure (DR-09, DR-10, DR-11, DR-12)", () => {
     expect(content).toMatch(/\$1-7|\$1–7/);
   });
 
-  it("DR-09: SKILL.md has agent and user-invocable frontmatter", () => {
+  it("DR-09: SKILL.md has user-invocable frontmatter and no inert agent key", () => {
     const content = readFileSync(resolve(skillDir, "SKILL.md"), "utf-8");
-    expect(content).toMatch(/agent:\s*librarian/);
     expect(content).toMatch(/user-invocable:\s*false/);
+    const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    expect(fmMatch).not.toBeNull();
+    const fm = fmMatch![1];
+    expect(!/^agent:/m.test(fm) || /^context:\s*fork/m.test(fm)).toBe(true);
   });
 
   it("DR-10: agents/librarian.md references deep-research skill", () => {
