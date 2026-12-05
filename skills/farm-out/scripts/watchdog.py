@@ -5,9 +5,12 @@ log_file = sys.argv[2]
 budget = float(sys.argv[3])
 max_turns = int(sys.argv[4])
 
-# Weighted tokens of each assistant message, by id. stream-json repeats a message once per content
-# block; the last copy carries its final usage, so a repeat replaces rather than adds.
+# Weighted tokens and raw per-class usage of each assistant message, by id. stream-json repeats a
+# message once per content block; the last copy carries its final usage, so a repeat replaces rather
+# than adds.
+CLASSES = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 weight = {}
+usage = {}
 
 
 def alive():
@@ -40,6 +43,7 @@ def take(line):
     if not mid:
         return
     u = m.get("usage") or {}
+    usage[mid] = {k: u.get(k, 0) for k in CLASSES}
     weight[mid] = (u.get("input_tokens", 0) + 1.25 * u.get("cache_creation_input_tokens", 0)
                    + 0.1 * u.get("cache_read_input_tokens", 0) + 5 * u.get("output_tokens", 0))
 
@@ -94,4 +98,5 @@ if exceeded:
 
 tokens = sum(weight.values())
 print(json.dumps({"tokensW": int(tokens) if tokens == int(tokens) else tokens,
-                  "turns": len(weight), "budgetExceeded": exceeded}))
+                  "turns": len(weight), "budgetExceeded": exceeded,
+                  "usage": {k: sum(v[k] for v in usage.values()) for k in CLASSES}}))

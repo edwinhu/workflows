@@ -40,7 +40,7 @@ test('a read landing mid-UTF-8-character or mid-JSON does not crash the watchdog
   expect(r.err).toBe('')
   expect(r.code).toBe(0)
   // m1: 10+5*1, m2: 10+5*2, m3: 10+5*3 (the unterminated final line is drained on exit)
-  expect(JSON.parse(r.out)).toEqual({ tokensW: 15 + 20 + 25, turns: 3, budgetExceeded: false })
+  expect(JSON.parse(r.out)).toEqual({ tokensW: 15 + 20 + 25, turns: 3, budgetExceeded: false, usage: { input_tokens: 30, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 6 } })
 })
 
 test('the turn cap still kills the child', async () => {
