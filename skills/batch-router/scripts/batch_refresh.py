@@ -44,7 +44,7 @@ def _anthropic_ids(key: str) -> set[str]:
     ids, after = set(), None
     while True:
         url = "https://api.anthropic.com/v1/models?limit=1000" + (f"&after_id={after}" if after else "")
-        d = json.loads(_get(url, {"x-api-key": key, "anthropic-version": "2023-06-01"}))
+        d = json.loads(_get(url, {"x-api-key": key, "anthropic-version": batchlib.ANTHROPIC_VERSION}))
         ids |= {m["id"] for m in d["data"]}
         if not d.get("has_more"):
             return ids
