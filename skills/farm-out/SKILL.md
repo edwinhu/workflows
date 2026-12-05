@@ -56,12 +56,13 @@ append it automatically. Do not hand-roll a delegation that skips it.
 
 ## One watcher per SESSION, not one per dispatch
 
-**Do NOT arm a `Monitor` or an `until test -s` loop to be woken.** The watcher mod
-(`hooks/watch/watcher.ts`) reads every farm run, work round and grind loop this session launches from
-`$TMPDIR/farm-events/<session>/` and wakes YOU — not the user — ONCE per run on `DONE` and on a run
-whose process is gone with no verdict (`GONE`), naming its report path. `farm-status`, run as a
-statusLine command, prints the running line from the same files (`farm: 2 running (ds-rules 43m, …) ·
-work <run> round 2/3 2/5 checks`); set it with
+**Do NOT arm a `Monitor` or an `until test -s` loop to be woken.** The harness wakes you on exit for
+a `run_in_background` `--tasks` run; the watcher mod (`hooks/watch/watcher.ts`) reads every farm
+run, work round and grind loop this session launches from `$TMPDIR/farm-events/<session>/` and wakes
+YOU — not the user — ONCE per detached run, work round or grind loop on `DONE` or `GONE`, naming its
+report path (skipping `DONE`/`GONE` wakes for attended `run_in_background` runs). `farm-status`, run
+as a statusLine command, prints the running line from the same files (`farm: 2 running (ds-rules
+43m, …) · work <run> round 2/3 2/5 checks`); set it with
 `{"statusLine":{"type":"command","command":"farm-status","refreshInterval":5}}`, or a composing
 script that calls it. `/farm` prints the table: label, state, elapsed, artifact, report. Its timer
 restarts with every session start and reload, which the retired `farm-runs` monitor never did — a
@@ -129,9 +130,9 @@ sidesteps.
 ```bash
 S=~/.claude/skills/workflows/skills/farm-out/scripts
 
-# Build the task file with jq, never by hand-quoting a heredoc.
+# Build the task file with jq, never by hand-quoting a heredoc; call Bash with run_in_background.
 jq -n '[{prompt:"…", expect:"/repo/out.md", label:"count", kind:"script", agent:"ds"}]' > /tmp/t.json
-bash $S/farm.sh --tasks /tmp/t.json --cwd /repo --detach
+bash $S/farm.sh --tasks /tmp/t.json --cwd /repo
 
 # Rows run in PARALLEL. Per row: prompt (required), workflow (required unless the persona
 # implies it: a workflow name, or "none" said out loud), kind (or provider/model), expect
@@ -146,8 +147,8 @@ bash $S/farm.sh --tasks /tmp/t.json --cwd /repo --detach
 # summary), and paths resolve against OUR cwd, not --cwd, so pass them absolute.
 bash $S/farm.sh --workflow /abs/wf.js --args /abs/args.json --out /abs/result.json --cwd /repo --provider claude
 
-# Long runs: never foreground (a Bash-tool call caps out and kills the run mid-flight).
-# Detach, then wait on the artifact:
+# Long --workflow runs: never foreground (a Bash-tool call caps out and kills the run mid-flight).
+# Detach; the watcher wakes you on DONE (plus the hourly cron backstop):
 setsid nohup bash $S/farm.sh --workflow /abs/wf.js --out /abs/result.json --cwd /repo --provider claude \
   > /abs/run.log 2>&1 < /dev/null &
 
@@ -155,9 +156,11 @@ setsid nohup bash $S/farm.sh --workflow /abs/wf.js --out /abs/result.json --cwd 
 $S/farm-team.sh --prompt-file t.txt --cwd /repo --expect /repo/a.txt --expect /repo/b.txt
 ```
 
-**In the main thread, run `--tasks` with `--detach` and never with `run_in_background`:** it returns at
-once with the log path and the watcher's wake on the run's `DONE` is its one wake; with no watcher
-ticking it prints `farm: --detach ignored` and runs in the foreground.
+**In the main thread, run `farm.sh --tasks` with Bash `run_in_background` and no `--detach`:** the
+run appears in the task list, the harness notifies on exit (its one wake — the watcher skips an
+attended run), and `TaskStop` can stop it. `--detach` is the fallback for a run that must outlive
+the session (the watcher wakes on `DONE`; with no watcher ticking it prints `farm: --detach ignored`
+and runs in the foreground) — never combine `--detach` with `run_in_background` (the guard denies it).
 
 `--provider claude|codex|gemini` is optional on `--tasks` (omit it and every row is
 routed), required on `--workflow`, and defaults to `claude` on `farm-team.sh`.
