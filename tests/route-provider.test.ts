@@ -60,7 +60,7 @@ function parseDecision(r: Run) {
 }
 
 /** A constrained decision: exactly the candidate fields, source table. */
-function expectConstrained(d: any, want: { provider: string; model: string; kind: string; candidate: string }) {
+function expectConstrained(d: any, want: { provider: string; model: string; kind: string; candidate: string; effort?: string }) {
   expect(d).toEqual({ ...want, source: 'table' })
 }
 
@@ -99,29 +99,29 @@ describe('the committed routing.json', () => {
 
   test("review's chain is sonnet, then opus, sol, neon — the pick is still sonnet", () => {
     const t = JSON.parse(readFileSync(COMMITTED, 'utf8'))
-    expect(t.kinds.review).toEqual({ pick: 'sonnet', fallbacks: ['opus', 'sol', 'neon'] })
+    expect(t.kinds.review).toEqual({ pick: 'sonnet', fallbacks: ['opus', 'sol', 'neon'], effort: 'high' })
   })
 
   test('a codex review row resolves to sol', async () => {
     expectConstrained(parseDecision(await decide({ kind: 'review', provider: 'codex' }, COMMITTED)),
-      { provider: 'codex', model: 'gpt-6.2-sol', kind: 'review', candidate: 'sol' })
+      { provider: 'codex', model: 'gpt-6.2-sol', kind: 'review', candidate: 'sol', effort: 'high' })
   })
 
   test('a gemini review row resolves to neon', async () => {
     expectConstrained(parseDecision(await decide({ kind: 'review', provider: 'gemini' }, COMMITTED)),
-      { provider: 'gemini', model: 'gemini-4-neon-xhigh', kind: 'review', candidate: 'neon' })
+      { provider: 'gemini', model: 'gemini-4-neon-xhigh', kind: 'review', candidate: 'neon', effort: 'high' })
   })
 
   test("kind vision is hydrogen over flash38, and a gemini vision row resolves to hydrogen", async () => {
     const t = JSON.parse(readFileSync(COMMITTED, 'utf8'))
-    expect(t.kinds.vision).toEqual({ pick: 'hydrogen', fallbacks: ['flash38'] })
+    expect(t.kinds.vision).toEqual({ pick: 'hydrogen', fallbacks: ['flash38'], effort: 'medium' })
     expectConstrained(parseDecision(await decide({ kind: 'vision', provider: 'gemini' }, COMMITTED)),
-      { provider: 'gemini', model: 'gemini-4-hydrogen-xhigh', kind: 'vision', candidate: 'hydrogen' })
+      { provider: 'gemini', model: 'gemini-4-hydrogen-xhigh', kind: 'vision', candidate: 'hydrogen', effort: 'medium' })
   })
 
   test('a claude review row resolves to sonnet', async () => {
     expectConstrained(parseDecision(await decide({ kind: 'review', provider: 'claude' }, COMMITTED)),
-      { provider: 'claude', model: 'claude-sonnet-5-5', kind: 'review', candidate: 'sonnet' })
+      { provider: 'claude', model: 'claude-sonnet-5-5', kind: 'review', candidate: 'sonnet', effort: 'high' })
   })
 
   test('an unconstrained review row still picks sonnet', async () => {
