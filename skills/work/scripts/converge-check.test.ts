@@ -35,6 +35,8 @@ type Round = {
   blocking: number; generated?: number; titles?: string[]; files?: string[]
   /** The re-run selectors, as `work` writes them — what the failure signature is built from. */
   tasksThatFlagged?: string[]; red?: { id: string; verdict: string }[]; mechFailed?: string[]
+  /** workflow.js writes rulesThatFailed as rule-id strings, not objects. */
+  rulesFailed?: string[]
   /** Blocking items whose owner is the PLAN. A selector of its own, so part of the signature. */
   planFindings?: { title: string }[]
   /** Keys the one-lens gate added to the score table. The sequence must stay comparable across them. */
@@ -63,6 +65,7 @@ function mkRun(rounds: Round[], tasks: unknown[] = [{ id: 'T1', name: 'n', work:
       ...(r.tasksThatFlagged ? { tasksThatFlagged: r.tasksThatFlagged } : {}),
       ...(r.red ? { red: r.red } : {}),
       ...(r.mechFailed ? { mechanicalThatFailed: r.mechFailed.map(name => ({ name, exitCode: 1 })) } : {}),
+      ...(r.rulesFailed ? { rulesThatFailed: r.rulesFailed } : {}),
       ...(r.planFindings ? { planFindings: r.planFindings } : {}),
     }, null, 2))
   })
@@ -173,6 +176,31 @@ test('a failing mechanical check repeating across rounds is a repeated failure',
   ]))
   expect(r.repeatedFailure.map((x: { round: number }) => x.round)).toEqual([2])
   expect(r.reasons.join(' ')).toContain('mech:tests')
+})
+
+test('a failing rule repeating across rounds is named, not (unnamed)', async () => {
+  const r = await run(mkRun([
+    { blocking: 0, titles: [], rulesFailed: ['NET'] },
+    { blocking: 0, titles: [], rulesFailed: ['NET'] },
+  ]))
+  expect(r.stdout).toContain('rule:NET')
+  expect(r.stdout).not.toContain('(unnamed)')
+})
+
+test('two rounds failing DIFFERENT rules are not a repeated failure', async () => {
+  const r = await json(mkRun([
+    { blocking: 0, titles: [], rulesFailed: ['NET'] },
+    { blocking: 0, titles: [], rulesFailed: ['MOCK'] },
+  ]))
+  expect(r.repeatedFailure).toEqual([])
+})
+
+test('a dead rule runner repeating is named by its ruleChecks entry', async () => {
+  const r = await json(mkRun([
+    { blocking: 0, titles: [], rulesFailed: ['ruleChecks:jev-dev-rules'] },
+    { blocking: 0, titles: [], rulesFailed: ['ruleChecks:jev-dev-rules'] },
+  ]))
+  expect(r.reasons.join(' ')).toContain('rule:ruleChecks:jev-dev-rules')
 })
 
 test('an all-zero blocking sequence does not claim "no net decrease" — the failure is elsewhere', async () => {
