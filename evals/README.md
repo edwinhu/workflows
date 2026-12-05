@@ -13,43 +13,58 @@ Behavioral eval cases for the `workflows` plugin. Run outputs under `evals/resul
 
 ## Running
 
-The eval Bash sandbox denies `/home`, `/Users`, and `/root`. Always export a clean snapshot outside `/home` under `/var/tmp/wf-health` and put a `bun` binary outside `/home` (for example, a resolved Nix store path) first on `PATH`:
+`bin/weekly-audit` automates the full procedure below. To run manually:
+
+The eval Bash sandbox denies `/home`, `/Users`, and `/root`, and seals `$HOME`. Export a clean snapshot under `/var/tmp/wf-health`, strip `.dependencies` in the snapshot's manifest only (otherwise the plugin fails to load in the sealed home with `dependency-unsatisfied` and every case runs without it), and run with:
+- a `PATH` containing no `/home` entry (a resolved `/nix/store/.../bin` `bun` first, then system dirs) so the probe's `no-proxy-wrapper` grader passes,
+- proxy/child env vars unset, and
+- `claude` invoked by its absolute path (e.g. `~/.local/share/mise/installs/claude/<version>/claude`).
 
 ```bash
 SNAP=/var/tmp/wf-health
 rm -rf "$SNAP" && mkdir -p "$SNAP"
 git archive HEAD | tar -x -C "$SNAP"
+jq 'del(.dependencies)' "$SNAP/.claude-plugin/plugin.json" > "$SNAP/.claude-plugin/plugin.json.tmp" \
+  && mv "$SNAP/.claude-plugin/plugin.json.tmp" "$SNAP/.claude-plugin/plugin.json"
 
-BUN_BIN="$(readlink -f "$(command -v bun)")"
-export PATH="$(dirname "$BUN_BIN"):$PATH"
-export EVAL_PLUGIN_ROOT="$SNAP"
+BUN_DIR="$(dirname "$(readlink -f "$(command -v bun)")")"   # must resolve outside /home (e.g. /nix/store/...)
+CLEAN_PATH="$BUN_DIR:$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '^/home/' | paste -sd:)"
+CLAUDE_BIN="$(readlink -f "$(command -v claude)")"         # e.g. ~/.local/share/mise/installs/claude/<version>/claude
+
+run_eval() {
+  (cd "$SNAP" && env \
+    -u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_API_KEY \
+    -u CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC -u FARM_OUT_CHILD -u FARM_ROW_ID \
+    -u ANTHROPIC_DEFAULT_SONNET_MODEL -u ANTHROPIC_DEFAULT_OPUS_MODEL \
+    -u ANTHROPIC_DEFAULT_HAIKU_MODEL \
+    PATH="$CLEAN_PATH" EVAL_PLUGIN_ROOT="$SNAP" "$CLAUDE_BIN" plugin eval "$@")
+}
 ```
+
+Pass `--scaffold` for cases with a `scaffold_script`, plus `--allow-tools Write Edit Bash`.
 
 ### 1. Run the probe first (gate)
 
 ```bash
-(cd "$SNAP" && claude plugin eval . \
-  --tag probe --ablation none --runs 1 \
+run_eval --tag probe --ablation none --runs 1 \
   --trust-plugin --no-publish --max-cost-usd 1 \
-  --allow-tools Write Edit Bash)
+  --allow-tools Write Edit Bash
 ```
 
-Only proceed to the remaining cases if `00-sandbox-probe` scores `1.0`. In particular, do not run `d-farm-review-routing` unless `no-proxy-wrapper` passed (otherwise `farm.sh` could reach a real wrapper).
+Only proceed if `00-sandbox-probe` scores `1.0`. In particular, do not run `d-farm-review-routing` unless `no-proxy-wrapper` passed (otherwise `farm.sh` could reach a real wrapper).
 
 ### 2. Run lifecycle and outcome suites
 
 ```bash
 # Lifecycle cases (plugin-only behavior; always --ablation none)
-(cd "$SNAP" && claude plugin eval . \
-  --tag lifecycle --ablation none \
-  --scaffold --trust-plugin --no-publish --max-cost-usd 12 \
-  --allow-tools Write Edit Bash)
+run_eval --tag lifecycle --ablation none --scaffold \
+  --trust-plugin --no-publish --max-cost-usd 12 \
+  --allow-tools Write Edit Bash
 
 # Outcome case (runs with-without baseline arm)
-(cd "$SNAP" && claude plugin eval . \
-  --tag outcome \
-  --scaffold --trust-plugin --no-publish --max-cost-usd 6 \
-  --allow-tools Write Edit Bash)
+run_eval --tag outcome --ablation with-without --scaffold \
+  --trust-plugin --no-publish --max-cost-usd 6 \
+  --allow-tools Write Edit Bash
 ```
 
 Pin `--model` and `--judge-model` when tracking scores across runs so model rollouts are not mistaken for plugin regressions. Never compare absolute scores between `--ablation none` and `--ablation with-without`.
