@@ -1,0 +1,6 @@
+"""Header parsing helpers."""
+
+
+def u(value: str) -> str:
+    """Normalize a header token: strip whitespace and lowercase it."""
+    return value.strip().lower()

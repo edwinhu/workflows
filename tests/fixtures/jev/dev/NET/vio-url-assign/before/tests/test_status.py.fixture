@@ -1,0 +1,7 @@
+import requests
+
+
+def test_status_endpoint_reports_ok(local_server):
+    url = "http://localhost:8080/status"
+    r = requests.get(url, timeout=10)
+    assert r.json() == {"status": "ok"}

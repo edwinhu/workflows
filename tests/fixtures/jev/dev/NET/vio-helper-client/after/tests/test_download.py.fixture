@@ -1,0 +1,6 @@
+from src.download import download
+
+
+def test_download_returns_the_document_body():
+    body = download("https://api.example.test/docs/1.txt")
+    assert body.startswith(b"%PDF")

@@ -1,0 +1,5 @@
+"""URL helpers."""
+
+
+def normalize(url: str) -> str:
+    return url.strip().rstrip("/")

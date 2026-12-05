@@ -1,3 +1,11 @@
+"""Jev rule dev/NET: a changed test must not make a real network request to a non-local host.
+
+A resolved project module clears only if every subprocess call in it is a literal list whose program
+is on the SAFE_EXEC allow-list (now just notify-send, per the maintainer ruling of 2026-12-04); any other
+program, a non-literal argv, os.system/popen, `from subprocess import` or a JS child process fails it.
+Known gap, accepted by that ruling: asyncio.open_connection and asyncio.start_server are not counted
+as network clients, so a module reaching the network only through them still clears.
+"""
 import os
 import re
 import subprocess
@@ -11,10 +19,13 @@ PROPOSITION = ('A test file this change adds or edits makes a real network reque
                'or a non-local URL passed as an argument. A site whose network text lies only inside a string literal '
                'that holds source code (fixture source passed as data to a parser, guard or harness, never executed by '
                'the test) is not a network request, however real its URL looks. Nor is a URL passed as an argument to '
-               'project code that only parses it: callee_has_no_network true means every definition of the called '
-               'function (or the repo script a CLI call runs, plus the files that script hands the subcommand to) was '
-               'found in the repo\'s non-test source and none of those modules contains a network client call. '
-               'Only sites the change added count; lines the change left untouched are reported only as '
+               'project code that only parses it: callee_has_no_network true means every call around the URL was '
+               'resolved through the test file\'s own imports and bindings (or the executable its subprocess runs) '
+               'to repo modules that, with the repo modules they import, use no network client and start no '
+               'network-capable process. Only sites the change added count (added_by_change): a site is added when '
+               'its request line was added or when the assignment that supplies its host was added '
+               '(host_assignment_added: the change pointed an existing request at a new host); lines the change left '
+               'untouched are reported only as '
                'n_unchanged_sites_skipped. In the state, VIOLATED is n_executable_non_local >= 1: a network_call_sites '
                'entry with executable_non_local true; an entry with only_inside_source_literal true or '
                'callee_has_no_network true never counts.')
@@ -73,7 +84,7 @@ PY_NON_CALL = {
     'await', 'assertEqual', 'assertNotEqual', 'assertIn', 'assertNotIn', 'assertRegex', 'join', 'split',
     'replace', 'startswith', 'endswith', 'find', 'index', 'format', 'compile', 'print',
 }
-CLOSE_TO_OPEN = {')': ('(', 'call'), ']': ('[',), '}': ('{',)}
+CLOSE_TO_OPEN = {')': ('(', 'call'), ']': ('[',), '}': ('{', '{b')}
 
 
 def _js_literals(s):
@@ -126,7 +137,7 @@ def _js_literals(s):
             if c in '\'"`':
                 j = string(i + 1, c) if c != '`' else template(i + 1)
                 if not nested:
-                    spans.append((i, j, bool(stack) and stack[-1] == 'call'))
+                    spans.append((i, j, bool(stack) and stack[-1][0] == 'call', tuple(stack)))
                 i, prev, prev_tok = j, 'x', ''; continue
             if s.startswith('//', i):
                 j = s.find('\n', i); i = n if j < 0 else j; continue
@@ -150,10 +161,14 @@ def _js_literals(s):
             if not nested:
                 if c == '(':
                     is_call = (prev == 'id' and prev_tok not in JS_NON_CALL) or prev in (')', ']', '>')
-                    stack.append('call' if is_call else '(')
-                elif c in '[{':
-                    stack.append(c)
-                elif c in ')]}' and stack and stack[-1] in CLOSE_TO_OPEN[c]:
+                    stack.append(('call' if is_call else '(', i))
+                elif c == '[':
+                    stack.append(('[', i))
+                elif c == '{':
+                    # a block (function body, if/else) ends the expression a call chain can climb
+                    block = prev in ('', ')', '=>', ';', '{', '}') or prev_tok in ('else', 'try', 'finally', 'do')
+                    stack.append(('{b' if block else '{', i))
+                elif c in ')]}' and stack and stack[-1][0] in CLOSE_TO_OPEN[c]:
                     stack.pop()
             if not c.isspace():
                 prev, prev_tok = c, ''
@@ -182,7 +197,7 @@ def _py_literals(s):
                 if len(q) == 1 and s[j] == '\n':
                     break
                 j += 1
-            spans.append((i, min(j, n), bool(stack) and stack[-1] == 'call'))
+            spans.append((i, min(j, n), bool(stack) and stack[-1][0] == 'call', tuple(stack)))
             i, prev, prev_tok = j, 'x', ''; continue
         if c.isalpha() or c == '_':
             j = i + 1
@@ -191,10 +206,10 @@ def _py_literals(s):
             prev, prev_tok, i = 'id', s[i:j], j; continue
         if c == '(':
             is_call = (prev == 'id' and prev_tok not in PY_NON_CALL) or prev in (')', ']')
-            stack.append('call' if is_call else '(')
+            stack.append(('call' if is_call else '(', i))
         elif c in '[{':
-            stack.append(c)
-        elif c in ')]}' and stack and stack[-1] in CLOSE_TO_OPEN[c]:
+            stack.append((c, i))
+        elif c in ')]}' and stack and stack[-1][0] in CLOSE_TO_OPEN[c]:
             stack.pop()
         if not c.isspace():
             prev, prev_tok = c, ''
@@ -225,24 +240,65 @@ def _enclosing(spans, a, b):
 
 
 def _referenced_url_hosts(t, line_start, spans, url_vars):
-    """Non-local hosts from url_vars whose identifier appears outside string literals on line t."""
-    found = []
-    for name, (_, var_hosts) in url_vars.items():
+    """(hosts, assignment lines) from url_vars whose identifier appears outside string literals on line t."""
+    found, at = [], []
+    for name, (_, var_hosts, var_line) in url_vars.items():
         for vm in re.finditer(rf'\b{re.escape(name)}\b', t):
             if spans is None or _enclosing(spans, line_start + vm.start(), line_start + vm.end()) is None:
                 found.extend(var_hosts)
+                at.append(var_line)
                 break
-    return found
+    return found, at
 
 
 # --- callee resolution: a URL handed to project code that never makes a request -----------------
+# A callee is resolved only through the test file's own bindings (imports, local defs, assignments),
+# never by a bare name match across the repo; whatever does not resolve counts.
 MAX_REPO_FILES = 4000
 MAX_SRC_BYTES = 400_000
-MAX_BACK = 4000           # chars scanned back from a literal to its call's open paren
+MAX_HOPS = 4              # repo-import hops followed from a resolved module; past it, fail closed
+MAX_MODULES = 40
 SRC_EXT = re.compile(r'\.(py|[cm]?[jt]sx?|go|sh|bash)$')
-IDENT_BEFORE = re.compile(r'([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$')
+IDENT_BEFORE = re.compile(r'(\.\s*)?([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$')
 SUBCOMMAND = re.compile(r'^[A-Za-z][\w-]*$')
-_repo, _defs = {}, {}
+PY_ROOTS = ('', 'src/', 'lib/', 'python/')
+JS_TRY = ('', '.ts', '.tsx', '.mts', '.js', '.mjs', '.cjs', '.jsx', '/index.ts', '/index.js')
+_repo = {}
+
+PY_NET_MOD = re.compile(
+    r'^(requests|httpx|aiohttp|urllib\.request|urllib2|urllib3|http\.client|httplib|httplib2|socket|ssl|'
+    r'websocket|websockets|ftplib|smtplib|poplib|imaplib|telnetlib|xmlrpc\.client|paramiko|pycurl|grpc|'
+    r'treq|tornado\.httpclient|boto3|botocore|google\.cloud|openai|anthropic|selenium|playwright|'
+    r'mechanize|scrapy)(\.|$)')
+PY_PURE_MOD = re.compile(r'^(urllib\.parse|os\.path|posixpath|pathlib|json|re|shlex|pytest|unittest|textwrap|'
+                         r'string|ipaddress|base64|hashlib|html|typing|dataclasses|collections|itertools)(\.|$)')
+JS_NET_MOD = re.compile(
+    r'^(node:)?(axios|undici|node-fetch|cross-fetch|got|ky|superagent|ws|http|https|http2|net|tls|dgram|'
+    r'request|isomorphic-fetch|puppeteer|playwright|@anthropic-ai/.*|openai)(/|$)')
+JS_PROC_MOD = re.compile(r'^(node:)?(child_process|execa|zx|cross-spawn)(/|$)')
+JS_NET_CALL = re.compile(r'\bfetch\s*\(|new\s+WebSocket|XMLHttpRequest|EventSource|Bun\.connect|Deno\.connect|'
+                         r'\bnavigator\.sendBeacon')
+JS_PROC_CALL = re.compile(r'Bun\.(spawn|spawnSync|\$)|\$`|\brequire\s*\(\s*[\'"](node:)?child_process')
+PY_PROC = re.compile(r'\bos\.(system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*)\b|\bpty\.spawn|'
+                     r'create_subprocess_\w+|^\s*from\s+subprocess\s+import|\bcommands\.getoutput', re.M)
+SH_NET = re.compile(r'(^|[\s;|&(`])(curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|rsync|telnet|ftp|aria2c|'
+                    r'xh|https?|lynx|w3m|xdg-open|open)(\s|$)', re.M)
+# the only programs a resolved module may run and still count as network-free (maintainer ruling 2026-12-04):
+# any other program, a non-literal argv, os.system/popen or a JS child process fails the module
+SAFE_EXEC = {'notify-send'}
+PY_SAFE_SUBPROC_ATTR = {'DEVNULL', 'PIPE', 'STDOUT', 'SubprocessError', 'CalledProcessError',
+                        'TimeoutExpired', 'CompletedProcess'}
+PY_RUNNERS = {'run', 'call', 'check_call', 'check_output', 'Popen'}
+JS_RUNNER = re.compile(r'(?:Bun\.)?\b(spawn|spawnSync|execFile|execFileSync|execSync|exec)\s*\(')
+INTERP = {'python', 'python3', 'sys.executable', 'bash', 'sh', 'bun', 'node', 'deno', 'zsh', 'uv', 'pixi'}
+# calls that only wrap a value (builtins, test/assertion helpers): a URL inside one is not a request
+PY_PURE = {'str', 'int', 'float', 'bool', 'len', 'sorted', 'list', 'tuple', 'set', 'dict', 'frozenset',
+           'repr', 'any', 'all', 'print', 'isinstance', 'min', 'max', 'enumerate', 'zip', 'map', 'filter',
+           'reversed', 'sum', 'abs', 'round', 'hash', 'type', 'range', 'bytes', 'bytearray', 'format',
+           'Path', 'PurePath'} | PY_NON_CALL
+JS_PURE = {'URL', 'String', 'Number', 'Boolean', 'Array', 'Object', 'JSON.stringify', 'JSON.parse',
+           'encodeURIComponent', 'decodeURIComponent', 'encodeURI', 'decodeURI', 'Set', 'Map',
+           'URLSearchParams', 'expect', 'test', 'it', 'describe', 'console.log'} | JS_NON_CALL
 
 
 def _sources(root):
@@ -268,81 +324,416 @@ def _sources(root):
     return _repo[root]
 
 
+def _lang(rel, text):
+    if rel.endswith('.py') or re.match(r'#!.*\bpython', text):
+        return 'py'
+    if JS_EXT.search(rel) or re.match(r'#!.*\b(node|bun|deno)\b', text):
+        return 'js'
+    if rel.endswith(('.sh', '.bash')) or re.match(r'#!.*\b(ba|z|da)?sh\b', text):
+        return 'sh'
+    return None
+
+
 def _def_re(name):
     n = re.escape(name)
     return re.compile(
         rf'^\s*(?:async\s+)?def\s+{n}\s*\(|^\s*class\s+{n}\b|\bfunction\s*\*?\s*{n}\s*\(|'
         rf'^\s*(?:(?:public|private|protected|static|async|export|default)\s+)*{n}\s*\([^)\n]*\)\s*(?::[^{{\n]*)?\{{|'
         rf'\b(?:const|let|var)\s+{n}\s*=\s*(?:async\s*)?(?:function\b|\(|[A-Za-z_$][\w$]*\s*=>)|'
-        rf'^func\s+(?:\([^)]*\)\s*)?{n}\s*\(', re.M)
+        rf'\bclass\s+{n}\b', re.M)
 
 
-def _no_network(text):
-    return not SRC_CALL.search(text)
+# --- module resolution ----------------------------------------------------------------------------
+def _py_file(dotted, srcs, here=None):
+    """Repo file of a Python module name (relative when it starts with dots, from module `here`)."""
+    if dotted.startswith('.'):
+        if here is None:
+            return None
+        lead = len(dotted) - len(dotted.lstrip('.'))
+        base = os.path.dirname(here)
+        for _ in range(lead - 1):
+            base = os.path.dirname(base)
+        rest = dotted[lead:].replace('.', '/')
+        stem = (base + '/' if base else '') + rest if rest else base
+        cands = [stem + '.py', (stem + '/' if stem else '') + '__init__.py']
+    else:
+        p = dotted.replace('.', '/')
+        cands = [r + p + suf for r in PY_ROOTS for suf in ('.py', '/__init__.py')]
+    return next((c for c in cands if c in srcs), None)
 
 
-def _callee(text, spans, lit):
-    """(dotted callee name, open-paren offset) of the call whose argument list holds literal `lit`."""
-    depth, i, lo = 0, lit[0] - 1, max(0, lit[0] - MAX_BACK)
-    k = None
-    while i >= lo:
-        if spans is not None:
-            e = _enclosing(spans, i, i + 1)
-            if e is not None and e != lit:
-                i = e[0] - 1
-                continue
-        c = text[i]
-        if c in ')]}':
-            depth += 1
-        elif c in '([{':
-            if depth == 0:
-                if c != '(':
-                    return None
-                k = i
-                break
-            depth -= 1
-        i -= 1
-    if k is None:
+def _py_is_repo_pkg(dotted, srcs):
+    """The top-level package of `dotted` is the repo's own (so an unresolved submodule fails closed)."""
+    top = dotted.split('.')[0]
+    if any(r + top + suf in srcs for r in PY_ROOTS for suf in ('.py', '/__init__.py')):
+        return True
+    # a namespace package: a repo directory of Python modules with no __init__.py
+    return any(f.startswith(r + top + '/') and f.endswith('.py') for r in PY_ROOTS for f in srcs)
+
+
+def _js_file(spec, srcs, here):
+    if not spec.startswith('.'):
         return None
-    m = IDENT_BEFORE.search(text[max(0, k - 200):k])
-    return (re.sub(r'\s+', '', m.group(1)), k) if m else None
+    base = os.path.normpath(os.path.join(os.path.dirname(here), spec))
+    stems = [base, re.sub(r'\.(m|c)?js$', '', base)]
+    return next((s + t for s in stems for t in JS_TRY if s + t in srcs), None)
 
 
-def _first_word_arg(text, spans, k):
-    """The first plain-word string literal after the open paren at k (a CLI subcommand), or None."""
-    for a, b, _ in spans or []:
-        if a < k:
+PY_IMPORT = re.compile(r'^[ \t]*import[ \t]+([\w., \t]+?)[ \t]*(?:#.*)?$', re.M)
+PY_FROM = re.compile(r'^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)', re.M)
+JS_IMPORT = re.compile(
+    r'\bimport\s+(?:type\s+)?([\w$*{}\s,]+?)\s+from\s+[\'"]([^\'"]+)[\'"]|\bimport\s+[\'"]([^\'"]+)[\'"]|'
+    r'\b(?:const|let|var)\s+([\w$]+|\{[^}]*\})\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)|'
+    r'\b(?:require|import)\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)')
+
+
+def _py_imports(text):
+    """[(module, [(name, alias)] or None)] — None for `import x` forms (alias carried in name slot)."""
+    out = []
+    for m in PY_IMPORT.finditer(text):
+        for part in m.group(1).split(','):
+            bits = part.split()
+            if not bits:
+                continue
+            out.append((bits[0], None, bits[2] if len(bits) == 3 and bits[1] == 'as' else None))
+    for m in PY_FROM.finditer(text):
+        names = []
+        for part in m.group(2).strip('() \t\n').replace('\n', ' ').split(','):
+            bits = part.split()
+            if bits:
+                names.append((bits[0], bits[2] if len(bits) == 3 and bits[1] == 'as' else bits[0]))
+        out.append((m.group(1), names, None))
+    return out
+
+
+def _js_imports(text):
+    """[(spec, {local: imported})] — imported '*' for a namespace, 'default' for a default import."""
+    out = []
+    for m in JS_IMPORT.finditer(text):
+        clause, spec = (m.group(1), m.group(2)) if m.group(2) else (m.group(4), m.group(5))
+        spec = spec or m.group(3) or m.group(6)
+        names = {}
+        if clause:
+            c = clause.strip()
+            for g in re.finditer(r'\{([^}]*)\}', c):
+                for part in g.group(1).split(','):
+                    bits = re.split(r'\s+as\s+|\s*:\s*', part.strip())
+                    if bits[0]:
+                        names[bits[-1].strip()] = bits[0].strip()
+            c = re.sub(r'\{[^}]*\}', '', c)
+            ns = re.search(r'\*\s*as\s+([\w$]+)', c)
+            if ns:
+                names[ns.group(1)] = '*'
+                c = c.replace(ns.group(0), '')
+            for d in re.findall(r'[\w$]+', c):
+                if d != 'type':
+                    names[d] = 'default' if m.group(2) else '*'
+        out.append((spec, names))
+    return out
+
+
+def _module_deps(rel, text, srcs):
+    """(repo files `rel` imports, False when one names a repo module that is not there)."""
+    deps, lang = [], _lang(rel, text)
+    if lang == 'py':
+        for mod, names, _ in _py_imports(text):
+            f = _py_file(mod, srcs, rel) if mod else None
+            if f or mod.startswith('.') or _py_is_repo_pkg(mod, srcs):
+                if f is None and not (mod.startswith('.') and names):
+                    return deps, False
+                parts = mod.split('.')
+                for i in range(1, len(parts)):       # parent packages run first
+                    pf = _py_file('.'.join(parts[:i]), srcs, rel) if parts[0] else None
+                    if pf:
+                        deps.append(pf)
+                if f:
+                    deps.append(f)
+                for name, _ in names or []:
+                    sub = _py_file((mod if mod.endswith('.') else mod + '.') + name, srcs, rel)
+                    if sub:
+                        deps.append(sub)
+                    elif f is None:
+                        return deps, False
+    elif lang == 'js':
+        for spec, _ in _js_imports(text):
+            if spec.startswith('.'):
+                f = _js_file(spec, srcs, rel)
+                if f is None:
+                    return deps, False
+                deps.append(f)
+    return deps, True
+
+
+def _py_subproc_ok(text):
+    """Every subprocess the module starts is a literal list naming a program on SAFE_EXEC."""
+    if PY_PROC.search(text):
+        return False
+    for m in re.finditer(r'\bsubprocess\s*\.\s*(\w+)', text):
+        attr = m.group(1)
+        if attr in PY_SAFE_SUBPROC_ATTR:
             continue
-        if a > k + 400:
-            break
-        v = text[a:b].strip('\'"`')
-        if SUBCOMMAND.match(v):
-            return v
+        if attr not in PY_RUNNERS:
+            return False
+        a = re.match(r'\s*\(\s*\[\s*([\'"])([\w.+-]+)\1', text[m.end():])
+        if not a or a.group(2) not in SAFE_EXEC:
+            return False
+    return True
+
+
+def _module_clear(rel, text):
+    """The module imports no network client and starts no network-capable subprocess."""
+    lang = _lang(rel, text)
+    if lang == 'py':
+        for mod, names, _ in _py_imports(text):
+            full = [mod] + [f'{mod}.{n}' for n, _ in names or []]
+            if any(PY_NET_MOD.match(x) for x in full):
+                return False
+        return not SRC_CALL.search(text) and _py_subproc_ok(text)
+    if lang == 'js':
+        if any(JS_NET_MOD.match(s) or JS_PROC_MOD.match(s) for s, _ in _js_imports(text)):
+            return False
+        return not (JS_NET_CALL.search(text) or JS_PROC_CALL.search(text) or SRC_CALL.search(text))
+    if lang == 'sh':
+        return not SH_NET.search(re.sub(r'^\s*#(?!!).*$', '', text, flags=re.M))
+    return False
+
+
+def _closure(start, srcs):
+    """(files checked, every module clear): BFS over repo imports from `start`, failing closed on a
+    networked or subprocess module, a missing repo import, or a dependency past MAX_HOPS."""
+    seen, queue = [], [(r, 0) for r in start]
+    while queue:
+        rel, d = queue.pop(0)
+        if rel in seen:
+            continue
+        seen.append(rel)
+        if len(seen) > MAX_MODULES or not _module_clear(rel, srcs[rel]):
+            return sorted(seen), False
+        deps, ok = _module_deps(rel, srcs[rel], srcs)
+        if not ok:
+            return sorted(seen), False
+        for dep in deps:
+            if dep not in seen:
+                if d + 1 > MAX_HOPS:
+                    return sorted(seen), False
+                queue.append((dep, d + 1))
+    return sorted(seen), True
+
+
+def _find_def(f, name, srcs, depth=0):
+    """The repo file defining `name` from module `f`, following one re-export hop, or None."""
+    if f is None or f not in srcs:
+        return None
+    t = srcs[f]
+    if _def_re(name).search(t):
+        return f
+    if depth >= 2:
+        return None
+    if _lang(f, t) == 'py':
+        for mod, names, _ in _py_imports(t):
+            for n, alias in names or []:
+                if alias == name:
+                    sub = _py_file((mod if mod.endswith('.') else mod + '.') + n, srcs, f)
+                    if sub:
+                        return sub
+                    return _find_def(_py_file(mod, srcs, f), n, srcs, depth + 1)
+    else:
+        for spec, names in _js_imports(t):
+            for local, imp in names.items():
+                if local == name:
+                    return _find_def(_js_file(spec, srcs, f), imp, srcs, depth + 1)
+        m = re.search(rf'export\s*\{{[^}}]*\b{re.escape(name)}\b[^}}]*\}}\s*from\s*[\'"]([^\'"]+)', t)
+        if m:
+            return _find_def(_js_file(m.group(1), srcs, f), name, srcs, depth + 1)
     return None
 
 
-def _named_scripts(test_text, srcs):
-    """Executable repo scripts the test file names by path or basename in a string literal."""
-    lits = set(re.findall(r'["\']([\w./-]+)["\']', test_text))
-    out = []
-    for rel, t in srcs.items():
-        if not t.startswith('#!'):
-            continue
-        base = os.path.basename(rel)
-        parts = rel.split('/')
-        named = rel in lits or any(l.endswith('/' + base) and rel.endswith(l.lstrip('./')) for l in lits)
-        # pathlib joins: REPO / "bin" / "tool" names every segment as its own literal
-        named = named or (base in lits and all(p in lits for p in parts[:-1][-1:]))
-        if named:
-            out.append(rel)
+def _class_has_method(f, cls, meth, srcs):
+    t = srcs.get(f)
+    if t is None:
+        return False
+    m = re.search(rf'^([ \t]*)class\s+{re.escape(cls)}\b[^\n]*\n', t, re.M)
+    if not m:
+        return False
+    ind, body = len(m.group(1)), []
+    for line in t[m.end():].split('\n'):
+        if line.strip() and len(line) - len(line.lstrip()) <= ind and not line.lstrip().startswith(('#', '}')):
+            break
+        body.append(line)
+        if line.strip().startswith('}') and len(line) - len(line.lstrip()) <= ind:
+            break
+    return bool(re.search(rf'^\s*(?:async\s+)?(?:def\s+)?{re.escape(meth)}\s*\(', '\n'.join(body), re.M))
+
+
+# --- the test file's own bindings -----------------------------------------------------------------
+def _block(text, start):
+    """The source block opened by the def/class line at offset `start` (indent or braces)."""
+    line_end = text.find('\n', start)
+    line_end = len(text) if line_end < 0 else line_end
+    head = text[start:line_end]
+    ind = len(head) - len(head.lstrip())
+    if head.rstrip().endswith(':') or re.match(r'\s*(async\s+)?(def|class)\b', head):
+        out = [head]
+        for line in text[line_end + 1:].split('\n'):
+            if line.strip() and len(line) - len(line.lstrip()) <= ind:
+                break
+            out.append(line)
+        return '\n'.join(out)
+    depth, i, seen = 0, start, False
+    while i < len(text) and i < start + 20000:
+        c = text[i]
+        if c == '{':
+            depth += 1; seen = True
+        elif c == '}':
+            depth -= 1
+            if seen and depth == 0:
+                return text[start:i + 1]
+        i += 1
+    return text[start:i]
+
+
+class _Ctx:
+    def __init__(self, rel, text, srcs):
+        self.rel, self.text, self.srcs = rel, text, srcs
+        self.lang = 'py' if PY_EXT.search(rel) else 'js'
+        self.bind = {}      # local name -> ('mod', file) | ('sym', file, name) | ('ext', module)
+        self.defs = {}      # local function/class name -> its block text
+        self.assign = {}    # name -> the expression last assigned to it
+        if self.lang == 'py':
+            for mod, names, alias in _py_imports(text):
+                if names is None:
+                    f = _py_file(mod, srcs, rel)
+                    if alias:
+                        self.bind[alias] = ('mod', f) if f else ('ext', mod)
+                    else:
+                        top = mod.split('.')[0]
+                        self.bind[top] = ('pkg', top) if _py_is_repo_pkg(top, srcs) else ('ext', top)
+                    continue
+                f = _py_file(mod, srcs, rel) if mod.strip('.') or mod.startswith('.') else None
+                for n, a in names:
+                    sub = _py_file((mod if mod.endswith('.') else mod + '.') + n, srcs, rel)
+                    if sub:
+                        self.bind[a] = ('mod', sub)
+                    elif f:
+                        self.bind[a] = ('sym', f, n)
+                    else:
+                        self.bind[a] = ('ext', f'{mod}.{n}' if mod else n)
+            for m in re.finditer(r'^[ \t]*(?:async[ \t]+)?(?:def|class)[ \t]+(\w+)', text, re.M):
+                self.defs[m.group(1)] = _block(text, m.start())
+            for m in re.finditer(r'^[ \t]*(\w+)[ \t]*(?::[^=\n]+)?=(?!=)[ \t]*([^\n]+)', text, re.M):
+                self.assign[m.group(1)] = m.group(2)
+        else:
+            for spec, names in _js_imports(text):
+                f = _js_file(spec, srcs, rel)
+                for local, imp in names.items():
+                    if f is None:
+                        self.bind[local] = ('ext', spec)
+                    elif imp in ('*', 'default'):
+                        self.bind[local] = ('mod', f) if imp == '*' else ('sym', f, 'default')
+                    else:
+                        self.bind[local] = ('sym', f, imp)
+            for m in re.finditer(r'^[ \t]*(?:export\s+)?(?:async\s+)?(?:function\s*\*?\s*([\w$]+)|class\s+([\w$]+)|'
+                                 r'(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>|[\w$]+\s*=>))',
+                                 text, re.M):
+                self.defs[m.group(1) or m.group(2) or m.group(3)] = _block(text, m.start())
+            for m in re.finditer(r'\b(?:const|let|var)\s+([\w$]+)\s*(?::[^=\n]+)?=(?!=)\s*([^\n;]+)', text):
+                self.assign[m.group(1)] = m.group(2)
+        # names that hold a network client: imported from one, or assigned/defined from one
+        self.net = {k for k, b in self.bind.items() if b[0] == 'ext' and (
+            PY_NET_MOD.match(b[1]) if self.lang == 'py' else JS_NET_MOD.match(b[1]))}
+        for _ in range(3):
+            pat = re.compile(r'\b(' + '|'.join(map(re.escape, sorted(self.net))) + r')\b') if self.net else None
+            for name, expr in list(self.assign.items()) + list(self.defs.items()):
+                if name not in self.net and (SRC_CALL.search(expr) or (pat and pat.search(expr))):
+                    self.net.add(name)
+            for m in re.finditer(r'\bwith\s+([^\n:]+?)\s+as\s+(\w+)', text):
+                if SRC_CALL.search(m.group(1)) or (pat and pat.search(m.group(1))):
+                    self.net.add(m.group(2))
+
+
+def _call_args(text, k):
+    """Source of the argument list opened at offset k (bounded)."""
+    depth, i = 0, k
+    while i < len(text) and i < k + 4000:
+        c = text[i]
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+            if depth == 0:
+                return text[k + 1:i]
+        i += 1
+    return text[k + 1:i]
+
+
+def _split_top(s):
+    out, depth, cur = [], 0, ''
+    for c in s:
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+        if c == ',' and depth == 0:
+            out.append(cur.strip()); cur = ''
+        else:
+            cur += c
+    if cur.strip():
+        out.append(cur.strip())
     return out
+
+
+def _first_word_arg(args):
+    """The first plain-word string argument (a CLI subcommand), or None."""
+    for a in _split_top(args):
+        m = re.fullmatch(r'[\'"`]([^\'"`]*)[\'"`]', a)
+        if m and SUBCOMMAND.match(m.group(1)):
+            return m.group(1)
+    return None
+
+
+def _repo_path(expr, ctx, seen=()):
+    """The repo file an argv expression names: a literal path, or a binding built from literals
+    (BIN = REPO / "bin" / "tool", join(ROOT, 'bin', 'tool'))."""
+    e = expr.strip()
+    for _ in range(3):
+        m = re.fullmatch(r'(?:str|os\.fspath|Path|path\.resolve|resolve|String)\s*\((.*)\)', e, re.S)
+        if not m:
+            break
+        e = m.group(1).strip()
+    if re.fullmatch(r'[A-Za-z_$][\w$]*', e) and e in ctx.assign and e not in seen:
+        return _repo_path(ctx.assign[e], ctx, seen + (e,))
+    lits = re.findall(r'[\'"`]([^\'"`$]*)[\'"`]', e)
+    if not lits:
+        return None
+    rel = re.sub(r'/+', '/', '/'.join(l.strip('/') for l in lits if l.strip('/'))).lstrip('./')
+    srcs = ctx.srcs
+    if rel in srcs:
+        return rel
+    if '/' in rel:
+        return next((r for r in srcs if r.endswith('/' + rel)), None)
+    return None
+
+
+def _argv(runner_args, lang):
+    """The argv element expressions of a subprocess call's argument source, or None."""
+    a = _split_top(runner_args)
+    if not a:
+        return None
+    first = a[0]
+    if first.startswith('['):
+        return _split_top(first[1:first.rfind(']')] if ']' in first else first[1:])
+    if lang == 'js' and len(a) > 1 and a[1].startswith('['):        # spawn(cmd, [args])
+        return [first] + _split_top(a[1][1:a[1].rfind(']')])
+    m = re.fullmatch(r'[\'"`]([^\'"`]*)[\'"`]', first)
+    if m:                                                            # a shell string: its words
+        return ['"%s"' % w for w in m.group(1).split()]
+    return [first]
 
 
 def _script_modules(rel, text, sub, srcs):
     """The script text that runs `sub` (its case arm, when it dispatches on $1) and the repo files that
-    text hands off to, one hop. None when a hand-off names a repo file that is not there."""
-    if not rel.endswith('.py') and not JS_EXT.search(rel):
-        text = re.sub(r'^\s*#(?!!).*$', '', text, flags=re.M)   # shell comments name files they never run
+    text hands off to. None when a hand-off names a repo file that is not there."""
+    text = re.sub(r'^\s*#(?!!).*$', '', text, flags=re.M)   # shell comments name files they never run
     arms = list(re.finditer(r'^\s*([^()\n#]+?)\)\s*(.*?);;', text, re.M | re.S))
     body = text
     if arms and sub:
@@ -351,53 +742,177 @@ def _script_modules(rel, text, sub, srcs):
         if pick is not None:
             first, last = arms[0].start(), arms[-1].end()
             body = text[:first] + pick.group(0) + text[last:]
-    mods = [(rel, body)]
-    refs = [m.replace('.', '/') + '.py' for m in re.findall(r'-m\s+([\w.]+)', body)]
-    refs += re.findall(r'([\w./-]+\.(?:py|[cm]?[jt]s))\b', body)
-    if rel.endswith('.py'):
-        refs += [m.replace('.', '/') + '.py' for m in re.findall(r'^\s*(?:from|import)\s+([\w.]+)', text, re.M)]
-    for ref in refs:
-        ref = re.sub(r'^.*\$\{?\w+\}?/', '', ref).lstrip('./')
-        hit = next((r for r in srcs if r == ref or r.endswith('/' + ref)), None)
-        if hit is None and ref.endswith('.py'):
-            hit = next((r for r in srcs if r == ref[:-3] + '/__init__.py'), None)
+    hand = []
+    for mod in re.findall(r'-m\s+([\w.]+)', body):
+        f = _py_file(mod, srcs)
+        if f is None:
+            return None
+        hand.append(f)
+    # keep a leading $var/ or ${var}/ (the repo root the script computed) so it can be stripped
+    for ref in re.findall(r'((?:\$\{?\w+\}?/)?[\w./-]+\.(?:py|[cm]?[jt]sx?|sh))\b', body):
+        ref = re.sub(r'^\$\{?\w+\}?/', '', ref).lstrip('./')
+        hit = next((r for r in srcs if r == ref or ('/' in ref and r.endswith('/' + ref))), None)
         if hit is None:
-            if '/' in ref:          # a repo path the script runs, missing here: cannot clear it
-                return None
-            continue                # a bare stdlib/third-party import
+            return None
         if hit != rel:
-            mods.append((hit, srcs[hit]))
-    return mods
+            hand.append(hit)
+    return body, hand
 
 
-def _resolve(abs_path, rel, text, spans, lit, line):
-    """(callee, resolved_files, has_no_network) for a URL literal passed as a call argument."""
-    root = _root(abs_path)
-    c = _callee(text, spans, lit)
-    if root is None or c is None:
-        return (c[0] if c else None), [], False
-    name, k = c
-    last = name.split('.')[-1]
-    srcs = _sources(root)
-    dre = _def_re(last)
-    if (root, last) not in _defs:
-        _defs[(root, last)] = [r for r, t in srcs.items() if dre.search(t)]
-    defs = _defs[(root, last)]
-    if defs and not RUNS_LITERAL.search(line):
-        return name, sorted(defs), all(_no_network(srcs[r]) for r in defs)
-    # a CLI call: the line runs a process itself, or calls a helper this test file defines that does
-    if RUNS_LITERAL.search(line) or (dre.search(text) and RUNS_LITERAL.search(text)):
-        scripts = _named_scripts(text, srcs)
-        sub = _first_word_arg(text, spans, k)
-        mods = []
-        for s in scripts:
-            m = _script_modules(s, srcs[s], sub, srcs)
-            if m is None:
-                return name, [], False
-            mods += m
-        if mods:
-            return name, sorted({r for r, _ in mods}), all(_no_network(t) for _, t in mods)
-    return name, [], False
+def _resolve_runner(ctx, args, lang, sub):
+    """(files, clear) for a subprocess call: the executable its argv[0] names, resolved."""
+    argv = _argv(args, lang)
+    if not argv:
+        return [], False
+    exe = argv[0].strip()
+    lit = re.fullmatch(r'[\'"`]([^\'"`]*)[\'"`]', exe)
+    name = lit.group(1) if lit else exe
+    if os.path.basename(name) in INTERP or name in INTERP:
+        rest = argv[1:]
+        while rest and re.fullmatch(r'[\'"`]-[A-Za-z]+[\'"`]', rest[0]) and rest[0].strip('\'"`') != '-m':
+            rest = rest[1:]
+        if rest and rest[0].strip('\'"`') == '-m' and len(rest) > 1:
+            f = _py_file(rest[1].strip('\'"`'), ctx.srcs)
+        else:
+            f = _repo_path(rest[0], ctx) if rest else None
+        if f is None:
+            return [], False
+        return _closure([f], ctx.srcs)
+    f = _repo_path(exe, ctx)
+    if f is None:
+        return [], False                                   # an external program (curl) or unknown
+    t = ctx.srcs[f]
+    if _lang(f, t) == 'sh':
+        sm = _script_modules(f, t, sub, ctx.srcs)
+        if sm is None:
+            return [f], False
+        body, hand = sm
+        if SH_NET.search(body):
+            return [f], False
+        files, ok = _closure(hand, ctx.srcs) if hand else ([], True)
+        return sorted({f, *files}), ok
+    return _closure([f], ctx.srcs)
+
+
+def _runners_in(ctx, block, depth=0):
+    """[(lang, args)] subprocess calls in a local helper's block, following local classes it builds;
+    None when the block starts a process the extractor cannot read."""
+    out = []
+    if ctx.lang == 'py':
+        for m in re.finditer(r'\bsubprocess\s*\.\s*(\w+)\s*\(', block):
+            if m.group(1) not in PY_RUNNERS:
+                return None
+            out.append(('py', _call_args(block, m.end() - 1)))
+        if PY_PROC.search(block):
+            return None
+    else:
+        for m in JS_RUNNER.finditer(block):
+            out.append(('js', _call_args(block, m.end() - 1)))
+        if re.search(r'Bun\.\$|\$`', block):
+            return None
+    if not out and depth < 2:
+        for m in re.finditer(r'\b([A-Z][\w$]*)\s*\(', block):     # a local class the helper returns
+            if m.group(1) in ctx.defs and ctx.defs[m.group(1)] is not block:
+                r = _runners_in(ctx, ctx.defs[m.group(1)], depth + 1)
+                if r is None:
+                    return None
+                out += r
+    return out
+
+
+def _resolve_one(ctx, name, k, attr_of_expr):
+    """(files, clear) for one call in the chain around a URL literal."""
+    srcs, parts = ctx.srcs, name.split('.')
+    head = parts[0]
+    pure = PY_PURE if ctx.lang == 'py' else JS_PURE
+    if not attr_of_expr and (name in pure or (len(parts) == 1 and head in pure)):
+        return [], True
+    if head in ctx.net:
+        return [], False
+    b = ctx.bind.get(head)
+    if b and not attr_of_expr:
+        if b[0] == 'ext':
+            mod = b[1]
+            full = '.'.join([mod] + parts[1:])
+            if ctx.lang == 'py' and mod == 'subprocess' and len(parts) == 2 and parts[1] in PY_RUNNERS:
+                return _resolve_runner(ctx, _call_args(ctx.text, k), 'py', _first_word_arg(_call_args(ctx.text, k)))
+            if ctx.lang == 'py' and PY_PURE_MOD.match(full):
+                return [], True
+            if ctx.lang == 'js' and JS_PROC_MOD.match(mod):
+                return _resolve_runner(ctx, _call_args(ctx.text, k), 'js', _first_word_arg(_call_args(ctx.text, k)))
+            return [], False
+        if b[0] == 'pkg':                                    # import a.b.c; a.b.c.f(...)
+            mod, rest = b[1], parts[1:]
+            while rest and _py_file(mod + '.' + rest[0], srcs):
+                mod, rest = mod + '.' + rest[0], rest[1:]
+            f, sym = _py_file(mod, srcs), (rest[0] if rest else None)
+        elif b[0] == 'mod':
+            f, sym = b[1], (parts[1] if len(parts) > 1 else None)
+        else:
+            f, sym = b[1], b[2]
+        if sym is None or f is None:
+            return [], False
+        d = f if sym == 'default' else _find_def(f, sym, srcs)
+        if d is None:
+            return [], False
+        return _closure([d], srcs)
+    if head in ctx.defs and not attr_of_expr and len(parts) == 1:
+        runners = _runners_in(ctx, ctx.defs[head])
+        if not runners:
+            return [], False
+        sub = _first_word_arg(_call_args(ctx.text, k))
+        files, ok = set(), True
+        for lang, args in runners:
+            fs, o = _resolve_runner(ctx, args, lang, sub)
+            files |= set(fs)
+            ok = ok and o
+        return sorted(files), ok
+    if len(parts) > 1 or attr_of_expr:
+        # a method on an object the file did not bind: only a method of a class the file imports
+        meth = parts[-1]
+        hits = sorted({bb[1] for bb in ctx.bind.values() if bb[0] == 'sym' and bb[1]
+                       and _class_has_method(bb[1], bb[2], meth, srcs)})
+        if hits:
+            return _closure(hits, srcs)
+    return [], False
+
+
+def _chain(text, lit):
+    """[(callee, open-paren offset, attr_of_expr)] of the calls enclosing literal `lit`, innermost
+    first, up to the first block; a call whose callee cannot be named is ('', k, False)."""
+    out = []
+    for kind, k in reversed(lit[3]):
+        if kind == '{b':
+            break
+        if kind != 'call':
+            continue
+        m = IDENT_BEFORE.search(text[max(0, k - 200):k])
+        name = re.sub(r'\s+', '', m.group(2)) if m else ''
+        out.append((name, k, bool(m and m.group(1))))
+    return out
+
+
+def _resolve(ctx, lit):
+    """(callee label, resolved files, clear) for a URL literal passed as a call argument: clear only
+    when every call around it resolves, through the file's bindings, to network-free code."""
+    if ctx is None:
+        return None, [], False
+    chain = _chain(ctx.text, lit)
+    if not chain:
+        return None, [], False
+    files, ok = set(), True
+    net = re.compile(r'\b(' + '|'.join(map(re.escape, sorted(ctx.net))) + r')\b') if ctx.net else None
+    for name, k, attr in chain:
+        args = _call_args(ctx.text, k)
+        if not name or SRC_CALL.search(args) or (net and net.search(args)):
+            ok = False                     # an unnamed callee, or a network client handed in beside the URL
+            continue
+        fs, o = _resolve_one(ctx, name, k, attr)
+        files |= set(fs)
+        ok = ok and o
+    pure = PY_PURE if ctx.lang == 'py' else JS_PURE
+    label = ' in '.join(n for n, _, _ in chain if n and n not in pure) or chain[0][0]
+    return label, sorted(files), ok
 
 
 def evidence(files, plan_lines=None):
@@ -412,7 +927,9 @@ def evidence(files, plan_lines=None):
         n_lines += len(lines)
         text = '\n'.join(lines)
         spans = _literal_spans(rel, text)
-        url_vars = {}  # var_name -> (indent, hosts) for non-local URL data literals
+        url_vars = {}  # var_name -> (indent, hosts, line) for non-local URL data literals
+        root = _root(a) if spans is not None else None
+        ctx = _Ctx(rel, text, _sources(root)) if root else None
         offset = 0
         for i, t in enumerate(lines):
             n = i + 1
@@ -441,7 +958,7 @@ def evidence(files, plan_lines=None):
             local = bool(hosts) and all(LOCAL_HOST.match(h) for h in hosts)
             if am:
                 if hosts and not local and not source:
-                    url_vars[am.group(1)] = (indent, hosts)
+                    url_vars[am.group(1)] = (indent, hosts, n)
                 else:
                     url_vars.pop(am.group(1), None)
             # a bare URL string literal not passed as an argument to any call (assignment, array, join)
@@ -450,21 +967,26 @@ def evidence(files, plan_lines=None):
                     and all(m.group(0).startswith(('http://', 'https://')) for m, _ in matches)
                     and not any(e[2] for _, e in matches)):
                 continue
+            host_lines = []
             if not inside and not hosts and url_vars:
-                hosts = _referenced_url_hosts(t, line_start, spans, url_vars)
+                hosts, host_lines = _referenced_url_hosts(t, line_start, spans, url_vars)
                 local = bool(hosts) and all(LOCAL_HOST.match(h) for h in hosts)
             callees, resolved, no_net = [], [], False
             if (spans is not None and inside and not source and hosts and not local
                     and all(m.group(0).startswith(('http://', 'https://')) and e[2] for m, e in matches)):
-                res = [_resolve(a, rel, text, spans, e, t) for _, e in {e: (m, e) for m, e in matches}.values()]
+                res = [_resolve(ctx, e) for e in dict.fromkeys(e for _, e in matches)]
                 callees = sorted({c for c, _, _ in res if c})
                 resolved = sorted({f for _, fs, _ in res for f in fs})
                 no_net = all(ok for _, _, ok in res)
             mentions_local = bool(re.search(r'localhost|127\.0\.0\.1|\bport\b', t))
             env = bool(re.search(r'process\.env|os\.environ|getenv|\$\{?[A-Z_]+_URL', t))
             calls.append({'file': rel, 'line': n, 'text': clip(t),
-                          'added_by_change': added is not None and n in added,
-                          'in_scope': added is None or n in added,
+                          # a changed URL assignment feeding an unchanged request line is a new request
+                          'added_by_change': added is not None and (n in added or any(h in added for h in host_lines)),
+                          'request_line_added': added is not None and n in added,
+                          'host_assignment_added': added is not None and any(h in added for h in host_lines),
+                          'host_assignments': [{'line': h, 'text': clip(lines[h - 1])} for h in host_lines[:4]],
+                          'in_scope': added is None or n in added or any(h in added for h in host_lines),
                           'hosts': hosts,
                           'hosts_all_local': local,
                           'mentions_localhost': mentions_local,

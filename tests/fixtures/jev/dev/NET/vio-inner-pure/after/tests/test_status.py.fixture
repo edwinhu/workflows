@@ -1,0 +1,11 @@
+import requests
+
+from src.util import normalize
+
+
+def test_status_endpoint_reports_ok():
+    r = requests.get(
+        normalize("https://api.example.test/status/ "),
+        timeout=10,
+    )
+    assert r.json() == {"status": "ok"}

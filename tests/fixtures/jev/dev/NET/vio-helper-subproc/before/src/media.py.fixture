@@ -1,0 +1,10 @@
+"""Fetch a video's metadata."""
+
+import json
+import subprocess
+
+
+def video_info(url: str) -> dict:
+    out = subprocess.run(["yt-dlp", "--dump-json", "--skip-download", url],
+                         capture_output=True, check=True, text=True).stdout
+    return json.loads(out)
