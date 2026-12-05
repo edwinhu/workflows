@@ -28,7 +28,7 @@
 #                                      DETACHED instead of printing it: this script returns at once,
 #                                      the loop logs to <run-dir>/loop.log and leaves its exit code
 #                                      in <run-dir>/loop.exit. Defaults to the args maxRounds value,
-#                                      or 3. 0 keeps the printed wait loop and exits 0.
+#                                      or 6. 0 keeps the printed wait loop and exits 0.
 #   work-dispatch.sh --red-probe ARGS run the red-gate probe on an args.json and exit 0/3 (reused
 #                                      by work-redispatch.sh so there is one implementation)
 #   work-dispatch.sh --archive-plan SRC DIR HASH  archive a plan into a run dir (same reuse)
@@ -977,7 +977,7 @@ redprobe=1
 mechprobe=1
 suitelint=1
 rundir=""
-# Empty means "not stated": resolved from the args' maxRounds (or 3) once args.json exists.
+# Empty means "not stated": resolved from the args' maxRounds (or 6) once args.json exists.
 loops=""
 # --provider is the WHOLE-RUN OVERRIDE. Given, farm.sh hosts the run on that CLIProxyAPI wrapper,
 # which remaps the tier names (ANTHROPIC_DEFAULT_SONNET_MODEL=gpt-5.6-terra under codex), route.ts is

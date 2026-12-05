@@ -850,7 +850,8 @@ async function main(): Promise<void> {
   const usingSkills = loadUsingSkillsContent();
   const inProgressSection = buildInProgressSection();
   const patternSection = checkPendingPatterns();
-  const calendarSection = buildCalendarSection();
+  // Attended sessions only: a farm child or headless run has no use for tomorrow's calendar.
+  const calendarSection = interactiveSession() ? buildCalendarSection() : "";
   const setupSection = buildSetupSection();
   const version = runningClaudeVersion();
   const versionSection = buildVersionSection(version);
@@ -869,8 +870,8 @@ async function main(): Promise<void> {
   // Attended sessions only: a headless row or farm child has nobody to top the account up.
   const credits = interactiveSession() && !!sessionId ? openrouterCreditsLine() : null;
 
-  // Appended only when it fires. The other sections are joined unconditionally to stay byte-identical
-  // to session-start.py (scripts/parity.ts compares bytes); a separator emitted for a silent section
+  // Appended only when it fires. The other sections are joined unconditionally because
+  // tests/golden/session-start.json pins the output bytes; a separator emitted for a silent section
   // would be a diff on every clean project.
   const combinedContext =
     (versionSection ? versionSection + "\n" : "") +

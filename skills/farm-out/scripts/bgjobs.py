@@ -73,11 +73,12 @@ def shown(argv):
     return argv
 
 
-def jobs(row, root=None, exclude=()):
+def jobs(row, root=None, exclude=(), contained=False):
     """Live jobs carrying FARM_ROW_ID=row, as [(pid, cmd)], one per job root.
 
     root: the pid whose subtree is the child's own tree. A process outside it escaped; inside it,
     only a snapshot shell (and what runs under it) is a job. None: every row process is a job.
+    contained: a process outside root's tree is never a job (a nested session, see hook()).
     """
     table = procs()
     mine = {p for p, (_, _, r) in table.items() if r == row} - set(exclude)
@@ -93,7 +94,7 @@ def jobs(row, root=None, exclude=()):
             if not snaps or snaps[-1] != p:
                 continue  # not under a snapshot shell, or under one we report instead
         else:
-            if IGNORE.search(table[p][1]):
+            if contained or IGNORE.search(table[p][1]):
                 continue
             parent = table[p][0]
             if parent in mine and parent not in tree:
@@ -112,12 +113,21 @@ def hook():
         payload = {}
     table = procs()
     me = ancestors(table, os.getpid())
-    # The topmost ancestor carrying the row id is where farm.sh started the child; everything the
-    # child runs without escaping lives under it.
     marked = [a for a in me if table[a][2] == row]
     if not marked:
         return
-    live = jobs(row, root=marked[-1], exclude=me)
+    # The session is the process that ran this hook: the nearest ancestor whose command line does not
+    # name this script (a shell Claude Code forked to run the hook still does). farm.sh execs the
+    # child, so a farm child's session is the topmost ancestor carrying the row id, and everything it
+    # runs without escaping lives under it. A `claude -p` started inside the row inherits the id and
+    # sits below that ancestor: only its own tree is its jobs. The outer session's jobs are not, and an
+    # escapee records no session, so the outer session's hook and farm.sh's reap answer for it.
+    script = os.path.basename(__file__)
+    session = next((a for a in me[1:] if script not in table[a][1]), None)
+    if session in marked and session != marked[-1]:
+        live = jobs(row, root=session, exclude=me, contained=True)
+    else:
+        live = jobs(row, root=marked[-1], exclude=me)
     if not live:
         return
     sess = re.sub(r"[^A-Za-z0-9._-]", "", str(payload.get("session_id") or "unknown"))[:96] or "unknown"
