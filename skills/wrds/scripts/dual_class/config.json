@@ -1,9 +1,9 @@
 {
-  "project": "eddyhu-research",
+  "project": "example-project",
   "location": "global",
   "model": "gemini-3.5-flash-lite",
   "thinking_level": null,
-  "gcs_prefix": "gs://eddyhu-research-batch/dual-class",
+  "gcs_prefix": "gs://example-project-batch/dual-class",
   "wrds_clean_root": "/wrds/sec/wrds_clean_filings",
   "edgar_rate_per_s": 6,
   "edgar_rate_ceiling_per_s": 8,
