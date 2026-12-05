@@ -477,9 +477,16 @@ Your Bash tool runs in a throwaway sandbox of this machine: the working tree exa
 
 Never call any model API (no requests to ANTHROPIC_BASE_URL or any /v1/ endpoint, no LLM-calling scripts); do the work yourself."
   fi
+  # The child is told the same request cap the watchdog enforces below, so it can finish in time.
+  local cap="${max_turns:-250}" cap_note=""
+  if [[ "$cap" =~ ^[1-9][0-9]*$ ]]; then
+    cap_note="
+
+This run is stopped after $cap model requests. Write the deliverable before then; if it cannot all fit, write what is done and say exactly what is left."
+  fi
   local prompt_file
   prompt_file=$(mktemp -t farm-out.XXXXXX.prompt)
-  printf '%s' "${prompt}${ANTI_SIM}${CHILD_STANDING}${guard}" > "$prompt_file"
+  printf '%s' "${prompt}${ANTI_SIM}${CHILD_STANDING}${guard}${cap_note}" > "$prompt_file"
   local -a cmd=("$wrapper" -p --output-format stream-json --verbose)
   [ -n "$run_agent" ] && cmd+=(--agent "$run_agent")
   if [ "$sandbox" = true ]; then
@@ -528,6 +535,8 @@ Never call any model API (no requests to ANTHROPIC_BASE_URL or any /v1/ endpoint
   local wd_tokens=$(printf '%s' "$wd_out" | jq -r '.tokensW // 0')
   local wd_turns=$(printf '%s' "$wd_out" | jq -r '.turns // 0')
   local wd_exceeded=$(printf '%s' "$wd_out" | jq -r '.budgetExceeded // false')
+  local wd_usage=$(printf '%s' "$wd_out" | jq -c '.usage // {}' 2>/dev/null)
+  [ -n "$wd_usage" ] || wd_usage='{}'
   
   # Flag only pattern occurrences added during this row (including worktrees created this row).
   local cross_provider=false cp_fail=""
@@ -813,12 +822,12 @@ PY
   result=$(jq -n --arg label "$label" --arg result "$text" --argjson toolCalls "${calls:-0}" \
         --argjson models "${models:-[]}" --argjson exit "$rc" \
         --arg stderr "$stderr_tail" \
-        --argjson tokensW "$wd_tokens" --argjson budgetExceeded "$wd_exceeded" \
+        --argjson tokensW "$wd_tokens" --argjson usage "$wd_usage" --argjson budgetExceeded "$wd_exceeded" \
         --argjson crossProvider "$cross_provider" \
         --argjson orphaned "$orphaned" --arg failure "$failure" \
         --argjson missing "$(printf '%s\n' "${missing[@]:-}" | jq -Rsc 'split("\n") | map(select(length>0))')" \
     '{label:$label, ok: (($missing|length)==0 and $exit==0 and ($budgetExceeded | not) and ($crossProvider | not) and ($orphaned|length)==0 and ($failure|length)==0), exit:$exit,
-      toolCalls:$toolCalls, models:$models, missing:$missing, orphaned:$orphaned, result:$result, tokensW:$tokensW, budgetExceeded:$budgetExceeded, crossProvider:$crossProvider}
+      toolCalls:$toolCalls, models:$models, missing:$missing, orphaned:$orphaned, result:$result, tokensW:$tokensW, usage:$usage, budgetExceeded:$budgetExceeded, crossProvider:$crossProvider}
      + (if ($failure|length) > 0 then {failure:$failure} else {} end)
      + (if $exit != 0 and ($stderr|length) > 0 then {stderr:$stderr} else {} end)')
 
