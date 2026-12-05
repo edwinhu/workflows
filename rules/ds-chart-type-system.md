@@ -8,7 +8,9 @@ applies-to: [ds]
 ## Rule
 
 A chart is part of the document it sits in, not an image pasted from another one. Set the
-typography and palette ONCE, as a registered theme, before any chart is built.
+typography and palette ONCE, as a registered theme, before any chart is built. This rule sets
+dataviz's face parameter: the host document's face replaces dataviz's placeholder sans (serif by
+default), and exhibit labels are Title Case, not dataviz's sentence case.
 
 | Requirement | Why |
 |---|---|

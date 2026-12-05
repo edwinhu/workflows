@@ -24,10 +24,8 @@ View: Color blindness*, Nature Methods 8, 441 (2011), which is why Nature/Scienc
 guidance converges on it. Cite Wong when asked where the default comes from; the eight
 hexes are his figure.
 
-**Sampling a continuous ramp for categories is a misuse, not a shortcut.** Viridis is
-engineered so that *adjacent* values look similar; that is exactly wrong for categories,
-which must look unlike each other. Two viridis samples give you poor separation and, at
-the blue-green end, the weakest contrast under deuteranopia.
+**The method (form, colour job, mark specs) is dataviz's; this table is the palette ds plugs into it.**
+Validate any categorical set you add: `node <dataviz dir>/scripts/validate_palette.js "<hex,…>" --mode light`.
 
 **Reserve exactly one accent for the one thing that must be found** — the defendant, the
 treated unit, the focal firm — and take it from OUTSIDE every scheme on the page. When the
