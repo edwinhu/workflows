@@ -101,6 +101,7 @@ import { dirname, join } from 'node:path'
 
 export type Provider = 'claude' | 'codex' | 'gemini' | 'gemini-vertex'
 export type Kind = 'script' | 'judgement' | 'review' | 'bulk' | 'vision'
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 export interface Candidate {
   provider: Provider
@@ -122,7 +123,7 @@ export interface Table {
   _comment?: string
   asOf: string
   candidates: Record<string, Candidate>
-  kinds: Record<Kind, { pick: string; fallbacks: string[] }>
+  kinds: Record<Kind, { pick: string; fallbacks: string[]; effort?: Effort }>
 }
 
 export interface Row {
@@ -140,6 +141,7 @@ export interface Decision {
   model: string | null
   kind: string | null
   candidate: string | null
+  effort?: Effort
   source: 'explicit' | 'table'
 }
 
@@ -149,6 +151,7 @@ export class RouteRefusal extends Error {
 }
 
 const PROVIDERS: readonly Provider[] = ['claude', 'codex', 'gemini', 'gemini-vertex']
+const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 /** A row naming a model the table does not know goes to the wrapper that runs most rows. */
 const DEFAULT_PROVIDER = 'claude'
 
@@ -204,6 +207,8 @@ function validateTable(t: unknown, p: string): asserts t is Table {
   if (!isObj(tt.kinds) || Object.keys(tt.kinds).length === 0) bad('kinds is missing or empty')
   for (const [kind, k] of Object.entries(tt.kinds as Record<string, any>)) {
     if (!isObj(k) || typeof k.pick !== 'string' || !Array.isArray(k.fallbacks)) bad(`kind ${kind} needs {pick, fallbacks[]}`)
+    if (k.effort !== undefined && !EFFORTS.includes(k.effort))
+      bad(`kind ${kind}: effort must be one of ${EFFORTS.join(', ')}`)
     for (const id of [k.pick, ...k.fallbacks])
       if (typeof id !== 'string' || !own(tt.candidates, id)) bad(`kind ${kind} names unknown candidate ${JSON.stringify(id)}`)
   }
@@ -237,11 +242,13 @@ export function route(row: Row, opts: { table?: Table } = {}): Decision {
 
   if (provider || model) {
     const known = model ? Object.values(table.candidates).find(c => c.model === model) : undefined
+    const effort = kind && own(table.kinds, kind) ? table.kinds[kind as Kind].effort : undefined
     return {
       provider: provider ?? known?.provider ?? DEFAULT_PROVIDER,
       model: model ?? null,
       kind: kind ?? null,
       candidate: null,
+      ...(effort ? { effort } : {}),
       source: 'explicit',
     }
   }
@@ -267,7 +274,14 @@ export function route(row: Row, opts: { table?: Table } = {}): Decision {
     )
 
   const c = table.candidates[pick]
-  return { provider: c.provider, model: c.model, kind, candidate: pick, source: 'table' }
+  return {
+    provider: c.provider,
+    model: c.model,
+    kind,
+    candidate: pick,
+    ...(entry.effort ? { effort: entry.effort } : {}),
+    source: 'table',
+  }
 }
 
 /**
@@ -293,6 +307,7 @@ function providerConstrained(table: Table, kind: Kind, provider: string, label: 
     model: c.model,
     kind,
     candidate: id,
+    ...(entry.effort ? { effort: entry.effort } : {}),
     source: 'table',
   }
 }

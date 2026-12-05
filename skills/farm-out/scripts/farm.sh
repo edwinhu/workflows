@@ -394,7 +394,7 @@ claim() {
 # no network. Edit and Write are denied, the agent runs as a variant with Bash, and the holder dies
 # with the row, taking every write with it. The expect file is still written here, outside.
 run_one() {
-  local label="$1" prompt="$2" agent="$3" model="$4" budget="$5" max_turns="$6" provider="$7" meta="$8" schema="$9" sandbox="${10}"; shift 10
+  local label="$1" prompt="$2" agent="$3" model="$4" budget="$5" max_turns="$6" provider="$7" meta="$8" schema="$9" sandbox="${10}" effort="${11}"; shift 11
   local expects=("$@") log err rc text calls models missing stderr_tail result orphaned failure
   local wrapper="${WRAPPERS[$provider]}"
   log=$(mktemp -t farm-out.XXXXXX.jsonl)
@@ -496,6 +496,7 @@ This run is stopped after $cap model requests. Write the deliverable before then
   # Per-row model override. Absent leaves the wrapper's own default -- which is what every
   # existing caller gets, since no row carried one until now.
   [ -n "$model" ] && cmd+=(--model "$model")
+  [ -n "$effort" ] && cmd+=(--effort "$effort")
   [ -n "$schema" ] && cmd+=(--json-schema "$schema")
   local cp_start_head=""
   if [ "$provider" = "gemini" ] || [ "$provider" = "codex" ]; then
@@ -867,7 +868,7 @@ if [ -n "$TASKS" ]; then
   n=$(jq 'length' "$TASKS")
   # Three passes: validate every row, route every row, THEN run any. A refusal in row 9 must not
   # arrive after rows 0-8 are already spending, and a refused row never falls through to a default.
-  declare -a ROW_W=() ROW_L=() ROW_P=() ROW_A=() ROW_M=() ROW_B=() ROW_S=() ROW_X=() ROW_PROV=() ROW_META=() ROW_ID=()
+  declare -a ROW_W=() ROW_L=() ROW_P=() ROW_A=() ROW_M=() ROW_B=() ROW_S=() ROW_X=() ROW_E=() ROW_PROV=() ROW_META=() ROW_ID=()
   RUN_STAMP=$(date -u +%Y%m%dT%H%M%SZ)
   RUN_RAND=$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n'); RUN_RAND=${RUN_RAND:-$RANDOM}
   # CDPATH empty: a relative --cwd matched through CDPATH makes cd print it, doubling the value.
@@ -945,7 +946,12 @@ if [ -n "$TASKS" ]; then
       command -v bwrap >/dev/null && command -v nsenter >/dev/null \
         || refuse "task $i: \"sandbox\" needs bwrap and nsenter on PATH; refusing to run it unsandboxed"
     fi
-    ROW_L[i]=$l ROW_P[i]=$p ROW_A[i]=$a ROW_M[i]=$m ROW_B[i]=$b ROW_S[i]=$sch ROW_X[i]=$x ROW_W[i]=$ROW_WF
+    ef=$(jq -r ".[$i].effort | if . == null then \"\" elif type == \"string\" then . else \"bad\" end" "$TASKS")
+    case "$ef" in
+      ""|low|medium|high|xhigh|max) ;;
+      *) refuse "task $i: \"effort\" must be one of low, medium, high, xhigh, max" ;;
+    esac
+    ROW_L[i]=$l ROW_P[i]=$p ROW_A[i]=$a ROW_M[i]=$m ROW_B[i]=$b ROW_S[i]=$sch ROW_X[i]=$x ROW_E[i]=$ef ROW_W[i]=$ROW_WF
     # Filesystem-safe and unique: run start, our pid, a random word, the row index.
     ROW_ID[i]="${RUN_STAMP}-$$-${RUN_RAND}-${i}"
   done
@@ -1022,7 +1028,9 @@ for r in json.load(open(sys.argv[1], encoding="utf-8")):
     # would run unsandboxed on the real tree.
     [ "${ROW_X[i]}" != true ] || [ "$prov" = claude ] \
       || { rm -rf -- "$rdir"; refuse "task $i: \"sandbox\" needs provider claude (routed to $prov); refusing to run it unsandboxed"; }
-    ROW_PROV[i]=$prov ROW_M[i]=$mdl
+    eff=$(jq -r '.effort // ""' "$rdir/$i.json")
+    [ -n "${ROW_E[i]}" ] && eff="${ROW_E[i]}"
+    ROW_PROV[i]=$prov ROW_M[i]=$mdl ROW_E[i]=$eff
     read -r sha len <<<"${ROW_HASH[i]}"
     ROW_META[i]=$(jq -c --arg rowId "${ROW_ID[i]}" --arg label "${ROW_L[i]}" --arg sha "$sha" --argjson len "$len" \
       '{rowId: $rowId, label: $label, kind: .kind,
@@ -1077,7 +1085,7 @@ for r in json.load(open(sys.argv[1], encoding="utf-8")):
     printf 'farm: ROW %s %s\n' "${ROW_L[i]}" "${ROW_ID[i]}" >&2
     mapfile -t e < <(jq -r ".[$i].expect // [] | if type==\"array\" then .[] else . end" "$TASKS")
     FARM_ROW_WORKFLOW="${ROW_W[i]}" run_one "${ROW_L[i]}" "${ROW_P[i]}" "${ROW_A[i]}" "${ROW_M[i]}" "${ROW_B[i]}" "${FARM_MAX_TURNS:-250}" \
-      "${ROW_PROV[i]}" "${ROW_META[i]}" "${ROW_S[i]}" "${ROW_X[i]}" "${e[@]:-}" > "$dir/$i.json" &
+      "${ROW_PROV[i]}" "${ROW_META[i]}" "${ROW_S[i]}" "${ROW_X[i]}" "${ROW_E[i]}" "${e[@]:-}" > "$dir/$i.json" &
   done
   wait
   out=$(jq -s '.' "$dir"/*.json); rm -rf "$dir"
@@ -1166,7 +1174,7 @@ After calling Workflow, take the Task ID (<ID>) from its result and wait in the 
   end=\$((SECONDS+540)); until f=\$(echo \"\${TMPDIR:-/tmp}\"/claude-\"\$(id -u)\"/*/*/tasks/<ID>.output); [ -s \"\$f\" ] || [ \"\$SECONDS\" -ge \"\$end\" ]; do sleep 20; done; [ -s \"\$f\" ] && echo \"DONE \$f\" || echo \"RUNNING\"
 Repeat that exact foreground Bash call until it prints DONE (or a <task-notification> arrives). Start no background jobs, do not use Monitor or bare sleep, and never use pkill/pgrep. Never emit a final text message while the workflow is still running.
 
-When it finishes, do not write any file and do not summarize or transcribe the workflow output — the runner extracts it directly. Do not retry with invented arguments. End your turn with one line." "" "" "$BUDGET" "${FARM_MAX_TURNS:-250}" "$PROVIDER" "" "" "" "${EXPECT[@]:-}")
+When it finishes, do not write any file and do not summarize or transcribe the workflow output — the runner extracts it directly. Do not retry with invented arguments. End your turn with one line." "" "" "$BUDGET" "${FARM_MAX_TURNS:-250}" "$PROVIDER" "" "" "" "" "${EXPECT[@]:-}")
   [ -z "$wf_wrapper" ] || rm -f -- "$wf_wrapper"
   # Non-empty is not structured: a child that wrote its summary would pass the artifact
   # check and hand prose to the caller as the workflow's return value.

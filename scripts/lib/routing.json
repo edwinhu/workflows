@@ -136,13 +136,15 @@
       "pick": "sonnet",
       "fallbacks": [
         "haiku"
-      ]
+      ],
+      "effort": "low"
     },
     "judgement": {
       "pick": "opus",
       "fallbacks": [
         "sonnet"
-      ]
+      ],
+      "effort": "high"
     },
     "review": {
       "pick": "sonnet",
@@ -150,7 +152,8 @@
         "opus",
         "sol",
         "neon"
-      ]
+      ],
+      "effort": "high"
     },
     "bulk": {
       "pick": "flash38",
@@ -158,13 +161,15 @@
         "hydrogen",
         "haiku",
         "sonnet"
-      ]
+      ],
+      "effort": "low"
     },
     "vision": {
       "pick": "hydrogen",
       "fallbacks": [
         "flash38"
-      ]
+      ],
+      "effort": "medium"
     }
   }
 }
