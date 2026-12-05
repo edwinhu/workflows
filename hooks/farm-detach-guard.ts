@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * PreToolUse (Bash) BLOCKING GATE: a backgrounded `farm.sh --tasks` without `--detach`. The rule is in
+ * PreToolUse (Bash) BLOCKING GATE: a backgrounded `farm.sh --tasks` with `--detach`. The rule is in
  * guards/farm-detach.ts, shared with the plugin's mod; this file is the settings-hook entry point,
  * kept so tests/mod-guards-parity.test.ts can hold the two equal.
  */

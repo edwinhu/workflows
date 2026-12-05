@@ -116,6 +116,8 @@ export type Run = {
   claims: string[]
   /** Epoch seconds from the START line's t=, absent on lines written before it existed. */
   t?: number
+  /** Harness-owned run (START carried attended=1): the harness's own exit notice reports it. */
+  attended?: boolean
   /** The event file's mtime (ms), set by its reader; grind measures its wake horizon from it, and a finished work-loop's end is it. */
   fileMtimeMs?: number
   done?: { status: string; detail: string }
@@ -178,6 +180,7 @@ export function parseEvents(text: string, file: string, pid: number, sid: string
       runs.push({
         id: `${sid}:${pid}:${n++}:${label}${t ? ':' + t : ''}`,
         file, pid, prefix, label, cwd: f.cwd ?? '', out: f.out ?? f.journal ?? '', claims: [], t,
+        ...(f.attended === '1' ? { attended: true } : {}),
       })
     } else if (verb === 'CLAIM') {
       const r = runs.find(x => x.label === label && !x.done)
@@ -333,6 +336,12 @@ export function classify(runs: Run[], facts: Facts): View[] {
     if (newer) v.state = 'superseded'
   }
   return views
+}
+
+/** True when the harness reports this run's exit itself (an attended farm row), so the watcher skips
+ *  its DONE/GONE wake and early-stop does not count it as a watcher wake. */
+export function harnessReported(v: View): boolean {
+  return v.kind === 'farm' && v.attended === true
 }
 
 /** Which views wake the session. Nested farm rows report through their work run; superseded work runs

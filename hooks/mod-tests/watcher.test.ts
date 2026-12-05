@@ -690,4 +690,29 @@ test('afk heartbeat: non-scheduled (user-typed) stamped prompt in the past passe
   expect(seen.submits).toEqual([text])
 })
 
+test('attended=1 farm runs (DONE and GONE) submit nothing, while an unattended DONE in the same tree wakes once', async ($, on) => {
+  const tree: Tree = {
+    [`${dir(SID)}/901.ndjson`]:
+      `farm: START att-done cwd=/w out= expect=1 t=${T0 + 600} attended=1\n` +
+      `farm: CLAIM att-done path=/w/att-done.md \n` +
+      `farm: DONE att-done ok toolCalls=4 W=10\n`,
+    [`${dir(SID)}/902.ndjson`]:
+      `farm: START att-gone cwd=/w out= expect=1 t=${T0 + 60} attended=1\n` +
+      `farm: CLAIM att-gone path=/w/att-gone.md \n`,
+    [`${dir(SID)}/903.ndjson`]:
+      `farm: START unatt-done cwd=/w out= expect=1 t=${T0 + 600}\n` +
+      `farm: CLAIM unatt-done path=/w/unatt-done.md \n` +
+      `farm: DONE unatt-done ok toolCalls=4 W=10\n`,
+    '/w/att-done.md': '# attended done',
+    '/w/unatt-done.md': '# unattended done',
+  }
+  const { seen, clock, store } = world(on, tree, { alive: [] })
+  await start($)
+  await clock.settle()
+  await clock.advance(15_000)
+  await clock.advance(15_000)
+  expect(seen.submits).toEqual(['farm unatt-done: ok, 33m · report /w/unatt-done.md'])
+  expect([...store.keys()].filter(k => k.startsWith('notified:'))).toHaveLength(1)
+})
+
 

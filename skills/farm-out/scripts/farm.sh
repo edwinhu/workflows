@@ -279,6 +279,7 @@ enc() {
 EVENT_DIR="${TMPDIR:-/tmp}/farm-events${CLAUDE_CODE_SESSION_ID:+/$CLAUDE_CODE_SESSION_ID}"
 mkdir -p "$EVENT_DIR" 2>/dev/null || true
 EVENTS="$EVENT_DIR/$$.ndjson"
+ATTENDED=0
 
 # Per-run budget cap and estimation (FARM_SESSION_BUDGET is a deprecated alias)
 FARM_RUN_BUDGET=${FARM_RUN_BUDGET:-${FARM_SESSION_BUDGET:-20000000}}
@@ -457,9 +458,10 @@ Your Bash tool runs in a throwaway sandbox of this machine: the working tree exa
     fi
   fi
 
-  local t0
+  local t0 att=""
   t0=$(date +%s)
-  emit "START $(enc "$label") cwd=$(enc "$CWD") out=$(enc "${OUT:-}") expect=${#real_expects[@]} t=$t0"
+  [ "${ATTENDED:-0}" = 1 ] && [ -n "$TASKS" ] && att=" attended=1"
+  emit "START $(enc "$label") cwd=$(enc "$CWD") out=$(enc "${OUT:-}") expect=${#real_expects[@]} t=$t0$att"
   for _e in "${real_expects[@]:-}"; do [ -n "$_e" ] && claim "$label" "$_e"; done
   [ -n "${OUT:-}" ] && claim "$label" "$OUT"
 
@@ -1021,11 +1023,12 @@ for r in json.load(open(sys.argv[1], encoding="utf-8")):
   done
   rm -rf -- "$rdir"
 
-  # --detach: hand the run to a relaunch of ourselves and return, so the watcher's wake on its DONE is
-  # the run's ONE wake (a run_in_background caller is woken by the harness as well). Decided here, after
-  # every refusal, so a refused run still fails in front of its caller; the relaunch re-validates and
-  # re-routes, both cheap. It keeps CLAUDE_CODE_SESSION_ID and TMPDIR, so its events land where the
-  # watcher reads, and the caller's own FARM_OUT_CHILD, so it runs exactly as a foreground call would.
+  # --detach: fallback for a run that must outlive the session — hand it to a relaunch and return so
+  # the watcher's wake on DONE is its one wake (run_in_background is the main-thread transport, where
+  # the harness owns the run and is its one wake via attended=1). Decided here, after every refusal, so
+  # a refused run still fails in front of its caller; the relaunch re-validates and re-routes, both
+  # cheap. It keeps CLAUDE_CODE_SESSION_ID and TMPDIR, so its events land where the watcher reads, and
+  # the caller's own FARM_OUT_CHILD, so it runs exactly as a foreground call would.
   if [ "$DETACH" = 1 ]; then
     alive=0
     bash "$PLUGIN_ROOT/skills/work/scripts/farm-alive.sh" --watcher || alive=$?
@@ -1043,6 +1046,18 @@ for r in json.load(open(sys.argv[1], encoding="utf-8")):
       *) why="this session's watcher is not ticking (no fresh farm-events beacon), so only this command's own end reports the run" ;;
     esac
     printf 'farm: --detach ignored: %s; running in the foreground\n' "$why" >&2
+  fi
+
+  # Harness-owned --tasks runs write stdout to a Claude Code task output file (or pipe through a
+  # parent shell that does). Mark their START line attended=1 so the watcher skips DONE/GONE and the
+  # harness exit notice is the run's one wake; any /proc read error fails closed to unattended.
+  fd1=$(readlink "/proc/$$/fd/1" 2>/dev/null || true)
+  if [[ "$fd1" == pipe:\[*\] ]] && [[ "${PPID:-}" =~ ^[0-9]+$ ]]; then
+    fd1=$(readlink "/proc/$PPID/fd/1" 2>/dev/null || true)
+  fi
+  attended_re='/claude-[0-9]+/[^/]+/[^/]+/tasks/[^/]+\.output$'
+  if [[ "$fd1" == /* && "$fd1" != *$'\n'* && "$fd1" =~ $attended_re ]]; then
+    ATTENDED=1
   fi
 
   # Fan out. Each task writes its object to its own file so parallel writers

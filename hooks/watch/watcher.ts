@@ -1,7 +1,9 @@
 // The watcher mod, registered from hooks/watch/watcher.ts: the farm-out runs and work rounds THIS session launched, read from files only.
 //
-//   wake          $.prompt.submit ONCE per run that reaches DONE or GONE, remembered in $.store; a finished
-//                 run's wake names its report path and, for a work loop, its verdict; never the report text
+//   wake          $.prompt.submit ONCE per run that reaches DONE or GONE, remembered in $.store (skipped
+//                 for harnessReported attended farm runs, whose exit notice wakes the session itself;
+//                 WAIT alerts are unchanged); a finished run's wake names its report path and, for a
+//                 work loop, its verdict; never the report text
 //   spawn         a spawned session's report (scripts/spawn-report.sh) wakes once, naming the summary
 //                 and report path; outcome() reads nothing for it, so the report text is never pasted
 //   /farm         a table of this session's runs, printed at once, no turn
@@ -17,7 +19,7 @@
 // waking itself about its own runs would loop.
 import type { EngineInterface, On } from 'claude-code'
 import {
-  BEACON, beaconFresh, dirname, holdLive, parseAfkHeartbeat, parseHeartbeat, pastHorizon, quietHeartbeatRun, table, TICK_MS, wakeable, wakeText, waitText, type Outcome, type View,
+  BEACON, beaconFresh, dirname, harnessReported, holdLive, parseAfkHeartbeat, parseHeartbeat, pastHorizon, quietHeartbeatRun, table, TICK_MS, wakeable, wakeText, waitText, type Outcome, type View,
 } from './runs.ts'
 import { buildViews, psArgv, psPids, type Caches, type SnapshotIO } from './snapshot.ts'
 import { setForecastCache } from '../jev/forecast-mod.ts'
@@ -89,7 +91,7 @@ async function wake($: EngineInterface, views: View[], nowMs: number) {
       }
       continue
     }
-    if (v.state === 'running' || v.state === 'superseded' || woke.has(v.id)) continue
+    if (v.state === 'running' || v.state === 'superseded' || harnessReported(v) || woke.has(v.id)) continue
     woke.add(v.id)
     const key = `notified:${v.id}`
     if (await $.store.get(key)) continue
