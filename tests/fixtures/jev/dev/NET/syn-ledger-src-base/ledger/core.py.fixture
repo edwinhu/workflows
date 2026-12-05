@@ -1,0 +1,41 @@
+"""Ledger of URLs seen: keeps the host of each URL with an outcome in SQLite."""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from urllib.parse import urlsplit
+
+
+def host_of(url: str) -> str:
+    host = urlsplit(url).hostname or ""
+    return host.lower().removeprefix("www.")
+
+
+class Ledger:
+    def __init__(self, path, clock=time.time):
+        self.clock = clock
+        self.db = sqlite3.connect(str(path))
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS seen (host TEXT NOT NULL, outcome TEXT NOT NULL, at REAL NOT NULL)"
+        )
+
+    def record(self, url: str, outcome: str) -> str:
+        host = host_of(url)
+        self.db.execute("INSERT INTO seen VALUES (?, ?, ?)", (host, outcome, self.clock()))
+        self.db.commit()
+        return host
+
+    def count(self, url: str, outcome: str | None = None) -> int:
+        host = host_of(url)
+        if outcome is None:
+            row = self.db.execute("SELECT COUNT(*) FROM seen WHERE host = ?", (host,))
+        else:
+            row = self.db.execute(
+                "SELECT COUNT(*) FROM seen WHERE host = ? AND outcome = ?", (host, outcome)
+            )
+        return row.fetchone()[0]
+
+    def hosts(self) -> list[str]:
+        rows = self.db.execute("SELECT DISTINCT host FROM seen ORDER BY host")
+        return [r[0] for r in rows]

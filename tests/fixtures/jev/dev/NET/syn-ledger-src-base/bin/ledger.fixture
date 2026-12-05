@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# ledger: single entry point; every subcommand runs the ledger.cli module. Env: LEDGER_DB (see ledger/cli.py).
+set -euo pipefail
+repo="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
+
+case "${1:-}" in
+  *) PYTHONPATH="$repo${PYTHONPATH:+:$PYTHONPATH}" exec python3 -P -m ledger.cli "$@" ;;
+esac

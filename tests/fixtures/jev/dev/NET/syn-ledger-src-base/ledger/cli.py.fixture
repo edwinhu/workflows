@@ -1,0 +1,34 @@
+"""Command line for the ledger: record a URL's outcome, count how often a host was seen."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+from ledger.core import Ledger, host_of
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="ledger")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    rec = sub.add_parser("record")
+    rec.add_argument("url")
+    rec.add_argument("outcome", choices=["ok", "failed"])
+    chk = sub.add_parser("check")
+    chk.add_argument("url")
+    sub.add_parser("list")
+    args = ap.parse_args(argv)
+    ledger = Ledger(os.environ["LEDGER_DB"])
+    if args.cmd == "record":
+        print(ledger.record(args.url, args.outcome))
+    elif args.cmd == "check":
+        print(json.dumps({"host": host_of(args.url), "seen": ledger.count(args.url)}))
+    else:
+        print(json.dumps([{"domain": h} for h in ledger.hosts()]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

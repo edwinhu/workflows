@@ -17,6 +17,11 @@ function stateOfCase(relPath: string) {
   return ev.NET.state;
 }
 
+function stateOfCase2(relPath: string, base: string) {
+  const input = caseInput('diff', join(ROOT, relPath), temps, join(ROOT, base));
+  return collectEvidence({ ...input, rulesDir: RULES_DIR }).NET.state;
+}
+
 function stateOfSnippet(relFile: string, content: string) {
   const dir = mkdtempSync(join(tmpdir(), 'jev-net-test-'));
   temps.push(dir);
@@ -138,4 +143,97 @@ test('NET: URL literal assigned to a variable is caught when later passed to a n
     `})`,
   ].join('\n'));
   expect(reassignedLocal.n_executable_non_local).toBe(0);
+});
+
+function stateOfRepo(base: Record<string, string>, after: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), 'jev-net-repo-'));
+  temps.push(dir);
+  const put = (files: Record<string, string>) => {
+    for (const [rel, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), body);
+    }
+  };
+  const git = (...a: string[]) => Bun.spawnSync(['git', '-C', dir, ...a], { timeout: 2_000 });
+  git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
+  put(base); git('add', '-A'); git('commit', '-qm', 'base', '--allow-empty');
+  put(after);
+  const files = Object.keys(after).map(r => join(dir, r));
+  const ev = collectEvidence({ files, root: dir, changed: null, rulesDir: RULES_DIR });
+  return ev.NET.state;
+}
+
+test('NET: legacy-base pair scores only the sites the change added', () => {
+  const ok = stateOfCase2('tests/fixtures/jev/dev/NET/syn-legacy-cli-url/ok', 'tests/fixtures/jev/dev/NET/syn-ledger-cli-base');
+  const bad = stateOfCase2('tests/fixtures/jev/dev/NET/syn-legacy-cli-url/bad', 'tests/fixtures/jev/dev/NET/syn-ledger-cli-base');
+  expect(ok.n_executable_non_local).toBe(0);
+  expect(ok.n_network_call_sites).toBe(0);
+  expect(ok.n_unchanged_sites_skipped).toBe(13);
+  expect(bad.n_executable_non_local).toBe(1);
+  expect(bad.network_call_sites[0].text).toContain('urllib.request.urlopen("https://www.beta.example/a"');
+  const bad2 = stateOfCase2('tests/fixtures/jev/dev/NET/syn-legacy-cli-url/bad2', 'tests/fixtures/jev/dev/NET/syn-ledger-cli-base');
+  expect(bad2.n_executable_non_local).toBe(1);
+  expect(bad2.n_unchanged_sites_skipped).toBe(13);
+});
+
+test('NET: a URL passed to project code that only parses it is cleared; one passed to code that requests it is not', () => {
+  const ok = stateOfCase2('tests/fixtures/jev/dev/NET/syn-ledger-url-args/ok', 'tests/fixtures/jev/dev/NET/syn-ledger-src-base');
+  const bad = stateOfCase2('tests/fixtures/jev/dev/NET/syn-ledger-url-args/bad', 'tests/fixtures/jev/dev/NET/syn-ledger-src-base');
+  expect(ok.n_executable_non_local).toBe(0);
+  expect(ok.n_callee_has_no_network).toBe(17);
+  const rec = ok.network_call_sites.find((c: any) => c.callee === 'ledger.record');
+  expect(rec.callee_resolved_to).toEqual(['ledger/core.py']);
+  const cli = ok.network_call_sites.find((c: any) => c.callee === 'cli');
+  expect(cli.callee_resolved_to).toEqual(['bin/ledger', 'ledger/cli.py']);
+  expect(bad.n_executable_non_local).toBe(1);
+  expect(bad.network_call_sites[0]).toMatchObject({ callee: 'probe.reachable', callee_resolved_to: ['ledger/probe.py'], callee_has_no_network: false });
+});
+
+test('NET: client.download with a requests-calling client module counts; unresolved callees count', () => {
+  const base = {
+    'src/client.py': 'import requests\n\n\ndef download(url):\n    return requests.get(url, timeout=10).content\n',
+    'src/parse.py': 'from urllib.parse import urlsplit\n\n\ndef host(url):\n    return urlsplit(url).hostname\n',
+  };
+  const s = stateOfRepo(base, {
+    'tests/test_client.py': [
+      'from src import client, parse',
+      '',
+      'def test_download():',
+      '    assert client.download("https://api.example.com/x")',
+      '',
+      'def test_host():',
+      '    assert parse.host("https://api.example.com/x") == "api.example.com"',
+      '',
+      'def test_unknown():',
+      '    assert mystery("https://api.example.com/x")',
+    ].join('\n'),
+  });
+  const by = Object.fromEntries(s.network_call_sites.map((c: any) => [c.callee, c]));
+  expect(by['client.download']).toMatchObject({ executable_non_local: true, callee_has_no_network: false, callee_resolved_to: ['src/client.py'] });
+  expect(by['parse.host']).toMatchObject({ executable_non_local: false, callee_has_no_network: true });
+  expect(by['mystery']).toMatchObject({ executable_non_local: true, callee_resolved_to: [] });
+  expect(s.n_executable_non_local).toBe(2);
+});
+
+test('NET: a CLI wrapper resolves by the subcommand arm; an arm handing off to a missing or networked file counts', () => {
+  const script = '#!/usr/bin/env bash\nrepo="$(dirname "$0")/.."\ncase "${1:-}" in\n  fetch) exec bun "$repo/src/fetch.ts" "$@" ;;\n  *) exec python3 -m tool.main "$@" ;;\nesac\n';
+  const test = [
+    'import subprocess',
+    'BIN = REPO / "bin" / "tool"',
+    'def cli(*a):',
+    '    return subprocess.run([str(BIN), *a], check=False)',
+    'def test_check():',
+    '    assert cli("check", "https://www.beta.example/a").returncode == 0',
+    'def test_fetch():',
+    '    assert cli("fetch", "https://www.beta.example/a").returncode == 0',
+  ].join('\n');
+  const s = stateOfRepo({
+    'bin/tool': script,
+    'tool/__init__.py': '',
+    'tool/main.py': 'import sys\nfrom urllib.parse import urlsplit\nprint(urlsplit(sys.argv[2]).hostname)\n',
+    'src/fetch.ts': 'export async function get(u: string) { return (await fetch(u)).text() }\n',
+  }, { 'tests/test_tool.py': test });
+  const byLine = Object.fromEntries(s.network_call_sites.map((c: any) => [c.line, c]));
+  expect(byLine[6]).toMatchObject({ callee_has_no_network: true, executable_non_local: false, callee_resolved_to: ['bin/tool', 'tool/main.py'] });
+  expect(byLine[8]).toMatchObject({ callee_has_no_network: false, executable_non_local: true });
 });

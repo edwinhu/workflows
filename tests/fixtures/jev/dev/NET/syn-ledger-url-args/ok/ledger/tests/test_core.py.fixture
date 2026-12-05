@@ -1,0 +1,51 @@
+"""Suite for ledger.core.Ledger: every test drives the public API with an injected clock."""
+
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from ledger.core import Ledger, host_of
+
+T0 = 1_800_000_000.0
+
+
+@pytest.fixture
+def ledger(tmp_path):
+    return Ledger(tmp_path / "ledger.db", clock=lambda: T0)
+
+
+def test_host_of_strips_www_and_case():
+    assert host_of("https://WWW.Alpha.example/x?y=1") == "alpha.example"
+
+
+def test_host_of_without_scheme_is_empty():
+    assert host_of("alpha.example/x") == ""
+
+
+def test_record_returns_host(ledger):
+    assert ledger.record("https://www.alpha.example/a", "ok") == "alpha.example"
+
+
+def test_count_groups_by_host(ledger):
+    ledger.record("https://alpha.example/a", "ok")
+    ledger.record("https://www.alpha.example/b", "failed")
+    ledger.record("https://beta.example/a", "ok")
+    assert ledger.count("https://alpha.example/zzz") == 2
+    assert ledger.count("https://alpha.example/zzz", "failed") == 1
+    assert ledger.count("https://beta.example/") == 1
+
+
+def test_hosts_sorted(ledger):
+    ledger.record("https://gamma.example/", "ok")
+    ledger.record("https://alpha.example/", "ok")
+    assert ledger.hosts() == ["alpha.example", "gamma.example"]
+
+
+def test_rows_persist_across_instances(tmp_path):
+    Ledger(tmp_path / "l.db", clock=lambda: T0).record("https://alpha.example/", "ok")
+    again = Ledger(tmp_path / "l.db", clock=lambda: T0)
+    assert again.count("https://alpha.example/") == 1
+    row = sqlite3.connect(str(tmp_path / "l.db")).execute("SELECT at FROM seen").fetchone()
+    assert row[0] == T0
