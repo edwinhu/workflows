@@ -12,7 +12,7 @@
     1.25
    ],
    "available": true,
-   "asOf": "2026-11-04",
+   "asOf": "2026-12-04",
    "source": "https://platform.claude.com/docs/en/build-with-claude/batch-processing.md"
   },
   "claude-sonnet-5-5": {
@@ -21,7 +21,7 @@
    "in": 1.0,
    "out": 5.0,
    "available": true,
-   "asOf": "2026-11-04",
+   "asOf": "2026-12-04",
    "source": "https://platform.claude.com/docs/en/build-with-claude/batch-processing.md"
   },
   "claude-opus-5-5": {
@@ -30,7 +30,7 @@
    "in": 2.0,
    "out": 10.0,
    "available": true,
-   "asOf": "2026-11-04",
+   "asOf": "2026-12-04",
    "source": "https://platform.claude.com/docs/en/build-with-claude/batch-processing.md"
   },
   "claude-fable-5-1": {
@@ -39,7 +39,7 @@
    "in": 5.0,
    "out": 25.0,
    "available": true,
-   "asOf": "2026-11-04",
+   "asOf": "2026-12-04",
    "source": "https://platform.claude.com/docs/en/build-with-claude/batch-processing.md"
   },
   "gpt-6-luna": {
@@ -53,7 +53,7 @@
     0.375
    ],
    "available": true,
-   "asOf": "2026-11-04",
+   "asOf": "2026-12-04",
    "source": "https://developers.openai.com/api/docs/pricing.md"
   },
   "gpt-6.1-terra": {
@@ -67,10 +67,10 @@
     3.75
    ],
    "available": true,
-   "asOf": "2026-11-04",
+   "asOf": "2026-12-04",
    "source": "https://developers.openai.com/api/docs/pricing.md"
   },
-  "gpt-6.1-sol": {
+  "gpt-6.2-sol": {
    "provider": "openai",
    "tier": "top",
    "in": 1.0,
@@ -81,21 +81,21 @@
     7.5
    ],
    "available": true,
-   "asOf": "2026-11-04",
+   "asOf": "2026-12-04",
    "source": "https://developers.openai.com/api/docs/pricing.md"
   },
-  "gpt-6-astra": {
+  "gpt-6.2-astra": {
    "provider": "openai",
    "tier": "frontier",
-   "in": 5.0,
-   "out": 25.0,
+   "in": 4.0,
+   "out": 20.0,
    "long_over": 272000,
    "long": [
-    10.0,
-    37.5
+    8.0,
+    30.0
    ],
    "available": true,
-   "asOf": "2026-11-04",
+   "asOf": "2026-12-04",
    "source": "https://developers.openai.com/api/docs/pricing.md"
   },
   "gemini-3.5-flash-lite": {
@@ -104,7 +104,7 @@
    "in": 0.15,
    "out": 1.25,
    "available": true,
-   "asOf": "2026-11-04",
+   "asOf": "2026-12-04",
    "source": "https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing"
   },
   "gemini-3.8-flash": {
@@ -113,7 +113,7 @@
    "in": 0.375,
    "out": 1.875,
    "available": true,
-   "asOf": "2026-11-04",
+   "asOf": "2026-12-04",
    "source": "https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing"
   }
  }

@@ -62,6 +62,10 @@ time; the snapshot is in [batch API reference](references/batch-api.md).
 - **Web search works in Batch:** `tools=[{"type":"web_search"}]` in a `/v1/responses` row searched and
   returned `url_citation` annotations (verified live 2026-11-05, $10/1k searches); the router offers OpenAI
   for `--needs web-search`.
+- **GPT-6.2 shared prompt:** put it in a leading `developer` message in `input`, not `instructions` (which is
+  billed uncached after `input`) — [cost levers](references/batch-api.md#cost-levers-checked-2026-12-04).
+- **Forced function-call rows count as answered:** `results` accepts a `function_call` item with arguments
+  in place of `output_text`.
 - **Turnaround is variable, and every job waits twice** (pilot, then full batch): 2026-11-05 saw a 1-row
   batch take ~4.8 h and, later, an 8-row pilot and a 79-row gpt-6.1-terra batch take ~40 min each; Claude's
   finished in 2.5 min. Budget hours, not minutes; under ~100 rows, sync calls at 2x price or a Claude batch

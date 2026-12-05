@@ -31,14 +31,36 @@ Checked 2026-11-04. Sources:
 One line per successful request in `output_file_id`; failed requests in `error_file_id`. Lines are not in
 input order: match on `custom_id`.
 
-## Batch prices (USD per MTok, short context ≤272K input tokens)
+## Batch prices (USD per MTok; source https://developers.openai.com/api/docs/pricing.md, "Batch pricing data", 2026-12-04)
 
-| Model id | Input | Output | Long-context input / output |
-|---|---|---|---|
-| `gpt-6-luna` | $0.05 | $0.25 | $0.10 / $0.375 |
-| `gpt-6.1-terra` | $0.50 | $2.50 | $1.00 / $3.75 |
-| `gpt-6.1-sol` | $1.00 | $5.00 | $2.00 / $7.50 |
-| `gpt-6-astra` | $5.00 | $25.00 | $10.00 / $37.50 |
+Long context = more than 272K input tokens: input and cache rates x2, output x1.5, for the WHOLE request.
+
+| Model id | Input | Cached input | Output | Long-context input / cached / output |
+|---|---|---|---|---|
+| `gpt-6-luna` | $0.05 | $0.005 | $0.25 | $0.10 / $0.01 / $0.375 |
+| `gpt-6.1-terra` | $0.50 | $0.025 | $2.50 | $1.00 / $0.05 / $3.75 |
+| `gpt-6.1-sol` | $1.00 | $0.05 | $5.00 | $2.00 / $0.10 / $7.50 |
+| `gpt-6.2-sol` | $1.00 | $0.05 | $5.00 | $2.00 / $0.10 / $7.50 |
+| `gpt-6-astra` | $5.00 | $0.50 | $25.00 | $10.00 / $1.00 / $37.50 |
+| `gpt-6.2-astra` | $4.00 | $0.20 | $20.00 | $8.00 / $0.40 / $30.00 |
+
+## Cost levers (checked 2026-12-04)
+
+- Batch's 50% is the largest discount. Flex is unavailable on GPT-6.2 Astra/Sol and being retired
+  (https://developers.openai.com/api/docs/guides/flex-processing.md). Background `2h`/`8h` completion
+  windows are 30%/40% off Standard, i.e. worse than Batch, and share Batch's queued-token limit
+  (https://developers.openai.com/api/docs/guides/background.md).
+- On GPT-6.2 models top-level `instructions` are appended AFTER `input` and billed uncached on every
+  request; put a shared prompt in a `developer` message at the start of `input` to make it cacheable
+  (https://developers.openai.com/api/docs/guides/prompt-caching.md). Minimum cacheable prefix 1,024 tokens.
+  Cached reads are 0.05x input on 6.2 Astra/Sol, 6.1 Sol, 6.1 Terra; 30m write 1.25x, 12h write 2.5x
+  (`prompt_cache_options.ttl`).
+- Observed 2026-12-04: a 16-row gpt-6.2-sol batch pilot with the shared prompt as a developer message got 0
+  cached tokens. Batch caching is best-effort; estimate without it.
+- Observed: forced function calling works in Batch: `tools=[{"type":"function","name":...,"parameters":...}]`,
+  `tool_choice={"type":"function","name":...}`. The answer is the `function_call` item's `arguments` JSON;
+  there is no output_text.
+- Observed: ~4.75 chars per token on English legal agreement text with gpt-6.2-sol.
 
 ## ChatGPT Pro API credits
 

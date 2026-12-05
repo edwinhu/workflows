@@ -154,6 +154,15 @@ def cmd_verify(a) -> int:
     print(f"verify: ONE synchronous request at standard (2x batch) price, {c.billing()}"
           + ("" if m else f"; model {row['body']['model']} not in the price table"))
     resp = c.call("POST", row["url"], row["body"])
+    u = resp.get("usage") or {}
+    n_in, n_out = u.get("input_tokens") or 0, u.get("output_tokens") or 0
+    cached = (u.get("input_tokens_details") or {}).get("cached_tokens") or 0
+    reasoning = (u.get("output_tokens_details") or {}).get("reasoning_tokens") or 0
+    cost = ""
+    if m:  # standard = 2x batch; uncached input at full rate, cached at 0.05x, no long-context tier applied
+        cost = f", est. standard cost ${2 * ((n_in - cached) * m['in'] + cached * m['in'] * 0.05 + n_out * m['out']) / 1e6:.6f}"
+    print(f"usage: status={resp.get('status')} input_tokens={n_in} cached_tokens={cached} "
+          f"output_tokens={n_out} reasoning_tokens={reasoning}{cost}")
     print(json.dumps({"account": c.acct.name, "custom_id": row["custom_id"], "response": resp}, indent=2)[:4000])
     return 0
 
@@ -226,7 +235,9 @@ def _incomplete_reason(body: dict) -> dict | None:
         return {"status": status, "reason": body.get("incomplete_details")}
     has_text = any(blk.get("type") == "output_text" and blk.get("text")
                    for item in body.get("output") or [] for blk in item.get("content") or [])
-    if not has_text:
+    has_call = any(item.get("type") == "function_call" and item.get("arguments")
+                   for item in body.get("output") or [])
+    if not (has_text or has_call):
         return {"status": status, "reason": "no output_text content"}
     return None
 
