@@ -91,3 +91,77 @@ test('4. workflow-check --rules-only form for ds is interpolated verbatim follow
   expect(implPrompt).toBeDefined()
   expect(implPrompt).toContain(`${DS_RULES_ONLY_CHECKS.cmd} --files`)
 })
+
+test('5. implement:T1 prompt without ruleChecks is byte-identical to with ruleChecks minus the single self-check line', async () => {
+  const without = await run(
+    {
+      ...baseArgs,
+      tasks: [task()],
+      lens: { preset: 'dev' },
+    },
+    replies(),
+  )
+  const withChecks = await run(
+    {
+      ...baseArgs,
+      tasks: [task()],
+      lens: { preset: 'dev' },
+      ruleChecks: EXPLICIT_RULE_CHECKS,
+    },
+    replies(),
+  )
+
+  const withoutPrompt = without.prompts.get('implement:T1')
+  const withPrompt = withChecks.prompts.get('implement:T1')
+  expect(withoutPrompt).toBeDefined()
+  expect(withPrompt).toBeDefined()
+
+  const marker = `${EXPLICIT_RULE_CHECKS.cmd} --files`
+  const withLines = withPrompt!.split('\n')
+  const stripped = withLines.filter((line: string) => !line.includes(marker))
+  expect(withLines.length - stripped.length).toBe(1)
+  expect(stripped.join('\n')).toBe(withoutPrompt!)
+})
+
+test('6. every implementer receives ruleChecks cmd + " --files" when multiple independent tasks run', async () => {
+  const { prompts } = await run(
+    {
+      ...baseArgs,
+      tasks: [task({ id: 'T1', name: 'first' }), task({ id: 'T2', name: 'second' })],
+      lens: { preset: 'dev' },
+      ruleChecks: EXPLICIT_RULE_CHECKS,
+    },
+    replies(),
+  )
+
+  const impl1 = prompts.get('implement:T1')
+  const impl2 = prompts.get('implement:T2')
+  expect(impl1).toBeDefined()
+  expect(impl2).toBeDefined()
+  expect(impl1).toContain(`${EXPLICIT_RULE_CHECKS.cmd} --files`)
+  expect(impl2).toContain(`${EXPLICIT_RULE_CHECKS.cmd} --files`)
+})
+
+test('7. rules leg still gates the round on a VIOLATED verdict at p >= blockAt even with implementer self-check enabled', async () => {
+  const stdout = JSON.stringify({
+    verdicts: [{ rule: 'R-SELFCHECK', p: 0.94, verdict: 'VIOLATED', spans: ['src/foo.ts:10'] }],
+    unavailable: [],
+  })
+  const { result, scripted } = await run(
+    {
+      ...baseArgs,
+      tasks: [task()],
+      lens: { preset: 'dev' },
+      ruleChecks: { ...EXPLICIT_RULE_CHECKS, blockAt: 0.85 },
+    },
+    replies({
+      rules: {
+        [EXPLICIT_RULE_CHECKS.name]: { name: EXPLICIT_RULE_CHECKS.name, exitCode: 2, stdout },
+      },
+    }),
+  )
+
+  expect(scripted).toContain(`rules:${EXPLICIT_RULE_CHECKS.name}`)
+  expect(result.rulesThatFailed).toEqual(['R-SELFCHECK'])
+  expect(result.overallPass).toBe(false)
+})
