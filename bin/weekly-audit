@@ -1,0 +1,687 @@
+#!/usr/bin/env bash
+# weekly-audit — read-only weekly plugin health audit.
+# Runs prompt-audit, harness-audit, and (unless --skip-eval) plugin eval.
+# Writes a markdown report under $HOME/.local/state/workflows/weekly-review/<YYYY-MM-DD>-audit.md.
+#
+# Exit codes:
+#   0 — all run pieces clean (0 findings)
+#   1 — all run pieces succeeded, at least 1 finding
+#   2 — one or more pieces could not run (or invalid CLI arguments)
+set -euo pipefail
+
+usage() {
+  printf 'Usage: %s [--skip-eval]\n' "$(basename "$0")" >&2
+}
+
+SKIP_EVAL=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --skip-eval)
+      SKIP_EVAL=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      printf 'weekly-audit: unknown option: %s\n' "$1" >&2
+      usage
+      exit 2
+      ;;
+  esac
+done
+
+REPO=${WEEKLY_AUDIT_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+CLAUDE_BIN=${WEEKLY_AUDIT_CLAUDE:-claude}
+REPORT_DIR=${WEEKLY_AUDIT_STATE:-$HOME/.local/state/workflows/weekly-review}
+SNAP_ROOT=${WEEKLY_AUDIT_SNAP:-/var/tmp/wf-health}
+MODEL=${WEEKLY_AUDIT_MODEL:-claude-sonnet-5-5}
+JUDGE=${WEEKLY_AUDIT_JUDGE:-claude-haiku-5-5}
+PROMPT_BUDGET=${WEEKLY_AUDIT_PROMPT_BUDGET:-1.50}
+HARNESS_BUDGET=${WEEKLY_AUDIT_HARNESS_BUDGET:-4}
+EVAL_BUDGET=${WEEKLY_AUDIT_EVAL_BUDGET:-10}
+
+DAY=$(date +%F)
+DAY_OF_MONTH=$(date +%d)
+REV=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || printf 'unknown')
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+mkdir -p "$REPORT_DIR"
+REPORT_PATH="$REPORT_DIR/${DAY}-audit.md"
+
+SCHEMA='{"type":"object","required":["findings"],"properties":{"findings":{"type":"array","items":{"type":"object","required":["file","category","summary"],"properties":{"file":{"type":"string"},"category":{"type":"string","enum":["older-model-instruction","conflict","missing-reference","loop-limit","subagent","context-management","other"]},"summary":{"type":"string"}}}}}}'
+
+fmt_usd() {
+  LC_ALL=C printf '%.2f' "$1"
+}
+
+plural_finding() {
+  if [ "$1" -eq 1 ]; then
+    printf 'finding'
+  else
+    printf 'findings'
+  fi
+}
+
+first_err_line() {
+  local err_file=$1
+  local fallback=$2
+  local line=""
+  if [ -s "$err_file" ]; then
+    line=$(awk 'NF { print; exit }' "$err_file" | tr '\t\r\n' '   ' | cut -c1-100)
+  fi
+  if [ -n "$line" ]; then
+    printf '%s' "$line"
+  else
+    printf '%s' "$fallback"
+  fi
+}
+
+resolve_eval_bun() {
+  local first_bun=""
+  local resolved=""
+  first_bun=$(command -v bun 2>/dev/null || true)
+  if [ -n "$first_bun" ]; then
+    resolved=$(readlink -f "$first_bun" 2>/dev/null || true)
+    case "$resolved" in
+      ""|/home|/home/*) ;;
+      *)
+        printf '%s' "$resolved"
+        return 0
+        ;;
+    esac
+  fi
+  local -a path_parts=()
+  IFS=':' read -r -a path_parts <<< "${PATH:-}"
+  local dir=""
+  for dir in "${path_parts[@]}"; do
+    [ -z "$dir" ] && continue
+    if [ -x "$dir/bun" ] && [ ! -d "$dir/bun" ]; then
+      resolved=$(readlink -f "$dir/bun" 2>/dev/null || true)
+      case "$resolved" in
+        ""|/home|/home/*) ;;
+        *)
+          printf '%s' "$resolved"
+          return 0
+          ;;
+      esac
+    fi
+  done
+  return 1
+}
+
+build_eval_path() {
+  local bun_dir=$1
+  local result="$bun_dir"
+  local -a path_parts=()
+  IFS=':' read -r -a path_parts <<< "${PATH:-}"
+  local dir=""
+  for dir in "${path_parts[@]}"; do
+    [ -z "$dir" ] && continue
+    case "$dir" in
+      /home|/home/*) continue ;;
+    esac
+    [ "$dir" = "$bun_dir" ] && continue
+    result="${result}:${dir}"
+  done
+  printf '%s' "$result"
+}
+
+run_claude_audit() {
+  local prompt=$1
+  local budget=$2
+  local out_json=$3
+  local out_err=$4
+  local rc=0
+  (
+    cd "$REPO"
+    "$CLAUDE_BIN" -p "$prompt" \
+      --permission-mode plan \
+      --disallowedTools Edit Write NotebookEdit \
+      --output-format json \
+      --json-schema "$SCHEMA" \
+      --max-budget-usd "$budget"
+  ) >"$out_json" 2>"$out_err" || rc=$?
+  return "$rc"
+}
+
+merge_findings_json() {
+  local cur_file=$1
+  local add_json=$2
+  jq -n --slurpfile cur "$cur_file" --slurpfile d "$add_json" '
+    ($cur[0] + [
+      $d[0].structured_output.findings[]
+      | {
+          file: ((.file // "") | tostring),
+          category: ((.category // "other") | tostring),
+          summary: ((.summary // "") | tostring)
+        }
+    ])
+    | reduce .[] as $item ({seen: {}, out: []};
+        ($item.file + "\t" + $item.category) as $k
+        | if .seen[$k] then . else .seen[$k] = true | .out += [$item] end
+      )
+    | .out
+  ' >"$cur_file.tmp"
+  mv "$cur_file.tmp" "$cur_file"
+}
+
+add_cost_json() {
+  local cur_cost=$1
+  local add_json=$2
+  jq -n --argjson a "$cur_cost" --slurpfile d "$add_json" '
+    $a + (($d[0].total_cost_usd // 0) | if type == "number" then . else 0 end)
+  '
+}
+
+validate_audit_json() {
+  local json_file=$1
+  jq -e 'type == "object" and (.structured_output | type == "object") and (.structured_output.findings | type == "array")' "$json_file" >/dev/null 2>&1
+}
+
+# Locate the most recent previous *-audit.md report for new/gone diffing.
+prev_report=""
+prev_day="none"
+for f in "$REPORT_DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-audit.md; do
+  [ -f "$f" ] || continue
+  base=$(basename "$f")
+  if [[ "$base" < "${DAY}-audit.md" ]]; then
+    prev_report="$f"
+    prev_day="${base%-audit.md}"
+  fi
+done
+
+prev_keys_json="$WORK/prev-keys.json"
+if [ -n "$prev_report" ]; then
+  jq -R -s '
+    split("\n")
+    | map(capture("^<!-- finding: (?<rest>.+) -->$").rest // empty)
+    | map(split("\t"))
+    | reduce .[] as $parts ({};
+        if ($parts | length) >= 3 then
+          .[$parts[0]] = ((.[$parts[0]] // []) + [$parts[1] + "\t" + $parts[2]])
+        elif ($parts | length) == 2 then
+          .__any__ = ((.__any__ // []) + [$parts[0] + "\t" + $parts[1]])
+        else
+          .
+        end
+      )
+    | with_entries(.value |= unique)
+  ' "$prev_report" >"$prev_keys_json"
+else
+  printf '{}\n' >"$prev_keys_json"
+fi
+
+compute_diff() {
+  local piece=$1
+  local findings_file=$2
+  jq -r -n \
+    --arg piece "$piece" \
+    --slurpfile cur "$findings_file" \
+    --slurpfile prev "$prev_keys_json" '
+    ($cur[0] | map(.file + "\t" + .category) | unique) as $c
+    | (($prev[0][$piece] // $prev[0].__any__ // []) | unique) as $p
+    | [
+        ($c | length),
+        (($c - $p) | length),
+        (($p - $c) | length)
+      ]
+    | @tsv
+  '
+}
+
+render_findings_section() {
+  local piece=$1
+  local findings_file=$2
+  jq -r --arg piece "$piece" '
+    def esc: tostring | gsub("\r?\n"; " ") | gsub("\t"; " ") | gsub("\\|"; "\\|");
+    if length == 0 then
+      "_No findings._"
+    else
+      "| file | category | summary |\n| --- | --- | --- |\n"
+      + (map("| `" + (.file | esc) + "` | " + (.category | esc) + " | " + (.summary | esc) + " |") | join("\n"))
+      + "\n\n"
+      + (map("<!-- finding: " + $piece + "\t" + (.file | gsub("[\r\n\t]"; " ")) + "\t" + (.category | gsub("[\r\n\t]"; " ")) + " -->") | join("\n"))
+    end
+  ' "$findings_file"
+}
+
+find_newest_eval_baseline() {
+  local dir=$1
+  local d=""
+  for d in "$dir"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-eval-baseline; do
+    [ -d "$d" ] || continue
+    printf '%s\n' "$(basename "$d")"
+  done | LC_ALL=C sort | tail -n 1
+}
+
+build_eval_baseline_map() {
+  local base_dir=$1
+  local out_map=$2
+  printf '{}\n' >"$out_map"
+  local fname=""
+  local f=""
+  while IFS= read -r fname; do
+    [ -z "$fname" ] && continue
+    f="$base_dir/$fname"
+    [ -f "$f" ] || continue
+    if jq -e 'type == "object" and (.cases | type == "array")' "$f" >/dev/null 2>&1; then
+      jq -n --slurpfile acc "$out_map" --slurpfile cur "$f" '
+        reduce ($cur[0].cases[]) as $c ($acc[0];
+          if ($c.name != null) and (($c.aggregates.score // null) | type == "number") then
+            .[($c.name | tostring)] = $c.aggregates.score
+          else
+            .
+          end
+        )
+      ' >"$out_map.tmp"
+      mv "$out_map.tmp" "$out_map"
+    fi
+  done < <(
+    for f in "$base_dir"/*.json; do
+      [ -f "$f" ] || continue
+      printf '%s\n' "$(basename "$f")"
+    done | LC_ALL=C sort
+  )
+}
+
+render_eval_baseline_table() {
+  local base_name=$1
+  local base_map=$2
+  local run_json=$3
+  printf '\n#### vs baseline %s\n\n' "$base_name"
+  jq -r -n --slurpfile base "$base_map" --slurpfile run "$run_json" '
+    def esc: tostring | gsub("\r?\n"; " ") | gsub("\t"; " ") | gsub("\\|"; "\\|");
+    def fmt_delta:
+      ((. * 10000 | round) / 10000) as $d
+      | if $d > 0 then "+" + ($d | tostring)
+        elif $d < 0 then ($d | tostring)
+        else "0"
+        end;
+    ($base[0]) as $bmap
+    | (reduce (($run[0].cases // [])[]) as $c ({};
+         if $c.name != null then .[($c.name | tostring)] = ($c.aggregates.score // 0) else . end
+       )) as $rmap
+    | (($bmap | keys) + ($rmap | keys) | unique) as $names
+    | if ($names | length) == 0 then
+        "_No cases._"
+      else
+        "| case | baseline | this run | change |\n| --- | ---: | ---: | ---: |\n"
+        + (
+          $names | map(
+            . as $k
+            | ($bmap | has($k)) as $in_b
+            | ($rmap | has($k)) as $in_r
+            | if $in_b and $in_r then
+                "| `" + ($k | esc) + "` | " + ($bmap[$k] | tostring) + " | " + ($rmap[$k] | tostring) + " | " + (($rmap[$k] - $bmap[$k]) | fmt_delta) + " |"
+              elif $in_r then
+                "| `" + ($k | esc) + "` | — | " + ($rmap[$k] | tostring) + " | new |"
+              else
+                "| `" + ($k | esc) + "` | " + ($bmap[$k] | tostring) + " | — | missing |"
+              end
+          ) | join("\n")
+        )
+      end
+  '
+}
+
+# ---------------------------------------------------------------------------
+# Piece 1: prompt-audit
+# ---------------------------------------------------------------------------
+prompt_findings="$WORK/prompt-audit-findings.json"
+printf '[]\n' >"$prompt_findings"
+prompt_cost="0"
+prompt_status="ok"
+prompt_reason=""
+
+prompt_targets=()
+if (( 10#$DAY_OF_MONTH <= 7 )); then
+  [ -d "$REPO/skills" ] && prompt_targets+=("skills/")
+  [ -d "$REPO/user-agents" ] && prompt_targets+=("user-agents/")
+else
+  while IFS= read -r relpath; do
+    [ -z "$relpath" ] && continue
+    [ -e "$REPO/$relpath" ] || continue
+    case "$relpath" in
+      skills/*/*)
+        rest="${relpath#skills/}"
+        target="skills/${rest%%/*}"
+        ;;
+      skills/*)
+        target="skills/"
+        ;;
+      user-agents/*)
+        target="user-agents/"
+        ;;
+      *)
+        continue
+        ;;
+    esac
+    seen=0
+    for existing in "${prompt_targets[@]+"${prompt_targets[@]}"}"; do
+      if [ "$existing" = "$target" ]; then
+        seen=1
+        break
+      fi
+    done
+    if [ "$seen" -eq 0 ]; then
+      prompt_targets+=("$target")
+    fi
+  done < <(git -C "$REPO" log --since=7.days --name-only --pretty=format: -- skills/ user-agents/ 2>/dev/null | sort -u)
+fi
+
+if [ "${#prompt_targets[@]}" -gt 0 ]; then
+  idx=0
+  for target in "${prompt_targets[@]}"; do
+    idx=$((idx + 1))
+    out_json="$WORK/prompt-${idx}.json"
+    out_err="$WORK/prompt-${idx}.err"
+    rc=0
+    run_claude_audit "/doctor prompt-audit $target" "$PROMPT_BUDGET" "$out_json" "$out_err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      prompt_status="could-not-run"
+      prompt_reason=$(first_err_line "$out_err" "exit $rc")
+      break
+    elif ! validate_audit_json "$out_json"; then
+      prompt_status="could-not-run"
+      prompt_reason="invalid JSON output"
+      break
+    else
+      prompt_cost=$(add_cost_json "$prompt_cost" "$out_json")
+      merge_findings_json "$prompt_findings" "$out_json"
+    fi
+  done
+fi
+
+# ---------------------------------------------------------------------------
+# Piece 2: harness-audit
+# ---------------------------------------------------------------------------
+harness_findings="$WORK/harness-audit-findings.json"
+printf '[]\n' >"$harness_findings"
+harness_cost="0"
+harness_status="ok"
+harness_reason=""
+
+harness_json="$WORK/harness.json"
+harness_err="$WORK/harness.err"
+rc=0
+run_claude_audit "/claude-api harness-audit" "$HARNESS_BUDGET" "$harness_json" "$harness_err" || rc=$?
+if [ "$rc" -ne 0 ]; then
+  harness_status="could-not-run"
+  harness_reason=$(first_err_line "$harness_err" "exit $rc")
+elif ! validate_audit_json "$harness_json"; then
+  harness_status="could-not-run"
+  harness_reason="invalid JSON output"
+else
+  harness_cost=$(add_cost_json "$harness_cost" "$harness_json")
+  merge_findings_json "$harness_findings" "$harness_json"
+fi
+
+# ---------------------------------------------------------------------------
+# Piece 3: eval
+# ---------------------------------------------------------------------------
+eval_findings="$WORK/eval-findings.json"
+printf '[]\n' >"$eval_findings"
+eval_cost="0"
+eval_status="ok"
+eval_reason=""
+eval_json="$WORK/eval.json"
+eval_baseline_name=""
+eval_baseline_map="$WORK/eval-baseline-map.json"
+printf '{}\n' >"$eval_baseline_map"
+eval_case_count=0
+eval_below_baseline=0
+
+if [ "$SKIP_EVAL" -eq 1 ]; then
+  eval_status="skipped"
+else
+  SNAP="$SNAP_ROOT/snap"
+  rm -rf "$SNAP"
+  mkdir -p "$SNAP"
+  snap_rc=0
+  git -C "$REPO" archive HEAD 2>"$WORK/archive.err" | tar -x -C "$SNAP" 2>>"$WORK/archive.err" || snap_rc=$?
+  if [ "$snap_rc" -ne 0 ]; then
+    eval_status="could-not-run"
+    eval_reason=$(first_err_line "$WORK/archive.err" "git archive failed (exit $snap_rc)")
+  else
+    if [ -f "$REPO/.gitmodules" ]; then
+      while IFS= read -r sm; do
+        [ -z "$sm" ] && continue
+        if [ -d "$REPO/$sm/.git" ] || [ -f "$REPO/$sm/.git" ]; then
+          sm_commit=$(git -C "$REPO" rev-parse "HEAD:$sm" 2>/dev/null || true)
+          if [ -n "$sm_commit" ]; then
+            mkdir -p "$SNAP/$sm"
+            git -C "$REPO/$sm" archive "$sm_commit" 2>/dev/null | tar -x -C "$SNAP/$sm" 2>/dev/null || true
+          fi
+        fi
+      done < <(git -C "$REPO" config -f "$REPO/.gitmodules" --get-regexp '^submodule\..*\.path$' 2>/dev/null | awk '{print $2}')
+    fi
+
+    if [ -f "$SNAP/.claude-plugin/plugin.json" ]; then
+      jq 'del(.dependencies)' "$SNAP/.claude-plugin/plugin.json" >"$SNAP/.claude-plugin/plugin.json.tmp"
+      mv "$SNAP/.claude-plugin/plugin.json.tmp" "$SNAP/.claude-plugin/plugin.json"
+    fi
+
+    if [ ! -d "$SNAP/evals" ]; then
+      eval_status="could-not-run"
+      eval_reason="no evals/ suite"
+    elif ! eval_bun=$(resolve_eval_bun); then
+      eval_status="could-not-run"
+      eval_reason="no bun outside /home on PATH"
+    else
+      claude_path=$(command -v "$CLAUDE_BIN" 2>/dev/null || true)
+      if [ -z "$claude_path" ]; then
+        eval_status="could-not-run"
+        eval_reason="claude binary not found: $CLAUDE_BIN"
+      else
+        CLAUDE_REAL=$(readlink -f "$claude_path" 2>/dev/null || printf '%s' "$claude_path")
+        EVAL_PATH=$(build_eval_path "$(dirname "$eval_bun")")
+        eval_json="$WORK/eval.json"
+        eval_err="$WORK/eval.err"
+        eval_rc=0
+        (
+          cd "$SNAP"
+          env -u ANTHROPIC_BASE_URL \
+            -u ANTHROPIC_AUTH_TOKEN \
+            -u ANTHROPIC_API_KEY \
+            -u CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC \
+            -u FARM_OUT_CHILD \
+            -u FARM_ROW_ID \
+            -u ANTHROPIC_DEFAULT_SONNET_MODEL \
+            -u ANTHROPIC_DEFAULT_OPUS_MODEL \
+            -u ANTHROPIC_DEFAULT_HAIKU_MODEL \
+            PATH="$EVAL_PATH" \
+            EVAL_PLUGIN_ROOT="$SNAP" \
+            "$CLAUDE_REAL" plugin eval . \
+              --trust-plugin --no-publish --scaffold --threshold 0 -j 2 \
+              --allow-tools Write Edit Bash \
+              --model "$MODEL" --judge-model "$JUDGE" \
+              --max-cost-usd "$EVAL_BUDGET" \
+              --json "$eval_json"
+        ) >"$WORK/eval.log" 2>"$eval_err" || eval_rc=$?
+        if [ "$eval_rc" -ne 0 ]; then
+          eval_status="could-not-run"
+          eval_reason=$(first_err_line "$eval_err" "exit $eval_rc")
+        elif [ -s "$eval_json" ]; then
+          if jq -e 'type == "object"' "$eval_json" >/dev/null 2>&1; then
+            eval_cost=$(jq -r '(.costUsd // .total_cost_usd // 0) | if type == "number" then . else 0 end' "$eval_json")
+            eval_case_count=$(jq -r '(.cases // []) | length' "$eval_json")
+            eval_baseline_name=$(find_newest_eval_baseline "$REPORT_DIR")
+            if [ -n "$eval_baseline_name" ]; then
+              build_eval_baseline_map "$REPORT_DIR/$eval_baseline_name" "$eval_baseline_map"
+              jq --slurpfile base "$eval_baseline_map" --arg bname "$eval_baseline_name" '
+                [
+                  (.cases // [])[]
+                  | (.name // "unknown" | tostring) as $name
+                  | (.aggregates.score // 0) as $now
+                  | ($base[0][$name]) as $b
+                  | select(($b | type == "number") and ($now | type == "number") and ($now < $b))
+                  | {
+                      file: ("evals/" + $name),
+                      category: "eval-regression",
+                      summary: ("score " + ($b | tostring) + " -> " + ($now | tostring) + " vs " + $bname)
+                    }
+                ]
+              ' "$eval_json" >"$eval_findings"
+              eval_below_baseline=$(jq -r 'length' "$eval_findings")
+            else
+              jq '
+                [
+                  (.cases // [])[]
+                  | select((.aggregates.score // 1) < 1)
+                  | {
+                      file: ("evals/" + ((.name // "unknown") | tostring)),
+                      category: "eval-regression",
+                      summary: ("score " + ((.aggregates.score // 0) | tostring))
+                    }
+                ]
+              ' "$eval_json" >"$eval_findings"
+            fi
+          else
+            eval_status="could-not-run"
+            eval_reason="invalid eval JSON output"
+          fi
+        fi
+      fi
+    fi
+  fi
+fi
+
+# ---------------------------------------------------------------------------
+# Compute diffs and formatted costs
+# ---------------------------------------------------------------------------
+IFS=$'\t' read -r prompt_n prompt_new prompt_gone < <(compute_diff "prompt-audit" "$prompt_findings")
+IFS=$'\t' read -r harness_n harness_new harness_gone < <(compute_diff "harness-audit" "$harness_findings")
+IFS=$'\t' read -r eval_n eval_new eval_gone < <(compute_diff "eval" "$eval_findings")
+
+prompt_cost_fmt=$(fmt_usd "$prompt_cost")
+harness_cost_fmt=$(fmt_usd "$harness_cost")
+eval_cost_fmt=$(fmt_usd "$eval_cost")
+
+# ---------------------------------------------------------------------------
+# Write Markdown report
+# ---------------------------------------------------------------------------
+{
+  printf '# Weekly Audit — %s\n\n' "$DAY"
+  printf 'Commit: `%s` · Compared with: `%s`\n\n' "$REV" "$prev_day"
+  printf '## Plugin health\n\n'
+  printf '| piece | status | findings | new | gone | cost |\n'
+  printf '| --- | --- | ---: | ---: | ---: | ---: |\n'
+
+  if [ "$prompt_status" = "ok" ]; then
+    printf '| prompt-audit | ok | %s | %s | %s | $%s |\n' "$prompt_n" "$prompt_new" "$prompt_gone" "$prompt_cost_fmt"
+  else
+    printf '| prompt-audit | could-not-run | — | — | — | $%s |\n' "$prompt_cost_fmt"
+  fi
+
+  if [ "$harness_status" = "ok" ]; then
+    printf '| harness-audit | ok | %s | %s | %s | $%s |\n' "$harness_n" "$harness_new" "$harness_gone" "$harness_cost_fmt"
+  else
+    printf '| harness-audit | could-not-run | — | — | — | $%s |\n' "$harness_cost_fmt"
+  fi
+
+  if [ "$eval_status" = "skipped" ]; then
+    printf '| eval | skipped | — | — | — | $0.00 |\n'
+  elif [ "$eval_status" = "ok" ]; then
+    printf '| eval | ok | %s | %s | %s | $%s |\n' "$eval_n" "$eval_new" "$eval_gone" "$eval_cost_fmt"
+  else
+    printf '| eval | could-not-run | — | — | — | $%s |\n' "$eval_cost_fmt"
+  fi
+
+  printf '\n### prompt-audit\n\n'
+  if [ "$prompt_status" = "ok" ]; then
+    render_findings_section "prompt-audit" "$prompt_findings"
+  else
+    printf '_Could not run: %s_\n' "$prompt_reason"
+  fi
+
+  printf '\n### harness-audit\n\n'
+  if [ "$harness_status" = "ok" ]; then
+    render_findings_section "harness-audit" "$harness_findings"
+  else
+    printf '_Could not run: %s_\n' "$harness_reason"
+  fi
+
+  printf '\n### eval\n\n'
+  if [ "$eval_status" = "skipped" ]; then
+    printf '_Skipped (--skip-eval)._\n'
+  elif [ "$eval_status" = "ok" ]; then
+    render_findings_section "eval" "$eval_findings"
+    if [ -n "$eval_baseline_name" ]; then
+      render_eval_baseline_table "$eval_baseline_name" "$eval_baseline_map" "$eval_json"
+    else
+      printf '\n_no eval baseline_\n'
+    fi
+  else
+    printf '_Could not run: %s_\n' "$eval_reason"
+  fi
+
+  printf '\n## Could not run\n\n'
+  any_failed=0
+  if [ "$prompt_status" = "could-not-run" ]; then
+    printf -- '- **prompt-audit**: %s\n' "$prompt_reason"
+    any_failed=1
+  fi
+  if [ "$harness_status" = "could-not-run" ]; then
+    printf -- '- **harness-audit**: %s\n' "$harness_reason"
+    any_failed=1
+  fi
+  if [ "$eval_status" = "could-not-run" ]; then
+    printf -- '- **eval**: %s\n' "$eval_reason"
+    any_failed=1
+  fi
+  if [ "$any_failed" -eq 0 ]; then
+    printf '_None._\n'
+  fi
+} >"$REPORT_PATH"
+
+# ---------------------------------------------------------------------------
+# Print concise stdout summary (<= 10 lines + final report line)
+# ---------------------------------------------------------------------------
+if [ "$prompt_status" = "ok" ]; then
+  printf 'prompt-audit: %s %s (%s new, %s gone), $%s\n' \
+    "$prompt_n" "$(plural_finding "$prompt_n")" "$prompt_new" "$prompt_gone" "$prompt_cost_fmt"
+else
+  printf 'prompt-audit: could not run (%s)\n' "$prompt_reason"
+fi
+
+if [ "$harness_status" = "ok" ]; then
+  printf 'harness-audit: %s %s (%s new, %s gone), $%s\n' \
+    "$harness_n" "$(plural_finding "$harness_n")" "$harness_new" "$harness_gone" "$harness_cost_fmt"
+else
+  printf 'harness-audit: could not run (%s)\n' "$harness_reason"
+fi
+
+if [ "$eval_status" = "skipped" ]; then
+  printf 'eval: skipped\n'
+elif [ "$eval_status" = "ok" ]; then
+  printf 'eval: %s %s (%s new, %s gone), $%s\n' \
+    "$eval_n" "$(plural_finding "$eval_n")" "$eval_new" "$eval_gone" "$eval_cost_fmt"
+  if [ -n "$eval_baseline_name" ]; then
+    printf 'eval: %s cases, %s below baseline %s\n' \
+      "$eval_case_count" "$eval_below_baseline" "$eval_baseline_name"
+  else
+    printf 'eval: no baseline\n'
+  fi
+else
+  printf 'eval: could not run (%s)\n' "$eval_reason"
+fi
+
+printf 'report: %s\n' "$REPORT_PATH"
+
+# ---------------------------------------------------------------------------
+# Exit code: 2 if any piece could not run, else 1 if any findings, else 0
+# ---------------------------------------------------------------------------
+if [ "$prompt_status" = "could-not-run" ] || [ "$harness_status" = "could-not-run" ] || [ "$eval_status" = "could-not-run" ]; then
+  exit 2
+fi
+
+total_findings=$((prompt_n + harness_n + eval_n))
+if [ "$total_findings" -gt 0 ]; then
+  exit 1
+fi
+
+exit 0
