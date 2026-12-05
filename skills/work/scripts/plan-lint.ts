@@ -8,11 +8,13 @@
  *
  * Every rule here answers a question about the plan's own structured fields with no agent and no
  * repo access. A rule belongs here only if two readers must reach the same verdict from the plan
- * text alone; anything needing the tree is TIER 2 (pre-flight execution). Two exceptions. R23
+ * text alone; anything needing the tree is TIER 2 (pre-flight execution). Three exceptions. R23
  * READS the artifacts a ds plan's `## Data Outputs` declares (it executes nothing), because this is
  * the gate both work-dispatch.sh and work-redispatch.sh run, and a round-2 dispatch is where it pays.
  * R24 reads the checks layout (bin/workflow-check <wf> --list) and the script a mechanical check runs,
  * because the plan's `workflow:` is only kept if its checks are reached, and membership is the tree.
+ * R29 runs that workflow's plan-only constraints (workflow-check <wf> --plan-only) on the plan text,
+ * because a leg no task can fix should refuse the dispatch rather than fail every round.
  *
  * Accepts a work args object as well as a plan file so a round's dispatched arguments can be
  * linted directly — that is also what the rule corpus was validated against.
@@ -76,6 +78,8 @@ type Plan = {
   refFields?: { field: string; value: string }[]
   /** Rows whose cell count differs from their header's, recorded at parse where the count exists. */
   tableArity?: { id: string; row: number; got: number; want: number; text: string }[]
+  /** `args.authorityExtra` as dispatched (a preset expanded to its text); every task reads it (R30). */
+  authorityExtra?: string
 }
 /**
  * The shape IMPLEMENT will run. `waves`/`criticalPath`/`widestWave` are null exactly when `cycle`
@@ -286,6 +290,10 @@ const cleanCmd = (s: string): string | null => {
 
 const parseArgs = (j: any): Plan => ({
   ...(typeof j.projectDir === 'string' && j.projectDir ? { projectDir: j.projectDir } : {}),
+  // An unexpanded preset object (an args.json read raw) contributes only its own `extra` text.
+  ...(typeof j.authorityExtra === 'string'
+    ? { authorityExtra: j.authorityExtra }
+    : typeof j.authorityExtra?.extra === 'string' ? { authorityExtra: j.authorityExtra.extra } : {}),
   scaffoldPaths: Array.isArray(j.scaffoldPaths) ? j.scaffoldPaths.filter((x: any) => typeof x === 'string') : [],
   tasks: (j.tasks ?? []).map((t: any) => ({
     id: t.id ?? '',
@@ -427,6 +435,29 @@ const clausesOf = (acceptance: string): string[] => {
   }
   out.push(cur)
   return out.map(c => c.trim()).filter(Boolean)
+}
+
+/**
+ * R30's three predicates. A provenance verification (`verify_provenance`, or `provenance` then gate,
+ * verif* or check within three words) must share ONE sentence with `exit 0`/`exits 0`, so a plan that
+ * mentions provenance in one sentence and an exit code in another is not caught.
+ */
+const PROVENANCE = /\bverify_provenance\b|\bprovenance(?:[\s_-]+[\w-]+){0,3}?[\s_-]+(?:gate|verif\w*|check\w*)\b/i
+const EXIT_ZERO = /\bexits?\s+0\b/i
+const ONE_JOB = /\b(?:exactly\s+)?one\s+(?:batch\s+)?job\b/i
+/** A reject or unfound word followed, within its clause, by what happens to those records. */
+const REJECT_DISPOSITION = /\b(?:reject\w*|unfound)\b.*?\b(?:polic\w*|disposition\w*|exclud\w*|drop\w*|listed|report\w*|allow\w*|tolera\w*)/i
+const REJECT_THRESHOLD = /\bat\s+least\s+\d+(?:\.\d+)?\s*(?:%|percent\b|of\s+\d+)|(?:<=|≤|\bat\s+most\b|\bno\s+more\s+than\b)\s*\d+\s+reject/i
+/** A period inside a filename (`verify_provenance.py`) ends nothing: only one followed by space does. */
+const sentencesOf = (s: string): string[] => (s ?? '').split(/(?<=[.!?])\s+|\n+/).filter(x => x.trim())
+const hasRejectDisposition = (text: string): boolean =>
+  REJECT_THRESHOLD.test(text) || text.split(/[.;!?](?=\s|$)|\n/).some(c => REJECT_DISPOSITION.test(c))
+/** The sentence that joins a provenance verification to a required exit 0, or null. */
+const provenanceExitGate = (t: Task): string | null => {
+  for (const s of [t.work, t.acceptance, t.acceptanceCmd ?? ''].flatMap(sentencesOf))
+    if (PROVENANCE.test(s) && EXIT_ZERO.test(s)) return s.trim()
+  // acceptanceCmd is the command whose exit 0 accepts the task: naming the verifier there joins the two.
+  return t.acceptanceCmd && PROVENANCE.test(t.acceptanceCmd) ? t.acceptanceCmd.trim() : null
 }
 
 const pathOverlap = (a: string, b: string): boolean => {
@@ -1038,8 +1069,9 @@ const lint = (p: Plan, agentExists: (name: string) => boolean = n => agentResolv
   // plan could name a workflow and run none of its checks. It reads the layout and that script: like
   // R23, an exception to "no repo access", because the membership it checks lives in the tree.
   const wf = workflowOf(p.planText)
-  if (wf !== 'work') {
-    const lay = workflowLayout(wf)
+  const layout = wf !== 'work' ? workflowLayout(wf) : null
+  if (layout) {
+    const lay = layout
     if ('error' in lay)
       add('workflow-unknown', 'critical', 'workflow:', `workflow: ${wf} names no workflow the layout has (${lay.error}); name one bin/workflow-check --list resolves, or drop the line for \`workflow: work\`, which has no checks`)
     else if (lay.constraints.length && !p.mechanicalChecks.some(m => reachesWorkflow(m.cmd, wf, p.projectDir)))
@@ -1055,6 +1087,34 @@ const lint = (p: Plan, agentExists: (name: string) => boolean = n => agentResolv
           ? `ruleChecks scores workflow ${named.join(', ')} but the plan names no workflow: (it is \`work\`, which has no checks); put that workflow in the plan's frontmatter, and work-dispatch.sh fills ruleChecks from it`
           : `ruleChecks scores ${named.length ? `workflow ${named.join(', ')}` : 'no workflow (a rules directory, not a workflow)'} but the plan's workflow: is ${wf}; drop it and work-dispatch.sh fills \`workflow-check ${wf} --rules-only\` from workflow:`,
         p.ruleChecks.cmd)
+  }
+
+  // R29 — a constraint that reads only the plan (`INPUTS = "plan"`) fails every round once it fails
+  // here, since no task may edit the plan; the round's agents would run before it reported. Like R24
+  // it reads the tree. Skipped when the layout did not resolve: `workflow-unknown` already refuses.
+  if (layout && !('error' in layout) && p.planText) {
+    const r = planOnlyCheck(wf, p.planText, p.projectDir)
+    if ('failing' in r)
+      for (const c of r.failing)
+        add('plan-only-check-fails', 'major', `plan-only check ${c.name}`,
+          `${c.name} reads only the plan, and no task can edit the plan, so this leg of the ${wf} gate fails every round; fix the plan before dispatch`,
+          c.evidence)
+    else if ('unrun' in r)
+      add('plan-only-check-unrun', 'major', 'plan-only check',
+        `\`workflow-check ${wf} --plan-only\` did not run to a verdict (${r.unrun}), so nothing has checked the plan-only constraints and the gate may fail every round; fix the fault and re-lint`,
+        r.evidence)
+  }
+
+  // R30 — `verify_provenance … exit 0` under a one-job limit with no disposition for rejected records:
+  // a model batch rarely verifies every record, so the task's gate cannot pass on the one job it may run.
+  for (const t of p.tasks) {
+    const gate = provenanceExitGate(t)
+    if (!gate) continue
+    const text = [t.work, t.acceptance, t.acceptanceCmd ?? '', p.authorityExtra ?? ''].join('\n')
+    if (ONE_JOB.test(text) && !hasRejectDisposition(text))
+      add('provenance-gate-no-reject-policy', 'major', `task ${t.id}`,
+        'a model batch rarely verifies every record, so exit 0 under a one-job limit cannot be met without a plan change; declare a reject disposition (rejected or unfound records excluded, listed or reported), a threshold (at least k of n verified), or permission for a second job',
+        gate.length > 300 ? gate.slice(0, 297) + '…' : gate)
   }
 
   // R22 — `goalCheck` is the string the dispatch ARMS A HOLD ON, so it is linted by the linter that
@@ -1140,6 +1200,53 @@ const workflowLayout = (wf: string): { constraints: string[]; rules: string[] } 
     if (r.status === 0 && Array.isArray(j.constraints) && Array.isArray(j.rules)) return j
   } catch {}
   return { error: (r.stderr || r.error?.message || `exit ${r.status}`).trim().split('\n').pop() }
+}
+
+type PlanOnly = { clean: true } | { failing: { name: string; evidence: string }[] } | { unrun: string; evidence?: string }
+
+/**
+ * `bin/workflow-check <wf> --plan-only` over the plan text (R29), from a temp copy that is always
+ * removed. Exit 1 yields each failing constraint and its finding lines; anything else that is not
+ * exit 0 (a crash, a timeout, python3 missing) is `unrun` and names the fault, so the rule fails closed.
+ */
+const planOnlyCheck = (wf: string, planText: string, projectDir?: string): PlanOnly => {
+  const { spawnSync } = require('node:child_process')
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'plan-lint-plan-only-'))
+  try {
+    const plan = path.join(dir, 'plan.md')
+    fs.writeFileSync(plan, planText)
+    const r = spawnSync('python3', [path.join(PLUGIN_ROOT, 'bin', 'workflow-check'), wf, '--plan-only', '--plan', plan, '--project-dir', projectDir || dir],
+      { encoding: 'utf8', timeout: 120_000 })
+    if (r.status === 0) return { clean: true }
+    // The report: a count line, then one `<constraint> exit <rc>:` block per failing constraint. A
+    // constraint prints the plan's path absolute or relative to the project dir; the copy is gone after.
+    const copy = new RegExp(`\\S*${path.basename(dir).replace(/[^\w]/g, '\\$&')}/plan\\.md`, 'g')
+    const blocks: { name: string; rc: number; lines: string[] }[] = []
+    for (const line of (r.stdout ?? '').split('\n')) {
+      const h = /^([\w.-]+) exit (\d+):$/.exec(line)
+      if (h) blocks.push({ name: h[1], rc: Number(h[2]), lines: [] })
+      else if (blocks.length && line.trim()) blocks[blocks.length - 1].lines.push(line.replace(copy, 'plan.md').trim())
+    }
+    const clip = (s: string) => (s.length > 300 ? s.slice(0, 297) + '…' : s)
+    const failing = blocks.filter(b => b.rc === 1)
+    if (r.status === 1 && failing.length)
+      return {
+        failing: failing.map(b => {
+          const found = b.lines.filter(l => /^\S[^\n]*?:\d+: \S/.test(l))
+          return { name: b.name, evidence: clip((found.length ? found : b.lines).join(' | ')) }
+        }),
+      }
+    const fault = r.error
+      ? (r.error as any).code === 'ETIMEDOUT' ? 'timed out after 120 s' : r.error.message
+      : r.status === 1 ? 'exit 1 with no failing constraint in its report' : r.status === null ? `killed by ${r.signal}` : `exit ${r.status}`
+    const crashed = blocks.filter(b => b.rc !== 1).map(b => `${b.name}: ${b.lines.join(' ')}`)
+    const evidence = clip(crashed.join(' | ') || (r.stderr ?? '').trim().split('\n').pop() || '')
+    return { unrun: fault, ...(evidence ? { evidence } : {}) }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 /** A workflow `target` runs `wf`'s checks when it is `wf` or nested under it (a child inherits its parents). */

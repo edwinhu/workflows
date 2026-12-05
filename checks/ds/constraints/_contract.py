@@ -8,6 +8,10 @@ path relative to P when it lies under it. Exit 0 pass, 1 findings, 2 could not r
 
 A checker decides relevance from what it is handed and checks every path it is handed: it never prunes
 scratch/, worktrees or hidden directories. A directory in --files stands for every file beneath it.
+
+Optional: a checker that reads --plan and nothing else declares the module-level line `INPUTS = "plan"`.
+`workflow-check <wf> --plan-only --plan X` runs only those (it matches the line as text, never importing), so
+plan-lint can refuse a plan they fail before any agent runs. A checker that reads any file must not declare it.
 """
 from __future__ import annotations
 
