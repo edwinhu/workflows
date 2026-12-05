@@ -579,3 +579,65 @@ def test_schema_as_field_list(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert summary["verified"] == 1
     assert isinstance(out_records[0].get("provenance"), dict)
+
+
+# --- bounded open-PDF cache: no file-descriptor exhaustion over many PDFs ----
+
+_FD_SCRIPT = r"""
+import json, resource, sys
+from pathlib import Path
+import pymupdf
+
+script, root, n = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (96, hard))
+import importlib.util
+spec = importlib.util.spec_from_file_location("verify_provenance", script)
+vp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vp)
+records = [
+    {"v": f"item {i}", "provenance": {"file_path": f"f{i}.pdf", "page_number": 1,
+     "fields": {"v": {"target_text": f"item {i}"}}}}
+    for i in range(n)
+]
+# revisit early files after eviction: must transparently reopen
+records += records[:5]
+verified, summary = vp.verify_records(records, root, tier="full")
+print(json.dumps({"verified": summary["verified"], "rejected": summary["rejected"],
+                  "failures": summary["failures"][:2]}))
+"""
+
+
+def test_many_distinct_pdfs_do_not_exhaust_file_descriptors(tmp_path):
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    n = 200
+    for i in range(n):
+        _make_pdf(sources / f"f{i}.pdf", [[f"item {i}"]])
+    proc = subprocess.run(
+        [sys.executable, "-c", _FD_SCRIPT, str(SCRIPT), str(sources), str(n)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    result = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert result["rejected"] == 0, result
+    assert result["verified"] == n + 5, result
+
+
+def test_open_pdf_cache_is_bounded_and_reopens_after_eviction(tmp_path, monkeypatch):
+    cache_cls = _require_attr("_SourceCache")
+    monkeypatch.setattr(vp, "_MAX_OPEN_PDFS", 3)
+    paths = [_make_pdf(tmp_path / f"p{i}.pdf", [[f"page {i}"]]) for i in range(8)]
+    with cache_cls() as cache:
+        for p in paths:
+            cache.get_pdf_page_words(p, 1)
+            assert len(cache._pdfs) <= 3
+        # evicted file is reopened transparently
+        _rect, words = cache.get_pdf_page_words(paths[0], 1)
+        assert words
+        assert cache.get_pdf(paths[0]).page_count == 1
+        assert len(cache._pdfs) <= 3
+        open_docs = list(cache._pdfs.values())
+    assert all(d.is_closed for d in open_docs)
