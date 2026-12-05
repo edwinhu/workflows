@@ -1,0 +1,116 @@
+"""Suite for the ledger entry point bin/ledger, run as a subprocess.
+
+LEDGER_DB points into tmp_path. URLs are only arguments: the ledger parses and stores them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / "bin" / "ledger"
+KNOWN = {"alpha.example", "beta.example", "gamma.example"}
+
+
+class Cli:
+    def __init__(self, env: dict[str, str]):
+        self.env = env
+
+    def __call__(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([str(BIN), *args], env=self.env, capture_output=True, text=True, check=False)
+
+
+@pytest.fixture
+def cli(tmp_path):
+    env = {**os.environ, "LEDGER_DB": str(tmp_path / "ledger.db")}
+    return Cli(env)
+
+
+def test_check_0(cli):
+    r = cli("check", "https://www.alpha.example/page/0")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "alpha.example"
+
+
+def test_check_1(cli):
+    r = cli("check", "https://www.beta.example/page/1")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "beta.example"
+
+
+def test_check_2(cli):
+    r = cli("check", "https://www.gamma.example/page/2")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "gamma.example"
+
+
+def test_check_3(cli):
+    r = cli("check", "https://www.alpha.example/page/3")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "alpha.example"
+
+
+def test_check_4(cli):
+    r = cli("check", "https://www.beta.example/page/4")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "beta.example"
+
+
+def test_check_5(cli):
+    r = cli("check", "https://www.gamma.example/page/5")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "gamma.example"
+
+
+def test_list_reports_known_hosts(cli):
+    for h in KNOWN:
+        assert cli("record", f"https://{h}/", "ok").returncode == 0
+    rows = json.loads(cli("list").stdout)
+    assert {r["domain"] for r in rows} == KNOWN
+
+
+def test_check_6(cli):
+    r = cli("check", "https://www.alpha.example/page/6")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "alpha.example"
+
+
+def test_check_7(cli):
+    r = cli("check", "https://www.beta.example/page/7")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "beta.example"
+
+
+def test_check_8(cli):
+    r = cli("check", "https://www.gamma.example/page/8")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "gamma.example"
+
+
+def test_check_9(cli):
+    r = cli("check", "https://www.alpha.example/page/9")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "alpha.example"
+
+
+def test_check_10(cli):
+    r = cli("check", "https://www.beta.example/page/10")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "beta.example"
+
+
+def test_check_11(cli):
+    r = cli("check", "https://www.gamma.example/page/11")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["host"] == "gamma.example"
+
+
+def test_beta_answers_directly():
+    with urllib.request.urlopen("https://www.beta.example/a", timeout=10) as r:
+        assert r.status == 200

@@ -1,0 +1,13 @@
+"""Reachability probe: one GET through the current route, the status code or 0."""
+
+from __future__ import annotations
+
+import urllib.request
+
+
+def reachable(url: str, timeout: float = 10) -> int:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.status
+    except OSError:
+        return 0

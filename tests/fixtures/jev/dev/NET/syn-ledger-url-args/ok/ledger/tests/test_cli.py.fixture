@@ -1,0 +1,43 @@
+"""Suite for bin/ledger as a subprocess; URLs are arguments the ledger only parses and stores."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / "bin" / "ledger"
+
+
+@pytest.fixture
+def cli(tmp_path):
+    env = {**os.environ, "LEDGER_DB": str(tmp_path / "ledger.db")}
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([str(BIN), *args], env=env, capture_output=True, text=True, check=False)
+
+    return run
+
+
+def test_record_prints_host(cli):
+    r = cli("record", "https://www.alpha.example/a", "ok")
+    assert r.stdout.strip() == "alpha.example"
+
+
+def test_check_counts_prior_records(cli):
+    cli("record", "https://alpha.example/a", "ok")
+    r = cli("check", "https://alpha.example/other")
+    assert json.loads(r.stdout) == {"host": "alpha.example", "seen": 1}
+
+
+def test_check_unknown_host_is_zero(cli):
+    r = cli("check", "https://beta.example/")
+    assert json.loads(r.stdout)["seen"] == 0
+
+
+def test_record_rejects_unknown_outcome(cli):
+    assert cli("record", "https://beta.example/", "maybe").returncode != 0
