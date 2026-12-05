@@ -29,6 +29,14 @@ const CLAUDE_STUB = [
   "#!/usr/bin/env bash",
   "set -euo pipefail",
   'if [ "${1:-}" = "plugin" ] && [ "${2:-}" = "eval" ]; then',
+  '  if [ -n "${STUB_EVAL_CAPTURE:-}" ]; then',
+  '    printf \'%s\\n\' "$*" >"${STUB_EVAL_CAPTURE}.args"',
+  '    printf \'%s\\n\' "${PATH:-}" >"${STUB_EVAL_CAPTURE}.path"',
+  '    printf \'%s\\n\' "${ANTHROPIC_BASE_URL:-}" >"${STUB_EVAL_CAPTURE}.base_url"',
+  '    if [ -f ".claude-plugin/plugin.json" ]; then',
+  '      cp ".claude-plugin/plugin.json" "${STUB_EVAL_CAPTURE}.plugin.json"',
+  '    fi',
+  '  fi',
   '  if [ "${STUB_EVAL_MODE:-fail}" = "fail" ]; then',
   '    echo "stub: eval runner failed" >&2',
   "    exit 1",
@@ -159,5 +167,74 @@ describe("bin/weekly-audit", () => {
     const after = gitStatusShort();
     expect(res.exitCode).toBe(0);
     expect(after).toBe(before);
+  });
+
+  test("f. eval passes --allow-tools and --scaffold, strips dependencies in snapshot only, and cleans env", () => {
+    const fakeRepo = mkTmp("weekly-audit-repo-");
+    mkdirSync(join(fakeRepo, ".claude-plugin"), { recursive: true });
+    mkdirSync(join(fakeRepo, "evals", "smoke"), { recursive: true });
+    const originalManifest = {
+      name: "workflows",
+      version: "1.0.0",
+      dependencies: [{ name: "skill-creator", marketplace: "claude-plugins-official" }],
+    };
+    writeFileSync(
+      join(fakeRepo, ".claude-plugin", "plugin.json"),
+      JSON.stringify(originalManifest, null, 2) + "\n",
+    );
+    writeFileSync(join(fakeRepo, "evals", "smoke", "case.yaml"), "name: smoke\n");
+
+    const gitInit = Bun.spawnSync(["git", "init", "-q"], {
+      cwd: fakeRepo,
+      timeout: 10_000,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(gitInit.exitCode).toBe(0);
+    const gitAdd = Bun.spawnSync(["git", "add", "."], {
+      cwd: fakeRepo,
+      timeout: 10_000,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(gitAdd.exitCode).toBe(0);
+    const gitCommit = Bun.spawnSync(
+      ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init"],
+      {
+        cwd: fakeRepo,
+        timeout: 10_000,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(gitCommit.exitCode).toBe(0);
+
+    const captureDir = mkTmp("weekly-audit-capture-");
+    const capturePrefix = join(captureDir, "eval");
+    const res = runAudit([], {
+      WEEKLY_AUDIT_REPO: fakeRepo,
+      STUB_MODE: "clean",
+      STUB_EVAL_MODE: "clean",
+      STUB_EVAL_CAPTURE: capturePrefix,
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:9999",
+    });
+    expect(res.exitCode).toBe(0);
+
+    const capturedArgs = readFileSync(`${capturePrefix}.args`, "utf8");
+    expect(capturedArgs).toContain("--allow-tools Write Edit Bash");
+    expect(capturedArgs).toContain("--scaffold");
+
+    const capturedPath = readFileSync(`${capturePrefix}.path`, "utf8").trim();
+    for (const entry of capturedPath.split(":")) {
+      expect(entry.startsWith("/home/")).toBe(false);
+    }
+    expect(readFileSync(`${capturePrefix}.base_url`, "utf8").trim()).toBe("");
+
+    const snapManifest = JSON.parse(readFileSync(`${capturePrefix}.plugin.json`, "utf8"));
+    expect(snapManifest.name).toBe("workflows");
+    expect("dependencies" in snapManifest).toBe(false);
+
+    const repoManifest = JSON.parse(readFileSync(join(fakeRepo, ".claude-plugin", "plugin.json"), "utf8"));
+    expect(repoManifest.dependencies).toEqual(originalManifest.dependencies);
   });
 });

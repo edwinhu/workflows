@@ -32,7 +32,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+REPO=${WEEKLY_AUDIT_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 CLAUDE_BIN=${WEEKLY_AUDIT_CLAUDE:-claude}
 REPORT_DIR=${WEEKLY_AUDIT_STATE:-$HOME/.local/state/workflows/weekly-review}
 SNAP_ROOT=${WEEKLY_AUDIT_SNAP:-/var/tmp/wf-health}
@@ -78,6 +78,56 @@ first_err_line() {
   else
     printf '%s' "$fallback"
   fi
+}
+
+resolve_eval_bun() {
+  local first_bun=""
+  local resolved=""
+  first_bun=$(command -v bun 2>/dev/null || true)
+  if [ -n "$first_bun" ]; then
+    resolved=$(readlink -f "$first_bun" 2>/dev/null || true)
+    case "$resolved" in
+      ""|/home|/home/*) ;;
+      *)
+        printf '%s' "$resolved"
+        return 0
+        ;;
+    esac
+  fi
+  local -a path_parts=()
+  IFS=':' read -r -a path_parts <<< "${PATH:-}"
+  local dir=""
+  for dir in "${path_parts[@]}"; do
+    [ -z "$dir" ] && continue
+    if [ -x "$dir/bun" ] && [ ! -d "$dir/bun" ]; then
+      resolved=$(readlink -f "$dir/bun" 2>/dev/null || true)
+      case "$resolved" in
+        ""|/home|/home/*) ;;
+        *)
+          printf '%s' "$resolved"
+          return 0
+          ;;
+      esac
+    fi
+  done
+  return 1
+}
+
+build_eval_path() {
+  local bun_dir=$1
+  local result="$bun_dir"
+  local -a path_parts=()
+  IFS=':' read -r -a path_parts <<< "${PATH:-}"
+  local dir=""
+  for dir in "${path_parts[@]}"; do
+    [ -z "$dir" ] && continue
+    case "$dir" in
+      /home|/home/*) continue ;;
+    esac
+    [ "$dir" = "$bun_dir" ] && continue
+    result="${result}:${dir}"
+  done
+  printf '%s' "$result"
 }
 
 run_claude_audit() {
@@ -325,41 +375,69 @@ else
       done < <(git -C "$REPO" config -f "$REPO/.gitmodules" --get-regexp '^submodule\..*\.path$' 2>/dev/null | awk '{print $2}')
     fi
 
+    if [ -f "$SNAP/.claude-plugin/plugin.json" ]; then
+      jq 'del(.dependencies)' "$SNAP/.claude-plugin/plugin.json" >"$SNAP/.claude-plugin/plugin.json.tmp"
+      mv "$SNAP/.claude-plugin/plugin.json.tmp" "$SNAP/.claude-plugin/plugin.json"
+    fi
+
     if [ ! -d "$SNAP/evals" ]; then
       eval_status="could-not-run"
       eval_reason="no evals/ suite"
+    elif ! eval_bun=$(resolve_eval_bun); then
+      eval_status="could-not-run"
+      eval_reason="no bun outside /home on PATH"
     else
-      eval_json="$WORK/eval.json"
-      eval_err="$WORK/eval.err"
-      eval_rc=0
-      (
-        cd "$SNAP"
-        EVAL_PLUGIN_ROOT="$SNAP" "$CLAUDE_BIN" plugin eval . \
-          --trust-plugin --no-publish --scaffold --threshold 0 -j 2 \
-          --model "$MODEL" --judge-model "$JUDGE" \
-          --max-cost-usd "$EVAL_BUDGET" \
-          --json "$eval_json"
-      ) >"$WORK/eval.log" 2>"$eval_err" || eval_rc=$?
-      if [ "$eval_rc" -ne 0 ]; then
+      claude_path=$(command -v "$CLAUDE_BIN" 2>/dev/null || true)
+      if [ -z "$claude_path" ]; then
         eval_status="could-not-run"
-        eval_reason=$(first_err_line "$eval_err" "exit $eval_rc")
-      elif [ -s "$eval_json" ]; then
-        if jq -e 'type == "object"' "$eval_json" >/dev/null 2>&1; then
-          eval_cost=$(jq -r '(.costUsd // .total_cost_usd // 0) | if type == "number" then . else 0 end' "$eval_json")
-          jq '
-            [
-              (.cases // [])[]
-              | select((.aggregates.score // 1) < 1)
-              | {
-                  file: ("evals/" + ((.name // "unknown") | tostring)),
-                  category: "eval-regression",
-                  summary: ("score " + ((.aggregates.score // 0) | tostring))
-                }
-            ]
-          ' "$eval_json" >"$eval_findings"
-        else
+        eval_reason="claude binary not found: $CLAUDE_BIN"
+      else
+        CLAUDE_REAL=$(readlink -f "$claude_path" 2>/dev/null || printf '%s' "$claude_path")
+        EVAL_PATH=$(build_eval_path "$(dirname "$eval_bun")")
+        eval_json="$WORK/eval.json"
+        eval_err="$WORK/eval.err"
+        eval_rc=0
+        (
+          cd "$SNAP"
+          env -u ANTHROPIC_BASE_URL \
+            -u ANTHROPIC_AUTH_TOKEN \
+            -u ANTHROPIC_API_KEY \
+            -u CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC \
+            -u FARM_OUT_CHILD \
+            -u FARM_ROW_ID \
+            -u ANTHROPIC_DEFAULT_SONNET_MODEL \
+            -u ANTHROPIC_DEFAULT_OPUS_MODEL \
+            -u ANTHROPIC_DEFAULT_HAIKU_MODEL \
+            PATH="$EVAL_PATH" \
+            EVAL_PLUGIN_ROOT="$SNAP" \
+            "$CLAUDE_REAL" plugin eval . \
+              --trust-plugin --no-publish --scaffold --threshold 0 -j 2 \
+              --allow-tools Write Edit Bash \
+              --model "$MODEL" --judge-model "$JUDGE" \
+              --max-cost-usd "$EVAL_BUDGET" \
+              --json "$eval_json"
+        ) >"$WORK/eval.log" 2>"$eval_err" || eval_rc=$?
+        if [ "$eval_rc" -ne 0 ]; then
           eval_status="could-not-run"
-          eval_reason="invalid eval JSON output"
+          eval_reason=$(first_err_line "$eval_err" "exit $eval_rc")
+        elif [ -s "$eval_json" ]; then
+          if jq -e 'type == "object"' "$eval_json" >/dev/null 2>&1; then
+            eval_cost=$(jq -r '(.costUsd // .total_cost_usd // 0) | if type == "number" then . else 0 end' "$eval_json")
+            jq '
+              [
+                (.cases // [])[]
+                | select((.aggregates.score // 1) < 1)
+                | {
+                    file: ("evals/" + ((.name // "unknown") | tostring)),
+                    category: "eval-regression",
+                    summary: ("score " + ((.aggregates.score // 0) | tostring))
+                  }
+              ]
+            ' "$eval_json" >"$eval_findings"
+          else
+            eval_status="could-not-run"
+            eval_reason="invalid eval JSON output"
+          fi
         fi
       fi
     fi
