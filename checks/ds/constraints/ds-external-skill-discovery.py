@@ -19,7 +19,8 @@ INPUTS = "plan"
 
 # External skills that have examples/ or references/ directories worth checking.
 # Extend as new sibling skills acquire examples.
-EXTERNAL_SKILLS = [
+# Names distinctive enough that a bare word is a skill reference.
+DISTINCTIVE_SKILLS = [
     "wrds",
     "gemini-vertex",
     "batch-router",
@@ -28,18 +29,24 @@ EXTERNAL_SKILLS = [
     "lseg-data",
     "nlm",
     "readwise",
-    "bluebook",
-    "docx",
-    "pptx",
-    "xlsx",
-    "pdf",
 ]
+# Everyday words (file formats, a citation manual): they count only as an explicit skill reference.
+GENERIC_SKILLS = ["pdf", "docx", "pptx", "xlsx", "bluebook"]
+EXTERNAL_SKILLS = DISTINCTIVE_SKILLS + GENERIC_SKILLS
 
 SKILL_REF_PATTERNS = [
     re.compile(rf"skills/{name}/", re.IGNORECASE) for name in EXTERNAL_SKILLS
 ]
+# A bare word for distinctive names; for generic ones, `workflows:<name>`, `/<name>` as an invocation
+# (after whitespace or line start, never inside a path), or `<name> skill`.
 BARE_NAME_PATTERNS = [
-    re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE) for name in EXTERNAL_SKILLS
+    re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE) for name in DISTINCTIVE_SKILLS
+] + [
+    re.compile(
+        rf"workflows:{n}\b|(?:^|(?<=\s))/{n}\b(?!/)|\b{n}\s+skill\b",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    for n in map(re.escape, GENERIC_SKILLS)
 ]
 
 DISCOVERY_HEADER = re.compile(
