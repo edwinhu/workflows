@@ -36,6 +36,8 @@ def load_models(path: Path | None = None) -> dict:
 MODELS = load_models()
 
 # Per-batch hard limits: requests, bytes. Gemini Cloud Batch: 200k requests, one 1 GB JSONL.
+ANTHROPIC_VERSION = "2026-10-21"
+
 LIMITS = {
     "anthropic": (100_000, 256 * 1024 * 1024),
     "openai": (50_000, 200 * 1024 * 1024),

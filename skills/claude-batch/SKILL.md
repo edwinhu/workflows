@@ -67,10 +67,21 @@ per-row ID, unsorted JSON) or a prefix under the minimum: fix it before asking E
   [Files API](references/message-batches.md#files-api-documents-by-file_id).
 - **Spend counts toward the org's monthly spend cap** (resets on the 1st), and a batch can overshoot the
   workspace spend limit slightly.
+- **API version `2026-10-21`** (`claude_batch.py` sends it): `temperature`, `top_p`, `top_k` are
+  removed (400 per row even at default), and so are a `document` in an assistant turn and `citations`
+  on user text; `validate` refuses all three. Project code that calls the API itself with
+  `anthropic-version: 2023-06-01` or an `anthropic` SDK below 2.0.0 (TS below 1.0.0) is on the old
+  version: run `/claude-api api-version` on it. A batch keeps the version it was created with.
 
 ## Cost facts
 
 Detail and sources: [cost levers](references/message-batches.md#cost-levers-checked-2026-12-03).
+
+**Run `/claude-api cost-optimize <builder script>` before a project's second full batch, or when a
+pilot's projected cost exceeds $5 or the last full run's per-row cost exceeded its pilot.** Point it at
+the request builder, and hand it the last `results --out` JSONL as the usage log (its Step 1). It
+proposes one diff per lever and spends nothing without approval. The levers below are the batch subset
+already applied here; do not re-derive them.
 
 - **Every token sent bills; there is no server-side page or section selection** (nothing like Gemini 4's
   `page_options`). A PDF page bills its text (~1,500–3,000 tokens) plus a page image (up to 1,568). Slice
@@ -91,6 +102,10 @@ Detail and sources: [cost levers](references/message-batches.md#cost-levers-chec
 - **Model and effort:** batch `claude-haiku-5-5` is $0.05/$0.25 per MTok against `claude-sonnet-5-5`
   $1/$5; use the cheapest model the pilot shows holds quality. Set `output_config.effort` explicitly
   (default `medium` on Opus 5.5 and Haiku 5.5, `high` on Sonnet 5.5); thinking bills as output.
+- **Count before you pay:** `POST /v1/messages/count_tokens` is free; run it on the pilot rows to
+  check each slice's size before `verify`. It ignores `cache_control`, so it reads the uncached total.
+- **Re-run failures, not the batch:** submit at `low` effort, then re-submit only the custom_ids
+  `results --input` lists (or a validator rejects) at a higher effort.
 - **The Files API saves upload bytes** against the 256 MB cap, not tokens.
 - **`claude_batch.py`'s printed cost prices cache reads and writes at the full input rate**, so with a
   cached prefix it is an upper bound once reads outnumber writes (reads really cost 0.1x or less).

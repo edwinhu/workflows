@@ -32,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "batch-router" / "scripts"))
 from batchlib import (
+    ANTHROPIC_VERSION,
     LIMITS,
     MODELS,
     accounts_path,
@@ -43,9 +44,11 @@ from batchlib import (
 )
 
 API = "https://api.anthropic.com/v1"
-VERSION = "2026-10-21"
 CUSTOM_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 FORBIDDEN = ("stream", "speed", "fallbacks")
+# Removed by anthropic-version 2026-10-21 (ANTHROPIC_VERSION): each 400s per row, even at its default.
+# https://platform.claude.com/docs/en/api/migration-2026-10-21
+REMOVED_2026_10_21 = ("temperature", "top_p", "top_k")
 MAX_REQ, MAX_BYTES = LIMITS["anthropic"]
 MAX_FILE_BYTES = 500 * 2**20
 EXPIRES_RANGE = (3600, 7_776_000)
@@ -88,6 +91,32 @@ def validate(path: Path) -> tuple[list[dict], list[str]]:
             for k in FORBIDDEN:
                 if k in p:
                     errors.append(f"line {n}: params.{k} is not allowed in a batch")
+            for k in REMOVED_2026_10_21:
+                if k in p:
+                    errors.append(
+                        f"line {n}: params.{k} is removed in anthropic-version {ANTHROPIC_VERSION} "
+                        "(400 on every model); delete it — models 4.7+ already sample only at the default"
+                    )
+            msgs = p.get("messages")
+            if isinstance(msgs, list):
+                for m in msgs:
+                    if not isinstance(m, dict):
+                        continue
+                    role = m.get("role")
+                    blocks = m.get("content") if isinstance(m.get("content"), list) else []
+                    for b in blocks:
+                        if not isinstance(b, dict):
+                            continue
+                        if role == "assistant" and b.get("type") == "document":
+                            errors.append(
+                                f"line {n}: a document block in an assistant message 400s on {ANTHROPIC_VERSION}; "
+                                "move it to a user turn"
+                            )
+                        if role == "user" and b.get("type") == "text" and b.get("citations"):
+                            errors.append(
+                                f"line {n}: text with citations in a user message 400s on {ANTHROPIC_VERSION}; "
+                                "drop citations, keep the text"
+                            )
             rows.append(row)
     if len(rows) > MAX_REQ or nbytes > MAX_BYTES:
         errors.append(f"{len(rows):,} requests / {nbytes / 2**20:.1f} MB exceeds one batch "
@@ -107,7 +136,7 @@ class Client:
             data = json.dumps(body).encode()
         req = urllib.request.Request(url if url.startswith("http") else API + url, data=data, method=method)
         req.add_header("x-api-key", self.key)
-        req.add_header("anthropic-version", VERSION)
+        req.add_header("anthropic-version", ANTHROPIC_VERSION)
         if data is not None:
             req.add_header("content-type", ctype)
         try:

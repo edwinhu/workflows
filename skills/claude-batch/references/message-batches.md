@@ -151,6 +151,22 @@ relevant scanned pages.
   cheapest model the pilot shows holds quality.
 - Set `output_config.effort` explicitly: the default is `medium` on Opus 5.5 and Haiku 5.5 and `high` on
   Sonnet 5.5. Thinking tokens bill as output.
+- Check for a newer model in the same tier at lower effort before stepping down a tier; compare cost per
+  completed row including re-runs, not the per-token price
+  ([optimizing for cost and intelligence](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence.md)).
+
+### Count tokens on the pilot (free)
+
+`count_tokens` is free and rate-limited separately from message creation
+([token counting](https://platform.claude.com/docs/en/build-with-claude/token-counting.md)). It
+returns an estimate and does not apply caching, so it measures the slice, not the bill. Use it to
+confirm each pilot row's slice size before `verify` spends anything.
+
+### Output tokens
+
+Specify the answer shape (tool `strict: true` or `output_config.format`) instead of lowering
+`max_tokens`; a hit cap is a truncated, billed, useless row. Leave headroom for thinking (see the
+Haiku `max_tokens: 20` gotcha above).
 
 ### What does not save tokens
 
