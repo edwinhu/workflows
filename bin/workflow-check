@@ -3,6 +3,7 @@
 
     workflow-check <wf> --project-dir P [--plan X] [--files F ...|--changed] [--constraints-only|--rules-only] [--since TREE]
     workflow-check <wf> --cwd DIR --stamp FILE --log FILE [--expect P ...] [--plan X] [...]   # a farmed row
+    workflow-check <wf> --plan-only --plan X [--project-dir P]                                # plan-reading constraints
     workflow-check <wf> --list                                                                # what it reaches, JSON
 
 MEMBERSHIP IS THE DIRECTORY. Under every plugin root on WORKFLOW_CHECKS_PATH (os.pathsep-separated; default:
@@ -20,6 +21,11 @@ constraints and Jev rules are further scoped to the lines the row added since --
 for new or ignored files. Every constraint runs on that scope
 and decides its own relevance (the contract: checks/ds/constraints/_contract.py). The rules are scored on it
 through skills/work/scripts/rule-check.ts --workflow (DOMAIN_GATE_RULE_CHECK replaces that command).
+
+PLAN ONLY. --plan-only runs just the constraints whose source has a line `INPUTS = "plan"` (matched as text, never
+imported), on --plan alone and no rules, so plan-lint can refuse a plan no task can fix before anything is dispatched.
+It needs --plan, --project-dir defaults to the plan's directory, and it excludes --rules-only, --files and --changed.
+A workflow with no such constraint has nothing in scope (no plan-only constraint).
 
 Exit 0: every check ran and found nothing. 1: findings. 2: a check crashed, timed out, printed no count line
 first, counted a bare zero, or could not judge -- an unrun check is never a pass. Line 1 is the leg count
@@ -49,6 +55,7 @@ WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 COUNT = re.compile(r"^[\w.-]+: (\d+) \S.*\b(?:examined|read|checked|scanned)\b")
 FINDING = re.compile(r"^\S[^\n]*?:\d+: \S", re.MULTILINE)
 FINDING_LINE = re.compile(r"^(\S[^\n]*?):(\d+): \S")
+PLAN_INPUT = re.compile(r"""^INPUTS\s*=\s*["']plan["']""", re.MULTILINE)
 TIMEOUT = int(os.environ.get("WORKFLOW_CHECK_TIMEOUT", "1800"))
 
 
@@ -545,6 +552,60 @@ def score_rule_groups(wf: str, groups: list[tuple[Path, list[Path]]], outer: Pat
     return {"rc": rc, "n": n, "out": out}
 
 
+# ---- reporting ------------------------------------------------------------------------------------
+
+def constraint_note(results: list[dict], scope: str) -> str:
+    bad = sum(1 for r in results if r["rc"] == 2)
+    hit = sum(1 for r in results if r["n"] > 0 and r["rc"] != 2)
+    return (f"{len(results)} constraint(s) on {scope}: {hit} examined something, {len(results) - hit - bad} nothing in scope"
+            + (f", {bad} could not check" if bad else ""))
+
+
+def report(leg: str, results: list[dict], rules: dict | None, notes: list[str], rule_dirs: list[str]) -> int:
+    """Print the count line, the failing checks' output and the passing checks' count and warning lines; return the exit."""
+    worst = max([min(r["rc"], 2) for r in results] + ([rules["rc"]] if rules else []) + [0])
+    examined = sum(1 for r in results if r["n"] > 0 and r["rc"] != 2) + (rules["n"] if rules else 0)
+    why = "; ".join(notes)
+    if examined == 0 and worst == 0:
+        print(f"{leg}: 0 check(s) examined — nothing in scope ({why})")
+    else:
+        print(f"{leg}: {examined} check(s) examined ({why})")
+    blocks = [f"{r['name']} exit {r['rc']}:\n{r['out']}" for r in results if r["rc"] != 0]
+    if rules and rules["rc"] != 0:
+        blocks.append(f"jev rules ({', '.join(rule_dirs)}) exit {rules['rc']}:\n{rules['out']}")
+    if blocks:
+        print("\n\n".join(blocks))
+    # A passing check contributes its count line and its `warning: ` lines: a warning never moves the exit code, so
+    # this is where a caller sees it. Read from stdout only, since uv writes its own `warning:` lines to stderr.
+    passed = [ln for r in results if r["rc"] == 0 for ln in [r["head"], *r["warnings"]]]
+    if passed:
+        print("\n" + "\n".join(passed))
+    return worst
+
+
+def plan_only(lay: dict, plan_arg: str, project_dir: str | None) -> int:
+    """Run the constraints that declare INPUTS = "plan" on the plan alone: no files, no rules."""
+    plan = Path(plan_arg).resolve()
+    if not plan.is_file():
+        print(f"workflow-check: --plan-only: no plan at {plan}", file=sys.stderr)
+        return 2
+    project = Path(project_dir).resolve() if project_dir else plan.parent
+    if not project.is_dir():
+        print(f"workflow-check: no directory {project}", file=sys.stderr)
+        return 2
+    try:
+        cs = [Path(c) for c in lay["constraints"] if PLAN_INPUT.search(Path(c).read_text(errors="replace"))]
+    except OSError as e:
+        print(f"workflow-check: --plan-only: could not read a constraint: {e}", file=sys.stderr)
+        return 2
+    leg = lay["workflow"].replace("/", "-") + "-gate"
+    if not cs:
+        return report(leg, [], None, ["no plan-only constraint"], [])
+    with ThreadPoolExecutor(min(32, len(cs))) as ex:
+        results = list(ex.map(lambda c: run_constraint_groups(c, [(project, [])], project, plan), cs))
+    return report(leg, results, None, ["plan only: " + constraint_note(results, "the plan")], [])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="workflow-check", description=__doc__.split("\n\n")[0])
     ap.add_argument("workflow")
@@ -559,6 +620,7 @@ def main() -> int:
     ap.add_argument("--expect", action="append", default=[])
     ap.add_argument("--constraints-only", action="store_true")
     ap.add_argument("--rules-only", action="store_true")
+    ap.add_argument("--plan-only", action="store_true")
     ap.add_argument("--since")
     a = ap.parse_args()
     if baseline(a.since):  # the constraints it runs scope their added lines by the same tree
@@ -571,6 +633,17 @@ def main() -> int:
     if a.list:
         print(json.dumps(lay, indent=1))
         return 0
+    if a.plan_only:
+        clash = next((f for f, on in (("--rules-only", a.rules_only), ("--files", a.files is not None),
+                                      ("--changed", a.changed)) if on), None)
+        if clash:
+            print(f"workflow-check: --plan-only and {clash} exclude each other", file=sys.stderr)
+            return 2
+        if not a.plan:
+            print("workflow-check: --plan-only needs --plan: it runs only the constraints that read the plan",
+                  file=sys.stderr)
+            return 2
+        return plan_only(lay, a.plan, a.project_dir)
     if a.constraints_only and a.rules_only:
         print("workflow-check: --constraints-only and --rules-only exclude each other", file=sys.stderr)
         return 2
@@ -638,10 +711,7 @@ def main() -> int:
         if cs:
             with ThreadPoolExecutor(min(32, len(cs))) as ex:
                 results = list(ex.map(lambda c: run_constraint_groups(c, groups, project, plan, nested_baselines, row_scope), cs))
-            bad = sum(1 for r in results if r["rc"] == 2)
-            hit = sum(1 for r in results if r["n"] > 0 and r["rc"] != 2)
-            notes.append(f"{len(cs)} constraint(s) on {scope}: {hit} examined something, {len(cs) - hit - bad} nothing in scope"
-                         + (f", {bad} could not check" if bad else ""))
+            notes.append(constraint_note(results, scope))
         else:
             notes.append(f"no constraint under checks/{wf}/constraints")
     rules = None
@@ -653,25 +723,7 @@ def main() -> int:
         else:
             rules = score_rule_groups(wf, groups, project, plan, by_git, a.since, nested_baselines, outer_changed_lines)
             notes.append(f"jev rules: {rules['n']} scored")
-
-    worst = max([min(r["rc"], 2) for r in results] + ([rules["rc"]] if rules else []) + [0])
-    examined = sum(1 for r in results if r["n"] > 0 and r["rc"] != 2) + (rules["n"] if rules else 0)
-    why = "; ".join(notes)
-    if examined == 0 and worst == 0:
-        print(f"{leg}: 0 check(s) examined — nothing in scope ({why})")
-    else:
-        print(f"{leg}: {examined} check(s) examined ({why})")
-    blocks = [f"{r['name']} exit {r['rc']}:\n{r['out']}" for r in results if r["rc"] != 0]
-    if rules and rules["rc"] != 0:
-        blocks.append(f"jev rules ({', '.join(lay['ruleDirs'])}) exit {rules['rc']}:\n{rules['out']}")
-    if blocks:
-        print("\n\n".join(blocks))
-    # A passing check contributes its count line and its `warning: ` lines: a warning never moves the exit code, so
-    # this is where a caller sees it. Read from stdout only, since uv writes its own `warning:` lines to stderr.
-    passed = [ln for r in results if r["rc"] == 0 for ln in [r["head"], *r["warnings"]]]
-    if passed:
-        print("\n" + "\n".join(passed))
-    return worst
+    return report(leg, results, rules, notes, lay["ruleDirs"])
 
 
 if __name__ == "__main__":

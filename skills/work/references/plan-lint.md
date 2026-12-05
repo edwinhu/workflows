@@ -49,6 +49,28 @@ sits here because plan-lint is the gate both dispatch and redispatch run, and a 
 round-1 artifacts is where it pays. A task whose `work` cites the check id and the column claims the fix
 is data, not declaration, and the finding drops to `minor`. Unparseable table: `data-outputs-unparseable`.
 
+`plan-only-check-fails` (R29, `major`) also reads the tree. A constraint that declares
+`INPUTS = "plan"` reads nothing but the plan, and no task may edit the plan, so once it fails it fails
+every round. For a plan whose `workflow:` is not `work`, plan-lint writes the plan text to a temp file,
+runs `bin/workflow-check <wf> --plan-only` on it (project dir: the plan's `projectDir`, else the temp
+dir; 120 s timeout) and reports one finding per failing constraint at `plan-only check <constraint>`,
+with the constraint's finding lines as evidence. It fails closed: a crash, a timeout or any other exit
+that is not 0 or 1 is `plan-only-check-unrun` (`major`), and the message names the fault. A workflow
+the layout cannot resolve is already `workflow-unknown`, so R29 does not run for it.
+
+`provenance-gate-no-reject-policy` (R30, `major`) is reported on `task <id>` when three things hold:
+- one sentence of the task's `work` or `acceptance` joins a provenance verification (`verify_provenance`,
+  or `provenance` followed within three words by gate, verif* or check) to `exit 0` / `exits 0`, or
+  its `acceptanceCmd` runs one;
+- the task or `authorityExtra` limits it to one job (`one job`, `one batch job`, `exactly one job`, any
+  case);
+- neither declares what happens to rejected records: no reject or unfound word followed in its clause
+  by polic*, disposition, exclud*, drop*, listed, report*, allow* or tolera*, and no threshold such as
+  `at least 45 of 50`, `at least 90%` or `<= 3 rejects`.
+
+A model batch rarely verifies every record, so that gate cannot pass on the one job the task may run.
+To clear the finding, declare a disposition, a threshold, or permission for a second job.
+
 ## What each tier cannot do
 
 Tier 1 cannot tell a missing artifact from one already in the tree — that is tier 2. Tier 2 cannot

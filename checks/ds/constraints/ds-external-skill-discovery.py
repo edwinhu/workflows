@@ -15,6 +15,7 @@ from pathlib import Path
 
 CONSTRAINT = "ds-external-skill-discovery"
 SEVERITY = "hard"
+INPUTS = "plan"
 
 # External skills that have examples/ or references/ directories worth checking.
 # Extend as new sibling skills acquire examples.

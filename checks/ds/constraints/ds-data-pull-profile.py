@@ -18,6 +18,7 @@ from pathlib import Path
 
 CONSTRAINT = "ds-data-pull-profile"
 SEVERITY = "hard"
+INPUTS = "plan"
 
 # Numeric-size triggers. Match rows first (more specific), then MB.
 # Examples matched:
