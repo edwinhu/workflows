@@ -205,6 +205,7 @@ Design: `docs/DESIGN-routing.md`.
 
 | Situation | Wrong move | Right move |
 |---|---|---|
+| `farm.sh` cannot launch a row (routing failed, no wrapper on PATH, read-only TMPDIR) | Fall back to `Agent`, `Workflow` or doing the delegated work inline | Stop and report farm.sh's error verbatim: the plugin's guard denies the fallback, and the user decides how to delegate |
 | Per-document LLM coding/extraction over many files | Use `--tasks` fan-out to have agents read each document | Use `batch-router`, which picks the Claude, OpenAI or Gemini batch job |
 | Writing style (fonts, hex colours, "X-style look") into a chart brief | The child follows the brief over its rules; `farm.sh` refuses the row | The subagent's rules own style; the brief says what to show. Only the user's verbatim style words go in a row's `userStyle` |
 | A row with no `"workflow"` | `farm.sh` refuses the run at launch (exit 2) and nothing spends: a row's output is gated by its workflow's checks, so it must say which | Set `"workflow": "<wf>"` (any workflow `bin/workflow-check <wf> --list` resolves: `ds`, `dev`, `writing`, `writing/legal`, …) or `"workflow": "none"` out loud. A persona implies one: its name with `/` for `-` (`writing-legal` is `writing/legal`); a read-only persona implies none |
