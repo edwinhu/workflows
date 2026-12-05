@@ -47,6 +47,13 @@ means climbing `../..` — that climb is the signal you wanted `${CLAUDE_PLUGIN_
 - If the skill description contains process summary, Claude follows the short description instead of reading the detailed flowchart. Keep descriptions trigger-only.
 - Enforcement works best when the consequence targets the drive that motivated the shortcut (e.g., "skipping steps is anti-helpful" not just "don't skip steps").
 
+## Review rules
+
+Local /code-review reads these; REVIEW.md carries the same rules for the managed reviewer.
+- Public repo: no client, matter, person or other non-generic name in code, fixtures, docs or commit text.
+- A behaviour change ships with a test that failed first; never delete, skip or weaken an assertion, widen a threshold, or make a check advisory to get green.
+- A new state file needs the State Files audit below first.
+
 ## State Files
 
 **IRON LAW: NO NEW STATE FILE WITHOUT AUDITING THE EXISTING ONES FIRST — AND THE AUDIT MEANS
