@@ -15,6 +15,8 @@ Deterministic rules for data analysis tasks (statistical analysis, modeling, vis
 
 ## Index
 
+Before any chart code, invoke `Skill(dataviz)` for form, marks, labels, ticks and the palette validator. A3-A6 are ds's design-system parameters; where they disagree with dataviz (face, label case, interactivity on a static exhibit), A3-A6 win. If dataviz is unavailable, A3-A6 alone bind.
+
 | ID | Constraint | File | Description |
 |----|------------|------|-------------|
 | A1 | Robustness Checks | [ds-robustness-menu.md](${CLAUDE_PLUGIN_ROOT}/rules/ds-robustness-menu.md) | Beyond spec curves — placebo tests, IV, RDD, bootstrap, leave-one-out |
