@@ -72,12 +72,17 @@ const isRedGated = t => typeof t.redCommand === 'string'
 // task.kind picks the implementer's entry in args.routing.kindModels; absent means judgement. Checked
 // with or without a routing map, so a typo'd kind fails here rather than silently routing as judgement.
 const TASK_KINDS = ['script', 'judgement', 'review', 'bulk']
+// task.effort pins the implementer's reasoning effort; the same set route.ts accepts for a kind.
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 for (const t of taskList) {
   if (!t.id || !t.name || !t.work || !t.acceptance) {
     throw new Error(`work: task missing id/name/work/acceptance: ${JSON.stringify(t)}`)
   }
   if (t.kind !== undefined && t.kind !== null && !TASK_KINDS.includes(t.kind)) {
     throw new Error(`work: task ${t.id}: kind must be one of ${TASK_KINDS.join('|')}: ${JSON.stringify(t.kind)}`)
+  }
+  if (t.effort !== undefined && t.effort !== null && !EFFORTS.includes(t.effort)) {
+    throw new Error(`work: task ${t.id}: effort must be one of ${EFFORTS.join('|')}: ${JSON.stringify(t.effort)}`)
   }
   if (t.redCommand !== undefined && t.redCommand !== null) {
     if (typeof t.redCommand !== 'string' || !t.redCommand.trim()) {
@@ -455,7 +460,20 @@ const lensLegModel = isModel(lensArg.model) ? lensArg.model
 // agentic coding. Verifiers judge ONE task against ONE criterion with the evidence handed to them —
 // bounded, so they sit lower. The scored leg reports COUNT FIELDS and the JS computes the composite,
 // so it has no judgement to downgrade.
-const implementerEffort = args.implementerEffort === undefined ? 'xhigh' : (args.implementerEffort || null)
+// Implementer effort, highest first: task.effort; an explicit args.implementerEffort (null omits the
+// key); the routed decision for the task's kind; xhigh. Only a NAMED kind reads the table: unlike
+// model routing, a missing kind is not judgement here, or every kindless implementer would drop
+// from xhigh to judgement's effort on a default dispatch.
+const routingDecisions = routingArg.decisions && typeof routingArg.decisions === 'object' && !Array.isArray(routingArg.decisions)
+  ? routingArg.decisions : {}
+const routedEffort = kind => {
+  const e = kind ? routingDecisions[kind]?.effort : undefined
+  return EFFORTS.includes(e) ? e : null
+}
+const implementerEffortFor = t =>
+  t.effort ? t.effort
+    : args.implementerEffort !== undefined ? (args.implementerEffort || null)
+    : (routedEffort(t.kind) || 'xhigh')
 const verifierEffort = args.verifierEffort === undefined ? 'medium' : (args.verifierEffort || null)
 const scoredEffort = args.scoredEffort === undefined ? 'low' : (args.scoredEffort || null)
 const optIf = (k, v) => (v ? { [k]: v } : {})
@@ -1061,7 +1079,7 @@ for (const wave of staged ? [] : IMPLEMENT_WAVES) {
         : []),
       '- If blocked, set done=false and list blockers; do not loosen the acceptance to pass.',
     ].join('\n'),
-    { label: `implement:${t.id}`, phase: 'Implement', schema: IMPL_SCHEMA, ...agentTypeOpt(t.agentType || implementerAgentType), ...optIf('model', implementerModelFor(t)), ...optIf('effort', implementerEffort) }
+    { label: `implement:${t.id}`, phase: 'Implement', schema: IMPL_SCHEMA, ...agentTypeOpt(t.agentType || implementerAgentType), ...optIf('model', implementerModelFor(t)), ...optIf('effort', implementerEffortFor(t)) }
   )
   // The agent's own id is not evidence — this leg was dispatched for a known task, so stamp it.
   const record = r ? { ...r, id: t.id } : { id: t.id, done: false, changedFiles: [], evidence: '', blockers: ['agent died or was skipped'] }
