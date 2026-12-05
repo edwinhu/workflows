@@ -32,6 +32,8 @@ reason that names the runner, which a bare `permissions.deny` rule cannot do. Th
 hook exempts `FARM_OUT_CHILD=1` (our own runners' children, else farm-team.sh
 blocks itself) and named agent types like Explore/Plan/librarian. Add to its
 `case` to exempt another one.
+The plugin's own farm-routing guard (`hooks/guards/farm-routing.ts`) enforces the
+same rule wherever the plugin loads; `WORKFLOWS_AGENT_TOOL=allow` opts out.
 
 **Delegating is a choice the hook cannot make for you** — the `Agent|Workflow`
 branch only redirects delegation you already chose. To make a project refuse

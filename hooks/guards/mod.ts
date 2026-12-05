@@ -12,6 +12,7 @@ import { bunParallelGuard } from './bun-test.ts'
 import { cronDeleteGuard, cronRecord } from './cron-delete.ts'
 import { edgarSourceGuard } from './edgar-source.ts'
 import { farmDetachGuard } from './farm-detach.ts'
+import { farmRoutingGuard } from './farm-routing.ts'
 import { imageReadGuard } from './image-read.ts'
 import { pgrepSelfMatch } from './pgrep.ts'
 import { readGuard } from './read-guard.ts'
@@ -40,6 +41,7 @@ export const GUARDS: GuardSpec[] = [
   { script: 'bun-parallel-guard.ts', gate: 'BUN PARALLEL GUARD', event: 'PreToolUse', tools: ['Bash'], guard: bunParallelGuard },
   { script: 'farm-detach-guard.ts', gate: 'FARM DETACH GUARD', event: 'PreToolUse', tools: ['Bash'], guard: farmDetachGuard },
   { script: 'cron-delete-guard.ts', gate: 'CRON DELETE GUARD', event: 'PreToolUse', tools: ['CronDelete'], guard: cronDeleteGuard },
+  { script: 'farm-routing-guard.ts', gate: 'FARM ROUTING GUARD', event: 'PreToolUse', tools: ['Agent', 'Task', 'Workflow'], guard: farmRoutingGuard },
   { script: 'atomic-constraint-guard.ts', gate: 'ATOMIC CONSTRAINT GUARD', event: 'PostToolUse', tools: ['Edit', 'Write'], guard: atomicConstraintGuard },
   { script: 'typst-convention-guard.ts', gate: 'TYPST CONVENTION GUARD', event: 'PostToolUse', tools: ['Edit', 'Write'], guard: typstConventionGuard },
   { script: 'validate-skill-paths.ts', gate: 'VALIDATE SKILL PATHS', event: 'PostToolUse', tools: ['Edit', 'Write'], guard: validateSkillPaths },
@@ -56,7 +58,7 @@ const RESERVED = new Set(['tool', 'tool_use_id', 'consent'])
 
 /** Each variable read by its literal name: `claude plugin validate` lists them, and requires it. */
 async function readEnv($: $): Promise<Record<EnvName, string | undefined>> {
-  const [a, b, c, d, e, f, g, h, i, j] = await Promise.all([
+  const [a, b, c, d, e, f, g, h, i, j, k, l] = await Promise.all([
     $.env.get('LOOK_AT_NESTED'),
     $.env.get('READ_GUARD_BYTES'),
     $.env.get('COMPACT_THRESHOLD'),
@@ -67,10 +69,13 @@ async function readEnv($: $): Promise<Record<EnvName, string | undefined>> {
     $.env.get('TMP'),
     $.env.get('WORK_ALLOW_CRON_DELETE'),
     $.env.get('GUARD_NOW_MS'),
+    $.env.get('FARM_OUT_CHILD'),
+    $.env.get('WORKFLOWS_AGENT_TOOL'),
   ])
   return {
     LOOK_AT_NESTED: a, READ_GUARD_BYTES: b, COMPACT_THRESHOLD: c, COMPACT_INTERVAL: d,
     CLAUDE_CODE_SESSION_ID: e, TMPDIR: f, TEMP: g, TMP: h, WORK_ALLOW_CRON_DELETE: i, GUARD_NOW_MS: j,
+    FARM_OUT_CHILD: k, WORKFLOWS_AGENT_TOOL: l,
   }
 }
 
@@ -181,7 +186,7 @@ export function registerGuards(on: On, specs: readonly GuardSpec[] = GUARDS): vo
   // after it must hand back that result, never run the call a second time.
   const settled = new Map<string, ToolCallResult>()
 
-  on('tool.call', { tool: /^(Read|Bash|Edit|Write|Monitor|CronDelete|CronCreate)$/ }, async ($, e, next) => {
+  on('tool.call', { tool: /^(Read|Bash|Edit|Write|Monitor|CronDelete|Agent|Task|Workflow|CronCreate)$/ }, async ($, e, next) => {
     const [sessionId, cwd, env] = await Promise.all([$.session.id(), $.session.cwd(), readEnv($)])
     const io = modIO($, env, cwd, sessionId)
     const input = e as unknown as Record<string, unknown>

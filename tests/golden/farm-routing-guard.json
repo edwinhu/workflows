@@ -1,0 +1,554 @@
+{
+  "hook": "farm-routing-guard",
+  "cases": [
+    {
+      "name": "deny-agent-general-purpose",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "general-purpose",
+          "description": "review",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "deny-agent-no-subagent-type",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "description": "review",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "deny-agent-empty-subagent-type",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "deny-agent-non-string-subagent-type",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": [
+            "Explore"
+          ],
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "deny-agent-near-miss-explorer",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "Explorer",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "deny-agent-workflows-without-colon",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "workflows",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "deny-agent-prefixed-namespace",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "xworkflows:dev",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "deny-task-general-purpose",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Task",
+        "tool_input": {
+          "subagent_type": "general-purpose",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "deny-workflow",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Workflow",
+        "tool_input": {
+          "script": "export default async () => {}"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "deny-workflow-named-agent-type-is-no-exemption",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Workflow",
+        "tool_input": {
+          "script": "x",
+          "subagent_type": "Explore"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "deny-farm-out-child-zero",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "general-purpose",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "0",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "deny-opt-out-wrong-value",
+      "kind": "deny",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "general-purpose",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": "1"
+      },
+      "tsExpected": {
+        "stdoutSha256": "0d3e605d8315a6d734080c7ff8598ea99d5736d70bb5491991bb756f808a1c54",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-agent-explore",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "Explore",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-agent-plan",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "Plan",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-agent-librarian",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "librarian",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-agent-codex-rescue",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "codex:rescue",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-agent-statusline-setup",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "statusline-setup",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-agent-workflows-namespace",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "workflows:ds-reviewer",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-agent-plugin-dev-namespace",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "plugin-dev:agent-creator",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-task-explore",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Task",
+        "tool_input": {
+          "subagent_type": "Explore",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-farm-out-child-agent",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "general-purpose",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "1",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-farm-out-child-workflow",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Workflow",
+        "tool_input": {
+          "script": "x"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "1",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-opt-out-agent",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "general-purpose",
+          "prompt": "delegate the review"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": "allow"
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-opt-out-workflow",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Workflow",
+        "tool_input": {
+          "script": "x"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": "allow"
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    },
+    {
+      "name": "allow-non-routed-tool",
+      "kind": "allow",
+      "stdin": {
+        "session_id": "golden-farm-routing",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Read",
+        "tool_input": {
+          "file_path": "/x/notes.md"
+        }
+      },
+      "env": {
+        "FARM_OUT_CHILD": "",
+        "WORKFLOWS_AGENT_TOOL": ""
+      },
+      "tsExpected": {
+        "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "fs": {}
+      }
+    }
+  ]
+}

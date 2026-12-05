@@ -47,6 +47,8 @@ export const ENV_NAMES = [
   'TMP',
   'WORK_ALLOW_CRON_DELETE',
   'GUARD_NOW_MS',
+  'FARM_OUT_CHILD',
+  'WORKFLOWS_AGENT_TOOL',
 ] as const
 export type EnvName = (typeof ENV_NAMES)[number]
 

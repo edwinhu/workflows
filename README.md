@@ -139,6 +139,8 @@ These skills have `user-invocable: false` — Claude loads them automatically wh
 
 `farm-out` is the dispatcher `work` runs its agents through — `work-dispatch.sh` uses the sibling copy
 by default, so the plugin dispatches without an outside install. It fetches its own SDK on first run.
+The plugin's own farm-routing guard denies `Workflow` and non-allowlisted `Agent`/`Task` calls with a
+pointer to `farm.sh`; `WORKFLOWS_AGENT_TOOL=allow` opts out.
 
 ### Internal Workflow Phases
 
