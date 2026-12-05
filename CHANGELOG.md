@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`farm.sh --tasks` uses Bash `run_in_background` as its main-thread transport:** when stdout (or, through a pipe, the parent's stdout) resolves via `/proc` to a Claude Code task output file (`/claude-<uid>/<proj>/<session>/tasks/<id>.output`), `farm.sh` appends `attended=1` to the row's `START` event so the run registers in the task list, is stoppable via `TaskStop`, and wakes once through the harness on exit. `hooks/watch/watcher.ts` skips `DONE`/`GONE` wakes for `attended=1` farm runs (`harnessReported` in `hooks/watch/runs.ts`; `WAIT` alerts, `/farm`, and `farm-status` stay unchanged) and `hooks/early-stop.ts` `liveOwnedRuns` excludes them (`liveBackgroundJobs` already counts a live `run_in_background` process as a wake). `hooks/guards/farm-detach.ts` flips to deny `run_in_background` only when combined with `--detach`, and `skills/farm-out/SKILL.md` recommends `run_in_background` without `--detach` with `--detach` as the outlive-the-session fallback.
+
 ### Fixed
 
 - **The shipped `fixtures/clean` passes the rules leg of its own gate:** Jev `T-TRANSITION` scored p=0.95 on `notes.typ:12` and `:18` because sections 2 and 3 opened cold. Each now opens with a bridge from the previous section's point (`Now that the trend line is made, turn to the panel behind it: ...`); `notes.pdf` is recompiled and re-pinned in `scan-public-privacy.ts`. After: all five workshop rules MET (T-TRANSITION 0.02), constraints exit 0.
