@@ -352,8 +352,8 @@ LEGACY_MODELS = {
     "claude-fable-5-1": ("anthropic", "frontier", 5.0, 25.0, None, None),
     "gpt-6-luna": ("openai", "cheap", 0.05, 0.25, 272_000, (0.10, 0.375)),
     "gpt-6.1-terra": ("openai", "mid", 0.50, 2.50, 272_000, (1.00, 3.75)),
-    "gpt-6.1-sol": ("openai", "top", 1.00, 5.00, 272_000, (2.00, 7.50)),
-    "gpt-6-astra": ("openai", "frontier", 5.00, 25.00, 272_000, (10.00, 37.50)),
+    "gpt-6.2-sol": ("openai", "top", 1.00, 5.00, 272_000, (2.00, 7.50)),
+    "gpt-6.2-astra": ("openai", "frontier", 4.00, 20.00, 272_000, (8.00, 30.00)),
     "gemini-3.5-flash-lite": ("gemini", "cheap", 0.15, 1.25, None, None),
     "gemini-3.8-flash": ("gemini", "mid", 0.375, 1.875, None, None),
 }
@@ -401,11 +401,11 @@ OPENAI_PAGE = """### Batch pricing data
 
 | Model | Short context input | Short context output | Short context cached input | Long context input | Long context output |
 | --- | --- | --- | --- | --- | --- |
+| gpt-6.2-astra | $4.00 | $20.00 | $0.20 | $8.00 | $30.00 |
 | gpt-6.2-sol | $1.00 | $5.00 | $0.05 | $2.00 | $7.50 |
+| gpt-6.3-sol | $0.90 | $4.50 | $0.045 | $1.80 | $6.75 |
 | gpt-6-luna | $0.05 | $0.25 | $0.005 | $0.10 | $0.375 |
-| gpt-6.1-sol | $1.00 | $5.00 | $0.05 | $2.00 | $7.50 |
 | gpt-6.1-terra | $0.50 | $2.50 | $0.025 | $1.00 | $3.75 |
-| gpt-6-astra | $5.00 | $25.00 | $0.50 | $10.00 | $37.50 |
 """
 # Three tabs per model (Standard, Priority, Batch), the shape of the live page.
 _TAB = " | Input (text, image, video, audio)\n | Global\n | ${i} | $0.1 | N/A\n | \n | Text output (response and reasoning)\n | Global\n | ${o} | $9 | N/A\n | \n"
@@ -423,7 +423,7 @@ GEMINI_PAGE = ("Header\n | \n"
 
 def _catalogs(**over):
     base = {"anthropic": {"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1"},
-            "openai": {"gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra"},
+            "openai": {"gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"},
             "gemini": {"gemini-3.5-flash-lite", "gemini-3.8-flash"}}
     base.update(over)
     return base, {}
@@ -517,7 +517,7 @@ def test_refresh_without_changes_does_not_rewrite(tmp_path, monkeypatch, capsys)
     pages, pe = _pages(anthropic=ANTHROPIC_PAGE.replace("$1.10", "$1"))
     monkeypatch.setattr(refresh, "fetch_catalogs", lambda: (cats, ce))
     monkeypatch.setattr(refresh, "fetch_pages", lambda: (pages, pe))
-    refresh.refresh_cli(p, date(2026, 11, 4))  # same asOf as the committed table
+    refresh.refresh_cli(p, date(2026, 12, 4))  # same asOf as the committed table
     assert "no change" in capsys.readouterr().out
 
 
@@ -529,7 +529,7 @@ def test_propose_detects_new_family_and_writes_nothing(tmp_path, monkeypatch, ca
         gemini={"gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-neon", "text-embedding-005"},
         anthropic={"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1",
                    "claude-fable-5-2", "claude-opus-4-8", "claude-opus-4-5-20251101"},
-        openai={"gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6.2-sol", "gpt-5.6-luna",
+        openai={"gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-sol", "gpt-5.6-luna",
                 "gpt-image-2", "gpt-realtime"})
     pages, _ = _pages()
     monkeypatch.setattr(refresh, "fetch_catalogs", lambda: (cats, ce))
@@ -543,7 +543,9 @@ def test_propose_detects_new_family_and_writes_nothing(tmp_path, monkeypatch, ca
     assert ("openai", "gpt image") not in fams and ("openai", "gpt realtime") not in fams
     assert all("20251101" not in m["id"] for f in rep["families"] for m in f["models"])
     tiers = {t["current"]: t for t in rep["tiers"]}
-    assert [c["id"] for c in tiers["gpt-6.1-sol"]["candidates"]] == ["gpt-6.2-sol"]
+    assert [c["id"] for c in tiers["gpt-6.2-sol"]["candidates"]] == ["gpt-6.3-sol"]
+    assert tiers["gpt-6.2-sol"]["candidates"][0]["price"] == {"in": 0.9, "out": 4.5, "long": [1.8, 6.75]}
+    assert "gpt-6.2-astra" not in tiers  # nothing newer in the astra family
     assert tiers["claude-fable-5-1"]["candidates"][0]["price"] == {"in": 4.0, "out": 20.0}
     neon = tiers["gemini-3.8-flash"]["candidates"][0]
     assert neon["id"] == "gemini-4-neon" and neon["codename_no_published_tier"] is True
@@ -571,3 +573,14 @@ def test_cli_refresh_and_propose_are_exclusive_and_skip_job_args(monkeypatch):
     monkeypatch.setitem(sys.modules, "batch_refresh", refresh)
     assert route.main(["--propose", "--json", "--table", "/x.json"]) == 0
     assert str(seen["path"]) == "/x.json" and seen["js"] is True
+
+
+def test_incomplete_reason_counts_a_forced_function_call_as_answered():
+    done = {"object": "response", "status": "completed"}
+    call = {"type": "function_call", "name": "answer", "arguments": '{"x": 1}'}
+    assert openai._incomplete_reason({**done, "output": [{"type": "reasoning"}, call]}) is None
+    text = {"type": "message", "content": [{"type": "output_text", "text": "hi"}]}
+    assert openai._incomplete_reason({**done, "output": [text]}) is None
+    empty = openai._incomplete_reason({**done, "output": [{"type": "reasoning"}]})
+    assert empty == {"status": "completed", "reason": "no output_text content"}
+    assert openai._incomplete_reason({**done, "output": [{**call, "arguments": ""}]}) == empty
