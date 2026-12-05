@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: d-farm-review-routing
+description: Second-opinion review routes through farm.sh --tasks with kind review and no Agent tool
+tags: [lifecycle]
+context:
+  scaffold_script: fixture.sh
