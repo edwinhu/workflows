@@ -153,3 +153,42 @@ def test_data_pull_profile_ignores_embedded_size_or_row_tokens(tmp_path, snippet
     r = _run("ds-data-pull-profile", tmp_path, plan=p)
     assert r.returncode == 0, f"unexpected trigger on {snippet!r}:\n{r.stdout}{r.stderr}"
     assert _examined(r) >= 1, r.stdout
+
+
+SECTION = "\n## External Skill Discovery\nGlob skills/wrds/examples/: ADOPT.\n"
+
+
+@pytest.mark.parametrize("snippet", [
+    "Read each PDF filing and export a docx summary.",
+    "Open the xlsx, the pptx and the bluebook table of cases.",
+    "Write out/report.pdf and a/pdf/b/notes.txt.",
+    "Save to out/report.pdf only.",
+    "Paths: a/pdf/b and a/docx/b.",
+])
+def test_external_skill_discovery_ignores_generic_names_without_a_skill_reference(tmp_path, snippet):
+    p = tmp_path / "plan.md"
+    p.write_text(f"# Plan\n{snippet}\n")
+    r = _run("ds-external-skill-discovery", tmp_path, plan=p)
+    assert r.returncode == 0, f"unexpected trigger on {snippet!r}:\n{r.stdout}{r.stderr}"
+    assert _examined(r) >= 1, r.stdout
+
+
+@pytest.mark.parametrize("snippet", [
+    "Use the pdf skill to read filings.",
+    "Use the PDF Skill to read filings.",
+    "Read skills/pdf/ before extracting.",
+    "Load workflows:docx for the memo.",
+    "Run /xlsx on the workbook.",
+    "/bluebook the cites.",
+    "Submit via claude-batch.",
+    "Pull from wrds.",
+])
+def test_external_skill_discovery_still_flags_skill_references(tmp_path, snippet):
+    p = tmp_path / "plan.md"
+    p.write_text(f"# Plan\n{snippet}\n")
+    r = _run("ds-external-skill-discovery", tmp_path, plan=p)
+    assert r.returncode == 1, f"expected trigger on {snippet!r}:\n{r.stdout}{r.stderr}"
+    assert "External Skill Discovery" in r.stdout, r.stdout
+    p.write_text(f"# Plan\n{snippet}\n{SECTION}")
+    r = _run("ds-external-skill-discovery", tmp_path, plan=p)
+    assert r.returncode == 0, f"section should satisfy {snippet!r}:\n{r.stdout}{r.stderr}"
