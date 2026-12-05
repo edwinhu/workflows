@@ -139,6 +139,31 @@ describe('work-hold.sh refuses on a CRITICAL finding', () => {
     expect(r.stdout).toContain('human-dependency (goal)')
     expect(existsSync(join(dir, `work-hold-${sid}.json`))).toBe(false)
   })
+
+  // A lint that dies (exit not 0/1) must fail closed.
+  test('a hold-lint that cannot run refuses, and arms nothing', () => {
+    const dir = mkTmp('holdlint-dead-')
+    const sid = 'holdlint-dead'
+    const shimDir = join(dir, 'shim')
+    mkdirSync(shimDir, { recursive: true })
+    writeFileSync(join(shimDir, 'bun'), '#!/usr/bin/env bash\nexit 139\n', { mode: 0o755 })
+    mkdirSync(join(dir, 'scripts'), { recursive: true })
+    writeFileSync(join(dir, 'scripts', 'measure.sh'), '#!/usr/bin/env bash\nexit 1\n', { mode: 0o755 })
+    const r = spawnSync('bash', [ARM, 'bash scripts/measure.sh --rate-below 0.01'], { timeout: 120_000,
+      encoding: 'utf8',
+      cwd: dir,
+      env: {
+        ...HERMETIC_ENV,
+        TMPDIR: dir,
+        CLAUDE_CODE_SESSION_ID: sid,
+        WORK_HOLD_COMPACT_WINDOW: '0',
+        PATH: `${shimDir}:${HERMETIC_ENV.PATH}`,
+      },
+    })
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('Not armed')
+    expect(existsSync(join(dir, `work-hold-${sid}.json`))).toBe(false)
+  })
 })
 
 // ---------------------------------------------------------------- the CHECK-LESS form

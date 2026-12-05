@@ -306,7 +306,8 @@ PY
 # LINT THE CHECK AS A SPECIFICATION, not just as a runtime fact. The two refusals above are
 # behavioural (green, or could-not-run); these are the rules SKILL.md states and nothing enforced
 # until 2026-09-21, when two gates passed arm-time validation and were still mis-specified.
-# A critical refuses; anything else is printed and armed anyway, because "the gate measures the
+# A critical refuses, and so does a lint that exits other than 0 or 1, since an unlinted check is
+# not a clean one; any other finding is printed and armed anyway, because "the gate measures the
 # wrong property" is judgment and stays the session's problem.
 LINT="$(dirname "$(readlink -f "$0")")/hold-lint.ts"
 if [ -r "$LINT" ] && command -v bun >/dev/null 2>&1; then
@@ -319,16 +320,21 @@ if [ -r "$LINT" ] && command -v bun >/dev/null 2>&1; then
   else
     LINT_OUT=$(bun "$LINT" "$CHECK" 2>&1); LINT_RC=$?
   fi
-  if [ "$LINT_RC" -eq 1 ]; then
-    printf '%s\n' "$LINT_OUT"
-    if printf '%s' "$LINT_OUT" | grep -q "^CRITICAL"; then
-      # "Not armed" has to be TRUE on disk. The state file is written above (the rubric has to be
-      # pinned from the same parse), and leaving it behind on a refusal arms the hold anyway: the
-      # Stop hook reads the file, not this exit code. No ledger line exists yet, so nothing restores it.
-      if [ -n "$PRIOR_STATE" ]; then printf '%s' "$PRIOR_STATE" > "$STATE"; else rm -f "$STATE"; fi
-      echo "work-hold: fix the critical finding(s) above first. Not armed." >&2
-      exit 2
-    fi
+  REFUSAL=""
+  case "$LINT_RC" in
+    0) ;;
+    1) printf '%s\n' "$LINT_OUT"
+       printf '%s' "$LINT_OUT" | grep -q "^CRITICAL" && REFUSAL="fix the critical finding(s) above first" ;;
+    *) printf '%s\n' "$LINT_OUT"
+       REFUSAL="hold-lint could not run (exit $LINT_RC), so the check is unlinted" ;;
+  esac
+  if [ -n "$REFUSAL" ]; then
+    # "Not armed" has to be TRUE on disk. The state file is written above (the rubric has to be
+    # pinned from the same parse), and leaving it behind on a refusal arms the hold anyway: the
+    # Stop hook reads the file, not this exit code. No ledger line exists yet, so nothing restores it.
+    if [ -n "$PRIOR_STATE" ]; then printf '%s' "$PRIOR_STATE" > "$STATE"; else rm -f "$STATE"; fi
+    echo "work-hold: $REFUSAL. Not armed." >&2
+    exit 2
   fi
 fi
 
