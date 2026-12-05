@@ -216,6 +216,21 @@ def check_pdf_size(path: str, max_mb: int = 50) -> bool:
     return size_mb <= max_mb
 ```
 
+## Server-side page slicing (`processing.page_options`): measured on Cloud
+
+The [Developer doc](https://ai.google.dev/gemini-api/docs/document-processing#customize-document-processing) (Developer API, not for production) says Gemini 3 and 4 models accept `processing: {type: "static", page_options: {start_page, end_page, content_layers}}` on an Interactions document block and bill only the slice. Measured on Cloud (Vertex, global, Interactions, `gs://` URI, 108-page PDF, page 77 only, 2026-12-03):
+
+| Model | Default resolution | `resolution: "low"` |
+|---|---|---|
+| `gemini-3.1-flash-lite`, `gemini-3.5-flash-lite` | 59,280 image tokens (whole PDF) | 30,324 (whole PDF) |
+| `gemini-4-hydrogen`, `gemini-4-carbon` | 520 (one page) | 266 (one page) |
+
+- Gemini 3.x on Cloud accepts `page_options` without error and bills every page; only Gemini 4 slices. Check `usage.input_tokens_by_modality` on one row before relying on a slice.
+- `resolution` goes on the outer document block; inside `page_options` it returns 400 `Unknown parameter`.
+- With no `processing` block, Gemini 4 sends the text layer as well as page images (59,280 image + 61,588 text), so a whole-document read costs about twice what it does on 3.x.
+- Slicing exists only in Interactions. Cloud Batch takes GenerateContentRequest JSONL, so a sliced read runs Standard or Flex, never Batch. At Gemini 4 batch prices (hydrogen $0.75/MTok input vs 3.1 Flash-Lite $0.125), slicing beats a whole-PDF Flash-Lite batch only when the slice is under about a sixth of the document.
+- To keep Batch pricing and still send page images, pre-cut the pages locally (pymupdf `insert_pdf(from_page=, to_page=)` or the splitter above), upload the cut PDFs to GCS, and batch them as `fileData`. Locate pages with an existing TOC or a cheap `page_text` pass first.
+
 ## Prompt-only JSON fallback
 
 For free-text/prompt-only responses, try direct JSON parsing then code-fence/object extraction; reject parse failures rather than fabricating an empty success. Inspect finish reasons first; this does not repair truncated JSON.
