@@ -35,6 +35,7 @@ import math
 import re
 import sys
 import unicodedata
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -212,11 +213,15 @@ def _cell_to_str(value: Any) -> str:
     return str(value)
 
 
+# Open pymupdf documents hold a file descriptor; cap them to stay under ulimit -n.
+_MAX_OPEN_PDFS = 64
+
+
 class _SourceCache:
     """Per-run in-memory cache of opened PDFs, spreadsheets, and text files."""
 
     def __init__(self) -> None:
-        self._pdfs: dict[Path, pymupdf.Document] = {}
+        self._pdfs: OrderedDict[Path, pymupdf.Document] = OrderedDict()
         self._pdf_pages: dict[tuple[Path, int], tuple[pymupdf.Rect, list[tuple[Any, ...]]]] = {}
         self._xlsx: dict[Path, tuple[list[str], dict[str, tuple[list[Any], list[list[Any]]]]]] = {}
         self._csv: dict[Path, tuple[list[Any], list[list[Any]]]] = {}
@@ -239,9 +244,17 @@ class _SourceCache:
 
     def get_pdf(self, path: Path) -> pymupdf.Document:
         doc = self._pdfs.get(path)
-        if doc is None:
-            doc = pymupdf.open(path)
-            self._pdfs[path] = doc
+        if doc is not None:
+            self._pdfs.move_to_end(path)
+            return doc
+        doc = pymupdf.open(path)
+        self._pdfs[path] = doc
+        while len(self._pdfs) > _MAX_OPEN_PDFS:
+            _old, evicted = self._pdfs.popitem(last=False)
+            try:
+                evicted.close()
+            except Exception:
+                pass
         return doc
 
     def get_pdf_page_words(self, path: Path, page_number: int) -> tuple[pymupdf.Rect, list[tuple[Any, ...]]]:
