@@ -29,7 +29,7 @@ REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd) || exit 1
 HOOKS_JSON="$REPO/hooks/hooks.json"
 HOOK_SRC="$REPO/hooks/early-stop.ts"
 
-MODEL=${EARLY_STOP_LIVE_MODEL:-claude-haiku-4-5-20251001}
+MODEL=${EARLY_STOP_LIVE_MODEL:-claude-haiku-5-5}
 BUDGET=${EARLY_STOP_LIVE_BUDGET:-2}
 RUN_TIMEOUT=${EARLY_STOP_LIVE_TIMEOUT:-300}
 
