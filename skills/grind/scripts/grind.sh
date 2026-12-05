@@ -534,7 +534,7 @@ push_phone() {
   [ -n "$PUSH" ] || return 0
   command -v claude >/dev/null 2>&1 || { warn "--push: claude not on PATH"; return 0; }
   timeout 120 claude -p "Call the PushNotification tool exactly once with this message, verbatim: $1" \
-    --model claude-haiku-4-5-20251001 --allowedTools=PushNotification </dev/null >/dev/null 2>&1 \
+    --model claude-haiku-5-5 --allowedTools=PushNotification </dev/null >/dev/null 2>&1 \
     || warn "--push: phone push failed"
   return 0
 }
