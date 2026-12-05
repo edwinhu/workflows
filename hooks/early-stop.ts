@@ -31,10 +31,12 @@
  *      Any other check-less hold carries a goal, which `work-hold.ts` judges and blocks on. And a
  *      `stop_hook_active` stop, which `work-hold.ts` skips unread, is judged here with the hold's goal as
  *      the mandate; rule 2's per-turn cap bounds the hold-block, this-block chain.
- *   4. NEVER BLOCKS WHILE THE WATCHER WILL WAKE THE SESSION. When a farm or work run this session
- *      launched is still live and the watcher mod (`hooks/watch/watcher.ts`) is running here — its
- *      beacon is fresh — the owed work is in flight and its finish arrives as a `$.prompt.submit`, so a
- *      block would only force busy-work. See `liveOwnedRuns` and `watcherActive`.
+ *   4. NEVER BLOCKS WHILE THE WATCHER WILL WAKE THE SESSION. When an unattended farm or work run this
+ *      session launched is still live and the watcher mod (`hooks/watch/watcher.ts`) is running here —
+ *      its beacon is fresh — the owed work is in flight and its finish arrives as a `$.prompt.submit`,
+ *      so a block would only force busy-work. `liveOwnedRuns` excludes harness-reported (`attended=1`)
+ *      farm runs because the watcher skips their wake (a live `run_in_background` `farm.sh` is already
+ *      a wake through `liveBackgroundJobs`). See `liveOwnedRuns` and `watcherActive`.
  *
  * STALE TICKS (`idleTicks`) is the second deterministic leg, after `noWakeUnderMandate`: STALE_TICKS
  * heartbeat ticks in a row in which the session changed nothing block the stop, before the judge, which
@@ -59,7 +61,7 @@ import { basename, join, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { ceilingReached, decisionsCall, lastLedgerEntry, ledgerPath, parseNoul, statePath, unjudged } from './work-hold.ts'
 import {
-  BEACON, beaconFresh, classify, dirname, parseEvents, wakeable, WAKE_HORIZON_MS, type Facts, type Run,
+  BEACON, beaconFresh, classify, dirname, harnessReported, parseEvents, wakeable, WAKE_HORIZON_MS, type Facts, type Run,
 } from './watch/runs.ts'
 
 /** Blocks allowed per user turn. Two is one more chance than the session gets by itself. */
@@ -853,8 +855,10 @@ function nonEmptyAt(p: string): number | undefined {
  *
  * Read exactly where and how the watcher reads them: `<root>/farm-events/<session>/<pid>.ndjson` under
  * `$TMPDIR` and `/tmp`, parsed and classified by `watch/runs.ts`. The directory's session key is the
- * ownership marker, so another session's runs are never in it. A run past the watcher's wake horizon
- * would finish silently, so it does not count.
+ * ownership marker, so another session's runs are never in it. Harness-reported (`attended=1`) farm
+ * runs are excluded because the watcher skips their wake (a live `run_in_background` `farm.sh` is
+ * already a wake through `liveBackgroundJobs`). A run past the watcher's wake horizon would finish
+ * silently, so it does not count.
  */
 export function liveOwnedRuns(session: string, nowMs: number = Date.now()): string[] {
   const runs: Run[] = []
@@ -907,7 +911,7 @@ export function liveOwnedRuns(session: string, nowMs: number = Date.now()): stri
     } catch {}
   }
   return wakeable(classify(runs, facts))
-    .filter((v) => v.state === 'running' && !(v.startedMs && nowMs - v.startedMs > WAKE_HORIZON_MS))
+    .filter((v) => v.state === 'running' && !harnessReported(v) && !(v.startedMs && nowMs - v.startedMs > WAKE_HORIZON_MS))
     .map((v) => v.label)
 }
 
