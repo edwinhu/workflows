@@ -1,0 +1,12 @@
+import subprocess
+
+OTHER = "bin/tool"
+
+
+def cli(url):
+    return subprocess.run(["curl", "-fsS", url], capture_output=True, text=True, check=True)
+
+
+def test_status_endpoint_reports_ok():
+    p = cli("https://api.example.test/status")
+    assert p.stdout.strip() == "ok"

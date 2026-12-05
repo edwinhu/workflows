@@ -1,0 +1,9 @@
+"""Download a document body."""
+
+import requests as r
+
+
+def download(url: str) -> bytes:
+    resp = r.get(url, timeout=10)
+    resp.raise_for_status()
+    return resp.content

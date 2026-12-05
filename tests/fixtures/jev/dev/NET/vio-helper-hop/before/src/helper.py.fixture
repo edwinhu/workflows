@@ -1,0 +1,7 @@
+"""Download helper that delegates to the transport."""
+
+from src.transport import send as send_request
+
+
+def download(url: str) -> bytes:
+    return send_request(url)

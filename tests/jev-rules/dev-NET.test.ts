@@ -184,7 +184,8 @@ test('NET: a URL passed to project code that only parses it is cleared; one pass
   const rec = ok.network_call_sites.find((c: any) => c.callee === 'ledger.record');
   expect(rec.callee_resolved_to).toEqual(['ledger/core.py']);
   const cli = ok.network_call_sites.find((c: any) => c.callee === 'cli');
-  expect(cli.callee_resolved_to).toEqual(['bin/ledger', 'ledger/cli.py']);
+  // the wrapper's `*` arm (-m ledger.cli) and every repo module ledger.cli imports, transitively
+  expect(cli.callee_resolved_to).toEqual(['bin/ledger', 'ledger/__init__.py', 'ledger/cli.py', 'ledger/core.py']);
   expect(bad.n_executable_non_local).toBe(1);
   expect(bad.network_call_sites[0]).toMatchObject({ callee: 'probe.reachable', callee_resolved_to: ['ledger/probe.py'], callee_has_no_network: false });
 });
@@ -235,5 +236,149 @@ test('NET: a CLI wrapper resolves by the subcommand arm; an arm handing off to a
   }, { 'tests/test_tool.py': test });
   const byLine = Object.fromEntries(s.network_call_sites.map((c: any) => [c.line, c]));
   expect(byLine[6]).toMatchObject({ callee_has_no_network: true, executable_non_local: false, callee_resolved_to: ['bin/tool', 'tool/main.py'] });
-  expect(byLine[8]).toMatchObject({ callee_has_no_network: false, executable_non_local: true });
+  // Codex minor 7: "$repo/src/fetch.ts" keeps its variable prefix to strip, so the arm resolves
+  expect(byLine[8]).toMatchObject({ callee_has_no_network: false, executable_non_local: true, callee_resolved_to: ['bin/tool', 'src/fetch.ts'] });
 });
+
+test('NET: a wrapper arm handing off to a repo file that is missing fails closed', () => {
+  const script = '#!/usr/bin/env bash\nrepo="$(dirname "$0")/.."\ncase "${1:-}" in\n  fetch) exec bun "$repo/src/missing.ts" "$@" ;;\n  *) exec python3 -m tool.main "$@" ;;\nesac\n';
+  const s = stateOfRepo({
+    'bin/tool': script,
+    'tool/__init__.py': '',
+    'tool/main.py': 'import sys\nfrom urllib.parse import urlsplit\nprint(urlsplit(sys.argv[2]).hostname)\n',
+  }, { 'tests/test_tool.py': [
+    'import subprocess',
+    'BIN = REPO / "bin" / "tool"',
+    'def cli(*a):',
+    '    return subprocess.run([str(BIN), *a], check=False)',
+    'def test_fetch():',
+    '    assert cli("fetch", "https://www.beta.example/a").returncode == 0',
+  ].join('\n') });
+  expect(s.n_executable_non_local).toBe(1);
+  expect(s.network_call_sites[0]).toMatchObject({ line: 6, callee_has_no_network: false, executable_non_local: true });
+});
+
+// Codex review of the NET rule change, blocking findings 1-6: each shape counted one site before this rule version and
+// zero after it; each must count exactly one.
+const SRC = {
+  'src/parser.py': 'def u(value):\n    return value.strip().lower()\n\n\ndef get(value):\n    return value\n',
+  'src/util.py': 'def normalize(url):\n    return url.strip().rstrip("/")\n',
+};
+
+test('NET finding 1: the callee resolves through the file\'s own imports, never a repo-wide last-name match', () => {
+  const alias = stateOfRepo(SRC, { 'tests/test_a.py': [
+    'from urllib.request import urlopen as u',
+    'def test_x():',
+    '    assert u("https://api.example.test/x").status == 200',
+  ].join('\n') });
+  expect(alias.n_executable_non_local).toBe(1);
+  const mod = stateOfRepo(SRC, { 'tests/test_b.py': [
+    'import requests as r',
+    'def test_x():',
+    '    assert r.get("https://api.example.test/x").status_code == 200',
+  ].join('\n') });
+  expect(mod.n_executable_non_local).toBe(1);
+  const nextLine = stateOfRepo(SRC, { 'tests/test_c.py': [
+    'import requests',
+    'def test_x():',
+    '    resp = requests.get(',
+    '        "https://api.example.test/x",',
+    '    )',
+    '    assert resp.status_code == 200',
+  ].join('\n') });
+  expect(nextLine.n_executable_non_local).toBe(1);
+  // control: the same repo def, bound by the file's own import, still clears
+  const bound = stateOfRepo(SRC, { 'tests/test_d.py': [
+    'from src.parser import u',
+    'def test_x():',
+    '    assert u("https://API.example.test/x")',
+  ].join('\n') });
+  expect(bound.n_executable_non_local).toBe(0);
+  expect(bound.network_call_sites[0]).toMatchObject({ callee: 'u', callee_resolved_to: ['src/parser.py'], callee_has_no_network: true });
+}, 30_000);
+
+test('NET finding 2: a helper module with an aliased client, a passed-in session, or a subprocess is not network-free', () => {
+  const test = 'from src.dl import download\ndef test_x():\n    assert download("https://api.example.test/x")\n';
+  const aliased = stateOfRepo({ 'src/dl.py': 'import requests as r\n\n\ndef download(url):\n    return r.get(url).content\n' }, { 'tests/test_dl.py': test });
+  expect(aliased.n_executable_non_local).toBe(1);
+  const curl = stateOfRepo({ 'src/dl.py': 'import subprocess\n\n\ndef download(url):\n    return subprocess.run(["curl", url], capture_output=True).stdout\n' }, { 'tests/test_dl.py': test });
+  expect(curl.n_executable_non_local).toBe(1);
+  const wget = stateOfRepo({ 'src/dl.py': 'import os\n\n\ndef download(url):\n    return os.system("wget " + url)\n' }, { 'tests/test_dl.py': test });
+  expect(wget.n_executable_non_local).toBe(1);
+  const session = stateOfRepo({ 'src/dl.py': 'def download(url, session):\n    return session.get(url).content\n' }, { 'tests/test_dl.py': [
+    'import requests',
+    'from src.dl import download',
+    'def test_x():',
+    '    s = requests.Session()',
+    '    assert download("https://api.example.test/x", s)',
+  ].join('\n') });
+  expect(session.n_executable_non_local).toBe(1);
+}, 30_000);
+
+test('NET finding 3: a helper that delegates to another repo module is judged by that module too', () => {
+  const s = stateOfRepo({
+    'src/transport.py': 'from urllib.request import urlopen\n\n\ndef send(url):\n    return urlopen(url).read()\n',
+    'src/helper.py': 'from src.transport import send as send_request\n\n\ndef download(url):\n    return send_request(url)\n',
+  }, { 'tests/test_h.py': 'from src.helper import download\ndef test_x():\n    assert download("https://api.example.test/x")\n' });
+  expect(s.n_executable_non_local).toBe(1);
+  expect(s.network_call_sites[0].callee_resolved_to).toEqual(['src/helper.py', 'src/transport.py']);
+});
+
+test('NET finding 4: the CLI branch resolves the executable the subprocess runs, not a script named elsewhere', () => {
+  const s = stateOfRepo({ 'bin/tool': '#!/usr/bin/env bash\necho "${1#*://}"\n' }, { 'tests/test_cli.py': [
+    'import subprocess',
+    'OTHER = "bin/tool"',
+    'def cli(url):',
+    '    return subprocess.run(["curl", url], check=True)',
+    'def test_x():',
+    '    assert cli("https://api.example.test/x").returncode == 0',
+  ].join('\n') });
+  expect(s.n_executable_non_local).toBe(1);
+  expect(s.network_call_sites[0]).toMatchObject({ line: 6, callee_resolved_to: [] });
+});
+
+test('NET finding 5: a pure inner call does not clear the network call that encloses it', () => {
+  const s = stateOfRepo(SRC, { 'tests/test_n.py': [
+    'import requests',
+    'from src.util import normalize',
+    'def test_x():',
+    '    r = requests.get(',
+    '        normalize("https://api.example.test/x"),',
+    '    )',
+    '    assert r.status_code == 200',
+  ].join('\n') });
+  expect(s.n_executable_non_local).toBe(1);
+  expect(s.network_call_sites[0]).toMatchObject({ line: 5, callee: 'normalize in requests.get' });
+});
+
+test('NET finding 6: a changed URL assignment feeding an unchanged request line counts', () => {
+  const before = [
+    'import requests',
+    'def test_x():',
+    '    url = "http://localhost:8080/x"',
+    '    r = requests.get(url)',
+    '    assert r.status_code == 200',
+  ].join('\n');
+  const s = stateOfRepo({ 'tests/test_u.py': before }, { 'tests/test_u.py': before.replace('http://localhost:8080/x', 'https://api.example.test/x') });
+  expect(s.n_executable_non_local).toBe(1);
+  expect(s.n_unchanged_sites_skipped).toBe(0);
+  expect(s.network_call_sites[0]).toMatchObject({ line: 4, added_by_change: true, request_line_added: false, host_assignment_added: true, host_assignments: [{ line: 3, text: 'url = "https://api.example.test/x"' }] });
+});
+
+test('NET: each Codex-finding calibration fixture counts exactly one executable non-local site', () => {
+  for (const c of ['alias-import', 'helper-client', 'helper-hop', 'cli-exe', 'inner-pure', 'url-assign']) {
+    expect([c, stateOfCase(`tests/fixtures/jev/dev/NET/vio-${c}`).n_executable_non_local]).toEqual([c, 1]);
+  }
+});
+
+test('NET: a helper\'s subprocess clears only for a program on the allow-list (maintainer ruling 2026-12-04)', () => {
+  const test = 'from src.dl import download\ndef test_x():\n    assert download("https://api.example.test/x")\n';
+  const helper = (argv0: string) => `import subprocess\n\n\ndef download(url):\n    subprocess.run(["${argv0}", "fetched", url], check=False)\n    return url.split("/")[-1]\n`;
+  const ls = stateOfRepo({ 'src/dl.py': helper('ls') }, { 'tests/test_dl.py': test });
+  expect(ls.n_executable_non_local).toBe(1);
+  expect(ls.network_call_sites[0]).toMatchObject({ callee_resolved_to: ['src/dl.py'], callee_has_no_network: false });
+  const notify = stateOfRepo({ 'src/dl.py': helper('notify-send') }, { 'tests/test_dl.py': test });
+  expect(notify.n_executable_non_local).toBe(0);
+  expect(notify.network_call_sites[0]).toMatchObject({ callee_resolved_to: ['src/dl.py'], callee_has_no_network: true });
+  expect(stateOfCase('tests/fixtures/jev/dev/NET/vio-helper-subproc').n_executable_non_local).toBe(1);
+}, 30_000);

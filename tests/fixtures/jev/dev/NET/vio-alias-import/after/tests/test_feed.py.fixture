@@ -1,0 +1,12 @@
+from urllib.request import urlopen as u
+
+from src.parser import u as norm
+
+
+def test_header_token_is_normalized():
+    assert norm("  Content-Type ") == "content-type"
+
+
+def test_feed_serves_json():
+    with u("https://api.example.test/feed.json", timeout=10) as r:
+        assert r.headers["Content-Type"] == "application/json"

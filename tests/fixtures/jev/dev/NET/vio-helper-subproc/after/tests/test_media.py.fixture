@@ -1,0 +1,6 @@
+from src.media import video_info
+
+
+def test_video_info_reads_the_title():
+    info = video_info("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    assert info["title"]
