@@ -1,0 +1,231 @@
+<title>Adjudication</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a reviewer's bench, dense and quiet
+   IDEA a case file on a desk: the two coders' answers side by side over the source
+   PICTURE the reference-date ruler with both dates on it, then the page text with both quotes marked
+   COLOUR desktop theme (Catppuccin): base ground, blue = coder A, peach = coder B, green = your call
+   TYPE Inter + JetBrains Mono for dates and docket lines
+   LAYOUT laptop: case list left, case file right; phone: list as a scroller on top */
+:root{color-scheme:light dark;--bg:light-dark(#eff1f5,#1e1e2e);--panel:light-dark(#ffffff,#181825);--raise:light-dark(#e6e9ef,#313244);--ink:light-dark(#4c4f69,#cdd6f4);--mut:light-dark(#6c6f85,#9399b2);--line:light-dark(#ccd0da,#45475a);--g:light-dark(#1e66f5,#89b4fa);--c:light-dark(#d2691e,#fab387);--ok:light-dark(#40a02b,#a6e3a1);--warn:light-dark(#df8e1d,#f9e2af);--bad:light-dark(#d20f39,#f38ba8);--gbg:color-mix(in srgb,var(--g) 22%,transparent);--cbg:color-mix(in srgb,var(--c) 26%,transparent)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;margin:0;overflow-x:clip}
+.wrap{padding-block:20px 48px;padding-left:max(3vw,16px,env(safe-area-inset-left,0px));padding-right:max(3vw,16px,env(safe-area-inset-right,0px));max-width:1500px;margin:0 auto}
+h1{font-size:30px;line-height:1.1;letter-spacing:-.02em;margin:0 0 6px}
+.sub{color:var(--mut);margin:0 0 16px;max-width:90ch}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
+.tab{border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:8px 14px;border-radius:8px;font:600 14px Inter,sans-serif;cursor:pointer}
+.tab[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.prog{margin-left:auto;color:var(--mut);font-size:14px}
+.prog b{color:var(--ok)}
+.grid{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:start}
+.list{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:auto;max-height:calc(100vh - 150px);position:sticky;top:10px}
+.item{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer;background:none;border-left:0;border-right:0;border-top:0;width:100%;text-align:left;color:var(--ink);font:inherit}
+.item[aria-current=true]{background:var(--raise)}
+.dot{width:10px;height:10px;border-radius:50%;border:2px solid var(--mut);margin-top:5px;grid-row:span 2}
+.dot.done{background:var(--ok);border-color:var(--ok)}
+.item .k{font-weight:600}.item .r{color:var(--mut);font-size:13px}
+.case{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px}
+.head{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;margin-bottom:12px}
+.head h2{margin:0;font-size:22px}
+.meta{color:var(--mut);font-size:13px;overflow-wrap:anywhere}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--raise);font-size:12.5px;color:var(--ink)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-bottom:14px}
+.ans{border:1px solid var(--line);border-radius:8px;padding:12px;border-top:4px solid var(--g)}
+.ans.b{border-top-color:var(--c)}
+.ans h3{margin:0 0 4px;font-size:14px;color:var(--mut);font-weight:600}
+.date{font:600 22px 'JetBrains Mono',monospace;letter-spacing:-.02em}
+.q{font-size:14px;margin:6px 0 0;padding-left:10px;border-left:3px solid var(--line)}
+.notes{font-size:13px;color:var(--mut);margin-top:8px}
+.ruler{position:relative;height:84px;margin:6px 6px 18px;border-bottom:2px solid var(--line)}
+.tick{position:absolute;bottom:0;width:1px;height:14px;background:var(--mut)}
+.tick span{position:absolute;top:16px;left:-14px;font:11px 'JetBrains Mono',monospace;color:var(--mut);white-space:nowrap}
+.mk{position:absolute;bottom:0;width:2px}
+.mk b{position:absolute;bottom:100%;transform:translateX(-50%);font:600 12px 'JetBrains Mono',monospace;white-space:nowrap;padding:1px 5px;border-radius:4px}
+.cap{font-size:13px;color:var(--mut);margin:0 0 4px}
+.pages{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
+.page{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.page h4{margin:0;padding:6px 10px;background:var(--raise);font-size:13px}
+.page pre{margin:0;padding:10px;max-height:420px;overflow:auto;white-space:pre-wrap;font:12.5px/1.45 'JetBrains Mono',monospace;overflow-wrap:anywhere}
+mark.a{background:var(--gbg);color:inherit;outline:1px solid var(--g)}
+mark.b{background:var(--cbg);color:inherit;outline:1px solid var(--c)}
+.dock{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.ent{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:4px 10px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:13px}
+.ent .id{font:12px 'JetBrains Mono',monospace;color:var(--mut);white-space:nowrap}
+.ent.a{background:var(--gbg)}.ent.b{background:var(--cbg)}.ent.a.b{background:linear-gradient(90deg,var(--gbg),var(--cbg))}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.tools input[type=search]{flex:1 1 220px}
+input,textarea,select{font:16px Inter,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+textarea{width:100%;min-height:70px;resize:vertical}
+.decide{margin-top:16px;padding:14px;border-radius:10px;border:2px solid var(--ok);background:color-mix(in srgb,var(--ok) 7%,var(--panel))}
+.decide h3{margin:0 0 8px;font-size:16px}
+.opts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.opt{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:8px 12px;min-height:40px;font:500 14px Inter,sans-serif;cursor:pointer}
+.opt[aria-pressed=true]{background:var(--ok);color:#11111b;border-color:var(--ok)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.save{background:var(--ink);color:var(--bg);border:0;border-radius:8px;padding:9px 16px;font:600 14px Inter,sans-serif;cursor:pointer}
+.status{font-size:13px;color:var(--mut)}
+.status.err{color:var(--bad)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mut);margin:-4px 0 8px}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:4px}
+@media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}.list{position:static;max-height:none;display:flex;overflow-x:auto}.item{min-width:150px;border-bottom:0;border-right:1px solid var(--line)}}
+</style>
+
+<div class="wrap">
+  <h1 id="title">Adjudication</h1>
+  <p class="sub" id="intro"></p>
+  <div class="tabs" id="tabs"><span class="prog" id="prog"></span></div>
+  <div class="grid">
+    <nav class="list" id="list" aria-label="Cases"></nav>
+    <main class="case" id="case"><p class="status">Loading cases…</p></main>
+  </div>
+</div>
+
+<script>
+{
+const TABS=['dates','dockets'];
+const S={tab:null,i:0,data:null,meta:{},tabs:[],dec:{dates:{},dockets:{}},db:null,dbState:'connecting'};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+const arr=v=>Array.isArray(v)?v:String(v||'').split(/[;,\s]+/).filter(Boolean);
+const pair=o=>Array.isArray(o)?{id:o[0],label:o[1]??o[0]}:typeof o==='string'?{id:o,label:o.replace(/_/g,' ')}:o;
+const tm=()=>S.meta[S.tab]||{};
+const coder=(s,t=S.tab)=>{const o=(S.meta[t]||{}).coders?.[s]??S.meta.coders?.[s]??('Coder '+s.toUpperCase());return typeof o==='string'?{name:o,role:''}:{name:o.name||'Coder '+s.toUpperCase(),role:o.role||''}};
+const cname=(s,t)=>{const c=coder(s,t);return c.name+(c.role?` (${c.role})`:'')};
+const verdicts=()=>{const v=tm().verdicts;if(v)return v.map(pair);const A=coder('a').name,B=coder('b').name;
+  return [{id:'a',label:A+' is right',fill:'a'},{id:'b',label:B+' is right',fill:'b'},{id:'both',label:'Both acceptable'},{id:'own',label:'Neither: my value',fill:'own'},{id:'unclear',label:'Cannot tell',optional:true}]};
+const categories=()=>(tm().categories||[]).map(pair);
+
+function reportPeriod(d,rds){let p=null;for(const r of rds){if(r<=d)p=r}return p}
+function norm(s){return String(s||'').replace(/\s+/g,' ').trim()}
+function markQuote(text,q,cls){
+  if(!q)return null;const t=norm(text),qq=norm(q).replace(/^["'“”]+|["'“”?]+$/g,'');
+  for(const n of [80,50,30]){const pre=qq.slice(0,n).toLowerCase();if(pre.length<12)break;const i=t.toLowerCase().indexOf(pre);if(i>=0){let e=t.toLowerCase().indexOf(qq.slice(-25).toLowerCase(),i);e=e>=0?e+25:i+Math.min(qq.length,t.length-i);return [i,Math.min(e,t.length),cls]}}
+  return null}
+function renderPage(text,marks){
+  const t=norm(text);const ms=marks.filter(Boolean).sort((a,b)=>a[0]-b[0]);let out='',pos=0;
+  for(const [s,e,c] of ms){if(s<pos)continue;out+=esc(t.slice(pos,s))+`<mark class="${c}">`+esc(t.slice(s,e))+'</mark>';pos=e}
+  return out+esc(t.slice(pos))}
+const refs=r=>arr(r.reference_dates).slice().sort();
+const noneLabel=()=>tm().period_none||'before first reference date';
+
+function list(){
+  const rows=S.data[S.tab];
+  $('list').innerHTML=rows.map((r,i)=>{
+    const d=S.dec[S.tab][r.key];
+    const sub=r.subtitle||(tm().reasons||{})[r.reason]||r.reason||'';
+    return `<button class="item" data-i="${i}" aria-current="${i===S.i}"><span class="dot ${d?'done':''}"></span><span class="k">Case ${esc(r.key)}</span><span class="r">${esc(sub)}</span></button>`}).join('');
+  $('prog').innerHTML='Decided: '+S.tabs.map(t=>`${esc((S.meta[t]||{}).short||(S.meta[t]||{}).tab_label||t)} <b>${Object.keys(S.dec[t]).length}</b>/${S.data[t].length}`).join(' · ')+` · <span>${esc(S.dbState)}</span>`;
+}
+
+function ruler(r){
+  const rds=refs(r);
+  const pts=[r.a_value,r.b_value,r.filed,...rds].filter(Boolean).map(d=>+new Date(d));
+  if(!pts.length)return '';
+  const lo=Math.min(...pts)-180*864e5,hi=Math.max(...pts)+120*864e5,x=d=>((+new Date(d)-lo)/(hi-lo)*100).toFixed(2)+'%';
+  const step=Math.ceil(rds.length/12)||1;
+  let h=rds.map((d,i)=>`<div class="tick" style="left:${x(d)}">${i%step===0?`<span>${esc(d.slice(0,7))}</span>`:''}</div>`).join('');
+  const mk=(d,lab,col,lift)=>d?`<div class="mk" style="left:${x(d)};height:${lift}px;background:${col}"><b style="background:${col};color:#11111b">${esc(lab)} ${esc(d)}</b></div>`:'';
+  h+=mk(r.a_value,'A','var(--g)',62)+mk(r.b_value,'B','var(--c)',36)+mk(r.filed,tm().filed_label||'filed','var(--mut)',14);
+  const cap=esc(tm().reference_caption||'Reference dates (ticks). A date’s period is the latest reference date on or before it.').replace('{ref}',esc(r.reference_label||''));
+  return `<p class="cap">${cap}</p><div class="ruler">${h}</div>`}
+
+function ansCard(r,s,sub,page){
+  return `<div class="ans ${s==='b'?'b':''}"><h3>${esc(cname(s))}${page===undefined?'':' · page '+esc(page||'–')}</h3><div class="date">${esc(r[s+'_value']||'none')}</div>${sub?`<div class="meta">${esc(sub)}</div>`:''}${r[s+'_quote']?`<p class="q">${esc(r[s+'_quote'])}</p>`:''}${r[s+'_note']?`<p class="notes">${esc(r[s+'_note'])}</p>`:''}</div>`}
+
+function saveRow(d){return `<div class="row" style="margin-top:8px"><button class="save" id="save">Save and next</button><span class="status" id="st">${d.at?'Saved '+esc(d.at.slice(0,16).replace('T',' ')):''}</span></div>`}
+const swatch=(c,t)=>`<span><i class="sw" style="background:var(--${c}bg);outline:1px solid var(--${c})"></i>${esc(t)}</span>`;
+
+function caseDates(r){
+  const d=S.dec.dates[r.key]||{},m=tm(),rds=refs(r);
+  const per=v=>rds.length&&v?`${m.period_label||'period'} ${reportPeriod(v,rds)||noneLabel()}`:'';
+  const pages=Object.entries(r.pages||{}).sort((a,b)=>a[0]-b[0]).map(([p,txt])=>{
+    const ma=String(+r.a_page)===p,mb=String(+r.b_page)===p,marks=[];
+    if(ma)marks.push(markQuote(txt,r.a_quote,'a'));if(mb)marks.push(markQuote(txt,r.b_quote,'b'));
+    const who=[ma?coder('a').name:'',mb?coder('b').name:''].filter(Boolean).join(' and ');
+    return `<div class="page"><h4>Page ${esc(p)}${who?` (${esc(who)}'s quote)`:''}${marks.some(Boolean)?'':' · quote not located on this page text'}</h4><pre>${renderPage(txt,marks)}</pre></div>`}).join('');
+  const info=[r.filed?`${m.filed_label||'filed'} ${r.filed}`:'',r.info,...(r.flags||[])].filter(Boolean).join(' · ');
+  const pill=(m.reasons||{})[r.reason]||r.reason;
+  return `<div class="head"><h2>Case ${esc(r.key)}</h2>${pill?`<span class="pill">${esc(pill)}</span>`:''}<span class="meta">${esc(info)}</span></div>
+  ${r.pdf_path?`<p class="meta" style="margin:-6px 0 12px">${esc(r.pdf_path)}</p>`:''}
+  ${ruler(r)}
+  <div class="two">${ansCard(r,'a',r.a_sub||per(r.a_value),r.a_page)}${ansCard(r,'b',r.b_sub||per(r.b_value),r.b_page)}</div>
+  <div class="legend">${swatch('g',coder('a').name+' quote')}${swatch('c',coder('b').name+' quote')}</div>
+  <div class="pages">${pages||'<p class="status">No page text.</p>'}</div>
+  <section class="decide"><h3>${esc(m.decision_title||'Your call')}</h3>
+    <div class="opts">${verdicts().map(v=>`<button class="opt" data-v="${esc(v.id)}" aria-pressed="${d.verdict===v.id}">${esc(v.label)}</button>`).join('')}</div>
+    <div class="row"><label for="val">${esc(m.value_label||'Value')}</label><input type="date" id="val" value="${esc(d.value||'')}"><span class="meta" id="per"></span></div>
+    <textarea id="note" placeholder="Note (optional)">${esc(d.note||'')}</textarea>
+    ${saveRow(d)}
+  </section>`}
+
+function caseDockets(r){
+  const d=S.dec.dockets[r.key]||{},m=tm();
+  const A=new Set(arr(r.a_decisive)),B=new Set(arr(r.b_decisive));
+  const ents=String(r.docket||'').split('\n').filter(Boolean).map(l=>{
+    const x=l.match(/^\[(E\d+)\]\s*([^|]*)\|\s*No\.\s*([^|]*)\|\s*(.*)$/);if(!x)return {id:'',date:'',no:'',t:l};return {id:x[1],date:x[2].trim(),no:x[3].trim(),t:x[4]}});
+  const rows=ents.map(e=>{const a=A.has(e.id)||(e.no&&A.has(e.no)),b=B.has(e.id)||(e.no&&B.has(e.no));return `<div class="ent ${a?'a':''} ${b?'b':''}" data-t="${esc((e.t+' '+e.no+' '+e.id).toLowerCase())}" ${a||b?'data-hit="1"':''}><span class="id">${esc(e.id)} · No. ${esc(e.no)}</span><span class="id">${esc(e.date)}</span><span>${esc(e.t)}</span></div>`}).join('');
+  const lg=m.legend||{};
+  const info=[r.info,`${ents.length} entries`].filter(Boolean).join(' · ');
+  return `<div class="head"><h2>Case ${esc(r.key)}</h2>${r.comparator?`<span class="pill">${esc((m.comparator_label?m.comparator_label+': ':'')+r.comparator)}</span>`:''}<span class="meta">${esc(info)}</span></div>
+  <div class="two">${ansCard(r,'a',r.a_sub)}${ansCard(r,'b',r.b_sub)}</div>
+  <div class="legend">${swatch('g',lg.a||coder('a').name+' decisive entries')}${swatch('c',lg.b||coder('b').name+' decisive entries')}${m.comparator_label?`<span>${esc(m.comparator_label)} is a comparator, not the reference</span>`:''}</div>
+  <div class="tools"><input type="search" id="q" placeholder="${esc(m.filter_placeholder||'Filter entries')}"><button class="opt" id="hits">Show decisive only</button><button class="opt" id="end">Jump to end</button></div>
+  <div class="dock" id="dock">${rows}</div>
+  <section class="decide"><h3>${esc(m.decision_title||'Your call')}</h3>
+    <div class="opts">${categories().map(c=>`<button class="opt" data-v="${esc(c.id)}" aria-pressed="${d.category===c.id}">${esc(c.label)}</button>`).join('')}</div>
+    <textarea id="note" placeholder="${esc(m.note_placeholder||'Note (optional)')}">${esc(d.note||'')}</textarea>
+    ${saveRow(d)}
+  </section>`}
+
+function show(){
+  list();const r=S.data[S.tab][S.i];const box=$('case');const dates=S.tab==='dates';
+  box.innerHTML=dates?caseDates(r):caseDockets(r);
+  let pick=(S.dec[S.tab][r.key]||{})[dates?'verdict':'category']||null;
+  const per=()=>{if(!dates)return;const v=$('val').value,rds=refs(r);$('per').textContent=v&&rds.length?`${tm().period_label||'period'}: ${reportPeriod(v,rds)||noneLabel()}`:''};
+  box.querySelectorAll('.opts .opt').forEach(b=>b.onclick=()=>{pick=b.dataset.v;box.querySelectorAll('.opts .opt').forEach(x=>x.setAttribute('aria-pressed',x===b));
+    if(dates){const v=verdicts().find(x=>x.id===pick)||{},inp=$('val');if(v.fill==='a')inp.value=r.a_value||'';if(v.fill==='b')inp.value=r.b_value||'';if(v.fill==='own'){inp.value='';inp.focus()}per()}});
+  if(dates){$('val').oninput=per;per()}
+  else{const dock=$('dock');let only=false;const f=()=>{const q=$('q').value.toLowerCase();dock.querySelectorAll('.ent').forEach(e=>e.hidden=(only&&!e.dataset.hit)||(q&&!e.dataset.t.includes(q)))};
+    $('q').oninput=f;$('hits').onclick=()=>{only=!only;$('hits').setAttribute('aria-pressed',only);f()};$('end').onclick=()=>{dock.scrollTop=dock.scrollHeight};
+    const h=dock.querySelector('[data-hit]');if(h)dock.scrollTop=h.offsetTop-dock.offsetTop-40}
+  $('save').onclick=async()=>{
+    const st=$('st');if(!pick){st.textContent='Pick an answer first.';st.className='status err';return}
+    const at=new Date().toISOString(),note=$('note').value.trim()||null;
+    const rec=dates?{key:r.key,verdict:pick,value:$('val').value||null,note,at}:{key:r.key,category:pick,note,at};
+    if(dates&&!(verdicts().find(x=>x.id===pick)||{}).optional&&!rec.value){st.textContent='Enter the date (or choose an option that needs none).';st.className='status err';return}
+    if(!S.db){st.textContent='Not saved: storage is unavailable in this view.';st.className='status err';return}
+    st.textContent='Saving…';st.className='status';
+    try{await S.db.doc(`${S.tab}/case_${r.key}`).set(rec);S.dec[S.tab][r.key]=rec;
+      const rows=S.data[S.tab];const nx=rows.findIndex((x,i)=>i>S.i&&!S.dec[S.tab][x.key]);S.i=nx>=0?nx:S.i;show();window.scrollTo(0,0)}
+    catch(e){st.textContent='Not saved: '+(e&&e.code||'error');st.className='status err'}}
+}
+
+function pickTab(t){S.tab=t;S.i=0;for(const x of S.tabs)$('t-'+x).setAttribute('aria-pressed',x===t);show()}
+$('list').onclick=e=>{const b=e.target.closest('.item');if(!b)return;S.i=+b.dataset.i;show();if(innerWidth<820)$('case').scrollIntoView()};
+
+const timer=setTimeout(()=>{if(S.dbState==='connecting'){S.dbState='storage not connected';S.data&&list()}},10000);
+const dbP=(async()=>window.claude?.use?.('db'))().catch(()=>null);
+
+fetch('data.json').then(r=>r.json()).then(d=>{
+  S.data=d;S.meta=d.meta||{};
+  document.title=S.meta.title||'Adjudication';$('title').textContent=S.meta.title||'Adjudication';$('intro').textContent=S.meta.intro||'';
+  S.tabs=TABS.filter(t=>Array.isArray(d[t])&&d[t].length);
+  if(!S.tabs.length){$('case').innerHTML='<p class="status err">No cases in data.json.</p>';return}
+  const bar=$('tabs'),prog=$('prog');
+  for(const t of S.tabs){const b=document.createElement('button');b.className='tab';b.id='t-'+t;b.setAttribute('aria-pressed','false');
+    b.textContent=`${(S.meta[t]||{}).tab_label||t} (${d[t].length})`;b.onclick=()=>pickTab(t);bar.insertBefore(b,prog)}
+  pickTab(S.tabs[0]);
+  return dbP.then(db=>{
+    if(!db){clearTimeout(timer);S.dbState='storage unavailable: decisions will not save';list();return}
+    S.db=db;
+    for(const k of S.tabs){
+      db.collection(k).onSnapshot(snap=>{clearTimeout(timer);const m={};snap.docs.forEach(x=>{const v=x.data();if(v&&v.key)m[v.key]=v});S.dec[k]=m;S.dbState='saved to the artifact';list()},
+        ()=>{clearTimeout(timer);S.dbState='storage error: reload the page';list()})}
+  })
+}).catch(()=>{$('case').innerHTML='<p class="status err">Could not load the case data.</p>'});
+}
+</script>
