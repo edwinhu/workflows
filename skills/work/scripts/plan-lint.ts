@@ -70,6 +70,8 @@ type Plan = {
   runSizingText?: string
   /** The whole plan markdown, when one is reachable: the file itself, or `planPath` from the args. */
   planText?: string
+  /** The file `planText` was read from, absolute; R29 checks it in place when no temp copy can be made. */
+  planFile?: string
   /** Root the `## Data Outputs` paths resolve against (R23). Default: the ds check's `--project-dir`, else cwd. */
   projectDir?: string
   /** Every agent-type value the args carry, by field name (R25). */
@@ -1093,7 +1095,7 @@ const lint = (p: Plan, agentExists: (name: string) => boolean = n => agentResolv
   // here, since no task may edit the plan; the round's agents would run before it reported. Like R24
   // it reads the tree. Skipped when the layout did not resolve: `workflow-unknown` already refuses.
   if (layout && !('error' in layout) && p.planText) {
-    const r = planOnlyCheck(wf, p.planText, p.projectDir)
+    const r = planOnlyCheck(wf, p.planText, p.projectDir, p.planFile)
     if ('failing' in r)
       for (const c of r.failing)
         add('plan-only-check-fails', 'major', `plan-only check ${c.name}`,
@@ -1206,23 +1208,37 @@ type PlanOnly = { clean: true } | { failing: { name: string; evidence: string }[
 
 /**
  * `bin/workflow-check <wf> --plan-only` over the plan text (R29), from a temp copy that is always
- * removed. Exit 1 yields each failing constraint and its finding lines; anything else that is not
- * exit 0 (a crash, a timeout, python3 missing) is `unrun` and names the fault, so the rule fails closed.
+ * removed. When no copy can be made (a read-only TMPDIR) it checks `planFile`, the file the text was
+ * read from, in place; with neither the result is `unrun`. Exit 1 yields each failing constraint and
+ * its finding lines; anything else that is not exit 0 (a crash, a timeout, python3 missing) is
+ * `unrun` and names the fault, so the rule fails closed.
  */
-const planOnlyCheck = (wf: string, planText: string, projectDir?: string): PlanOnly => {
+const planOnlyCheck = (wf: string, planText: string, projectDir?: string, planFile?: string): PlanOnly => {
   const { spawnSync } = require('node:child_process')
   const fs = require('node:fs')
   const path = require('node:path')
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'plan-lint-plan-only-'))
+  let dir: string | undefined
   try {
-    const plan = path.join(dir, 'plan.md')
-    fs.writeFileSync(plan, planText)
-    const r = spawnSync('python3', [path.join(PLUGIN_ROOT, 'bin', 'workflow-check'), wf, '--plan-only', '--plan', plan, '--project-dir', projectDir || dir],
+    dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'plan-lint-plan-only-'))
+    fs.writeFileSync(path.join(dir, 'plan.md'), planText)
+  } catch (e) {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+    dir = undefined
+    if (!planFile) return { unrun: `no temp copy of the plan (${(e as Error).message}) and no plan file to check in place` }
+  }
+  try {
+    const plan = dir ? path.join(dir, 'plan.md') : planFile
+    const project = projectDir || (dir ?? path.dirname(planFile))
+    const r = spawnSync('python3', [path.join(PLUGIN_ROOT, 'bin', 'workflow-check'), wf, '--plan-only', '--plan', plan, '--project-dir', project],
       { encoding: 'utf8', timeout: 120_000 })
     if (r.status === 0) return { clean: true }
     // The report: a count line, then one `<constraint> exit <rc>:` block per failing constraint. A
-    // constraint prints the plan's path absolute or relative to the project dir; the copy is gone after.
-    const copy = new RegExp(`\\S*${path.basename(dir).replace(/[^\w]/g, '\\$&')}/plan\\.md`, 'g')
+    // constraint prints the plan's path absolute or relative to the project dir; either way it is
+    // shown as `plan.md`, so the findings do not depend on whether a copy was made.
+    const esc = (s: string) => s.replace(/[^\w]/g, '\\$&')
+    const copy = new RegExp(dir
+      ? `\\S*${esc(path.basename(dir))}/plan\\.md`
+      : `\\S*(?:${[planFile, path.relative(project, planFile)].map(esc).join('|')})`, 'g')
     const blocks: { name: string; rc: number; lines: string[] }[] = []
     for (const line of (r.stdout ?? '').split('\n')) {
       const h = /^([\w.-]+) exit (\d+):$/.exec(line)
@@ -1245,7 +1261,7 @@ const planOnlyCheck = (wf: string, planText: string, projectDir?: string): PlanO
     const evidence = clip(crashed.join(' | ') || (r.stderr ?? '').trim().split('\n').pop() || '')
     return { unrun: fault, ...(evidence ? { evidence } : {}) }
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
   }
 }
 
@@ -1408,6 +1424,7 @@ const runContext = (_argsPath: string, j: any): Partial<Plan> => {
     const md = fs.readFileSync(j.planPath, 'utf8')
     out.runSizingText = sectionText(md, /Run sizing/i)
     out.planText = md
+    out.planFile = require('node:path').resolve(j.planPath)
     out.tableArity = parseMarkdown(md).tableArity
   }
   return out
@@ -1460,16 +1477,17 @@ const main = () => {
   const asGraph = args.includes('--graph')
   const path = args.find(a => !a.startsWith('--'))
   if (!path) {
-    console.error('usage: plan-lint.ts <plan.md | args.json> [--json] [--graph]')
+    console.error('usage: plan-lint.ts <plan.md | args.json | -> [--json] [--graph]   (- reads args JSON from stdin)')
     process.exit(2)
   }
   let plan: Plan
   try {
-    const raw = require('node:fs').readFileSync(path, 'utf8')
-    if (path.endsWith('.json')) {
+    // `-` is args JSON on fd 0, so a caller with no writable path can still lint.
+    const raw = require('node:fs').readFileSync(path === '-' ? 0 : path, 'utf8')
+    if (path === '-' || path.endsWith('.json')) {
       const j = JSON.parse(raw)
       plan = { ...parseArgs(j), ...runContext(path, j) }
-    } else plan = parsePlanMarkdown(raw)
+    } else plan = { ...parsePlanMarkdown(raw), planFile: require('node:path').resolve(path) }
   } catch (e) {
     console.error(`plan-lint: cannot read or parse ${path}: ${(e as Error).message}`)
     process.exit(2)

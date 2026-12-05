@@ -10,7 +10,7 @@
  */
 import { describe, expect, test, afterAll, setDefaultTimeout } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { HERMETIC_ENV } from '../../../tests/helpers/hermetic-env'
@@ -40,7 +40,7 @@ function tmp(prefix: string) {
   return d
 }
 
-function hermeticEnv(scratchTmp: string): Record<string, string> {
+function hermeticEnv(scratchTmp: string, outcomesDir: string): Record<string, string> {
   const { WORK_HOLD_DECISIONS_MODEL: _m, ROUTING_TABLE: _t, FARM_OUTCOMES: _o, ...base } = HERMETIC_ENV
   return {
     ...base,
@@ -48,7 +48,7 @@ function hermeticEnv(scratchTmp: string): Record<string, string> {
     ROUTING_TABLE: FIXTURE_TABLE,
     WORK_HOLD_DECISIONS_URL: DEAD,
     WORK_HOLD_JUDGE_TOKEN: 'test-token',
-    FARM_OUTCOMES: join(scratchTmp, 'farm-outcomes.jsonl'),
+    FARM_OUTCOMES: join(outcomesDir, 'farm-outcomes.jsonl'),
     WORK_FARM: '/bin/false',
   }
 }
@@ -114,6 +114,7 @@ describe('work-dispatch.sh runs plan-lint before any write', () => {
   test('refused plan exits 3 with BLOCKED line under an unwritable --run-dir and writes no run dir or git objects', () => {
     const { repoDir, planPath, runId } = buildRefusedPlanRepo()
     const scratchTmp = tmp('lint-first-tmp-')
+    const outcomesDir = tmp('lint-first-outcomes-')
     const lockedParent = tmp('lint-first-locked-')
     lockedDirs.push(lockedParent)
     const runDir = join(lockedParent, 'runs')
@@ -124,7 +125,7 @@ describe('work-dispatch.sh runs plan-lint before any write', () => {
     try {
       const r = spawnSync('bash', [DISPATCH, '--run-dir', runDir, planPath], {
         cwd: repoDir,
-        env: hermeticEnv(scratchTmp),
+        env: hermeticEnv(scratchTmp, outcomesDir),
         encoding: 'utf8',
         timeout: 55_000,
       })
@@ -133,7 +134,40 @@ describe('work-dispatch.sh runs plan-lint before any write', () => {
       expect(r.stderr).toContain('BLOCKED: 1 major/critical plan-lint finding')
       expect(existsSync(join(runDir, runId))).toBe(false)
       expect(git(repoDir, 'count-objects', '-v')).toBe(objectsBefore)
+      expect(readdirSync(scratchTmp)).toEqual([])
     } finally {
+      chmodSync(lockedParent, 0o755)
+    }
+  }, 120_000)
+
+  test('refused plan exits 3 with BLOCKED and R30 lines when both --run-dir and TMPDIR are read-only', () => {
+    const { repoDir, planPath, runId } = buildRefusedPlanRepo()
+    const lockedTmp = tmp('lint-first-ro-tmp-')
+    const outcomesDir = tmp('lint-first-outcomes-')
+    const lockedParent = tmp('lint-first-locked-')
+    lockedDirs.push(lockedParent, lockedTmp)
+    const runDir = join(lockedParent, 'runs')
+
+    const objectsBefore = git(repoDir, 'count-objects', '-v')
+
+    chmodSync(lockedParent, 0o555)
+    chmodSync(lockedTmp, 0o555)
+    try {
+      const r = spawnSync('bash', [DISPATCH, '--run-dir', runDir, planPath], {
+        cwd: repoDir,
+        env: hermeticEnv(lockedTmp, outcomesDir),
+        encoding: 'utf8',
+        timeout: 55_000,
+      })
+
+      expect(r.status).toBe(3)
+      expect(r.stderr).toContain('BLOCKED: 1 major/critical plan-lint finding')
+      expect(r.stdout).toMatch(/MAJOR\s+provenance-gate-no-reject-policy\s+\[task T3\]/)
+      expect(existsSync(join(runDir, runId))).toBe(false)
+      expect(git(repoDir, 'count-objects', '-v')).toBe(objectsBefore)
+      expect(readdirSync(lockedTmp)).toEqual([])
+    } finally {
+      chmodSync(lockedTmp, 0o755)
       chmodSync(lockedParent, 0o755)
     }
   }, 120_000)

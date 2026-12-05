@@ -1223,16 +1223,11 @@ goal=$("$SKILL/scripts/compose-goal.sh" "$plan" "$R" "$maxrounds" "$readonly_run
 out="$R/args.json"; { [ "$mode" = print ] || [ -n "${WORK_DISPATCH_DRYRUN:-}" ]; } && out="$R/args.preview.json"
 
 # TIER 1 PRECEDES EVERY WRITE: no run dir, no lint file under it, no snapshot objects in projectDir's
-# .git or readonly-objects/. A refused plan therefore leaves nothing behind, and still prints its
-# BLOCKED line when the run dir is unwritable (a read-only sandbox used to die at the mkdir first).
-# Its input is built in a private temp dir, removed on every exit path. Blocking findings stop the
-# dispatch with the run still ARMED — writing args.json first would release the guard on a plan we
-# are refusing to run. An unwritable TMPDIR is not a plan defect (mech_probe_gate's rule), so that
-# one case falls back to the run dir and the gate follows the mkdir.
-lintdir=$(mktemp -d "${TMPDIR:-/tmp}/work-lint.XXXXXX" 2>/dev/null) \
-  || { mkdir -p "$R" && lintdir=$(mktemp -d "$R/.lint.XXXXXX"); } || exit 1
-trap 'rm -rf -- "$lintdir"' EXIT
-lintargs="$lintdir/.args.lint.json"
+# .git or readonly-objects/. A refused plan therefore leaves nothing behind. The gate needs no
+# writable path at all: its input lives in a shell variable and reaches plan-lint on stdin, so a
+# sandbox with TMPDIR and the run dir both read-only still gets its BLOCKED line. Blocking findings
+# stop the dispatch with the run still ARMED — writing args.json first would release the guard on a
+# plan we are refusing to run.
 # `rounds` is seeded here so a dry run exercises it. Round 1 is this dispatch; work-redispatch.sh
 # increments it. A budget nothing counts is not a budget — the previous "or stop after N turns"
 # had no counter anywhere, so a lens re-adjudicated it on every stop. It is a FIELD in the args, not
@@ -1242,9 +1237,9 @@ lintargs="$lintdir/.args.lint.json"
 # them, parents included. A plan that carries its own ruleChecks keeps it; plan-lint refuses one that
 # scores a different workflow. An unknown workflow is left unfilled for plan-lint to refuse by name.
 # The baselines are NOT taken here: they write git objects, and plan-lint reads neither.
-python3 - "$run" "$lintargs" "$PLUGIN_ROOT/bin/workflow-check" <<'PY' || exit 1
+lint_input=$(python3 - "$run" "$PLUGIN_ROOT/bin/workflow-check" <<'PY'
 import json, shlex, subprocess, sys
-run, tmp, runner = sys.argv[1:4]
+run, runner = sys.argv[1:3]
 r = json.loads(run)
 a, wf = r["args"], r["workflow"]
 a["rounds"] = 1
@@ -1260,13 +1255,14 @@ if not a.get("ruleChecks") and wf != "work":
             "cmd": " ".join(shlex.quote(x) for x in ["python3", runner, wf, "--rules-only", "--project-dir", a["projectDir"],
                                                     "--plan", a["planPath"]]),
         }
-json.dump(a, open(tmp, "w"), indent=2)
+print(json.dumps(a))
 PY
+) || exit 1
 if [ "$lint" = 1 ]; then
-  bun "$SKILL/scripts/plan-lint.ts" "$lintargs"
-  # plan-lint exits 1 WHEN IT HAS FINDINGS, and pipefail is on: never put it in a pipeline whose
-  # status is read, and never fall back to 0 on error — a gate that cannot count must fail CLOSED.
-  lint_json=$(bun "$SKILL/scripts/plan-lint.ts" "$lintargs" --json 2>/dev/null)
+  printf '%s\n' "$lint_input" | bun "$SKILL/scripts/plan-lint.ts" -
+  # plan-lint exits 1 WHEN IT HAS FINDINGS, and pipefail is on: never read either pipeline's status,
+  # and never fall back to 0 on error — a gate that cannot count must fail CLOSED.
+  lint_json=$(printf '%s\n' "$lint_input" | bun "$SKILL/scripts/plan-lint.ts" - --json 2>/dev/null)
   blocking=$(printf '%s' "$lint_json" | python3 -c \
     'import json,sys; f=json.load(sys.stdin)["findings"]; print(sum(1 for x in f if x["severity"] in ("critical","major")))' 2>/dev/null)
   case "$blocking" in
@@ -1289,10 +1285,10 @@ fi
 # The gate has passed (or --no-lint skipped it): the first write of the dispatch.
 mkdir -p "$R" || exit 1
 tmp="$R/.args.lint.json"
-python3 - "$lintargs" "$tmp" "$SKILL/scripts/tree-snapshot.sh" "$out" <<'PY' || exit 1
+python3 - "$lint_input" "$tmp" "$SKILL/scripts/tree-snapshot.sh" "$out" <<'PY' || exit 1
 import json, os, subprocess, sys
 src, tmp, snapshot, prior = sys.argv[1:5]
-a = json.load(open(src))
+a = json.loads(src)
 # runBaseline: the working tree as it stands at dispatch (a tree sha from a throwaway index, so the real
 # index and tree are untouched). work-checks.sh passes it to the rule runners as --since, so they score only
 # what this run changes, not the WIP already there. Kept across a re-dispatch of the same run; absent when
@@ -1320,7 +1316,6 @@ if not a["readOnlyBaseline"]:
     del a["readOnlyBaseline"]
 json.dump(a, open(tmp, "w"), indent=2)
 PY
-rm -rf -- "$lintdir"; trap - EXIT
 
 # The kind map, still before $out exists: a route.ts refusal leaves args.json absent and the run
 # armed. After plan-lint, which is free, and before the probes, which are not. Not a gate tier, so
