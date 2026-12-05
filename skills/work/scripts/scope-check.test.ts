@@ -131,3 +131,82 @@ test("scope examines 200 changed paths in one containment process", () => {
     expect(r.out).toContain("scope: 200 path(s) examined");
   } finally { rmSync(f.d, { recursive: true, force: true }); }
 });
+
+const snapTree = (d: string) =>
+  spawnSync("bash", [join(import.meta.dir, "tree-snapshot.sh"), d], { encoding: "utf8", timeout: 30_000 }).stdout.trim();
+
+test("[round-baseline] between-round orchestrator edit is exempt when task edits inside writablePaths", () => {
+  const f = fixture({ tasks: [{ id: "T1", writablePaths: ["src"], refs: [] }] }, {});
+  try {
+    const runBaseline = snapTree(f.d);
+    const priorRoundEnd = snapTree(f.d);
+    mkdirSync(join(f.d, "tests"), { recursive: true });
+    writeFileSync(join(f.d, "tests/x.py"), "assert True\n");
+    const roundBaseline = snapTree(f.d);
+    writeFileSync(join(f.d, "src/y.py"), "y = 1\n");
+
+    const r = run(f.d, f.plan, {
+      WORK_RUN_BASELINE: runBaseline,
+      WORK_PRIOR_ROUND_END: priorRoundEnd,
+      WORK_ROUND_BASELINE: roundBaseline,
+    });
+    expect(r.code, r.out).toBe(0);
+  } finally { rmSync(f.d, { recursive: true, force: true }); }
+});
+
+test("[round-baseline] round-1 stray (WORK_PRIOR_ROUND_END and WORK_ROUND_BASELINE absent) still exits 1", () => {
+  const f = fixture({ tasks: [{ id: "T1", writablePaths: ["src"], refs: [] }] }, {});
+  try {
+    const runBaseline = snapTree(f.d);
+    mkdirSync(join(f.d, "tests"), { recursive: true });
+    writeFileSync(join(f.d, "tests/x.py"), "assert True\n");
+
+    const r = run(f.d, f.plan, { WORK_RUN_BASELINE: runBaseline });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("tests/x.py");
+  } finally { rmSync(f.d, { recursive: true, force: true }); }
+});
+
+test("[round-baseline] between-round file edited again after roundBaseline exits 1", () => {
+  const f = fixture({ tasks: [{ id: "T1", writablePaths: ["src"], refs: [] }] }, {});
+  try {
+    const runBaseline = snapTree(f.d);
+    const priorRoundEnd = snapTree(f.d);
+    mkdirSync(join(f.d, "tests"), { recursive: true });
+    writeFileSync(join(f.d, "tests/x.py"), "assert True\n");
+    const roundBaseline = snapTree(f.d);
+    writeFileSync(join(f.d, "src/y.py"), "y = 1\n");
+    writeFileSync(join(f.d, "tests/x.py"), "assert False\n");
+
+    const r = run(f.d, f.plan, {
+      WORK_RUN_BASELINE: runBaseline,
+      WORK_PRIOR_ROUND_END: priorRoundEnd,
+      WORK_ROUND_BASELINE: roundBaseline,
+    });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("tests/x.py");
+  } finally { rmSync(f.d, { recursive: true, force: true }); }
+});
+
+test("[harness-paths] untracked .work/r/digest.md, .planning/p.md, and .planning/ACTIVE_WORKFLOW.md outside writablePaths exit 0", () => {
+  const outer = mkdtempSync(join(tmpdir(), "scopecheck-harness-"));
+  const repo = join(outer, "repo");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  const hgit = (...a: string[]) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8", timeout: 30_000 });
+  hgit("init", "-q"); hgit("config", "user.email", "t@t"); hgit("config", "user.name", "t");
+  writeFileSync(join(repo, "src/a.ts"), "export {}\n");
+  hgit("add", "-A"); hgit("commit", "-qm", "base");
+  // Place the plan outside the repo so .planning/p.md is a genuinely untracked harness file.
+  const plan = join(outer, "plan.md");
+  writeFileSync(plan, `# Plan\n<!-- work:dispatch ${JSON.stringify({ args: { projectDir: repo, tasks: [{ id: "T1", writablePaths: ["src"], refs: [] }] } })} -->\n`);
+  mkdirSync(join(repo, ".work", "r"), { recursive: true });
+  mkdirSync(join(repo, ".planning"), { recursive: true });
+  writeFileSync(join(repo, ".work", "r", "digest.md"), "# digest\n");
+  writeFileSync(join(repo, ".planning", "p.md"), "# plan scratch\n");
+  writeFileSync(join(repo, ".planning", "ACTIVE_WORKFLOW.md"), "workflow: dev\n");
+  try {
+    const r = run(repo, plan);
+    expect(r.code, r.out).toBe(0);
+  } finally { rmSync(outer, { recursive: true, force: true }); }
+});
+

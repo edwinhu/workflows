@@ -19,12 +19,18 @@
 # Selection unions flagged tasks with spec-diff changed tasks (comparing the prior spec's tasks[]
 # against the new args), then closes under transitive dependents: their verification predates the
 # upstream fix. Blocking findings map by ownerTask, then location-stripped file containment in
-# writablePaths. Mechanical failures narrow only with a valid lens route. Unreadable results or
+# writablePaths. Mechanical failures narrow only with a valid lens route. A failed rule's VIOLATED
+# spans add every task owning one, each with its full span list as a taskFix. Unreadable results or
 # prior specs, added/removed task ids, and unmapped items fall back to FULL. The lens and
-# mechanical checks always judge the whole deliverable.
+# mechanical checks always judge the whole deliverable, reading the frozen plan snapshot, never the live plan.
+# args.roundBaseline (the tree at dispatch) and args.priorRoundEnd (the finished round's roundEndTree) are
+# re-stamped every round, so scope-check.sh can exempt an edit made between rounds.
 #
+# A plan route whose every cited path is task-owned is rerouted to those owners first, in a temp
+# copy of the verdict; result.json is never rewritten.
 # Proven red survives FULL round >= 2 only for the same command: fixed code cannot reproduce RED.
-# Unchanged spec + planFindings refuses with exit 3 unless a failure is routed to a task and no
+# Unchanged spec + a failed mechanical check citing the plan (planCited) refuses with exit 3, whatever
+# the lens routed. Unchanged spec + planFindings refuses with exit 3 unless a failure is routed to a task and no
 # plan-routed item is a mechanical check; then the plan items are reported and carried as carriedFindings
 # and the round proceeds. All-plan routing after an amendment permits
 # onlyTasks: [] only when every task is carried. taskFixes delivers routed items to their implementers.
@@ -115,10 +121,12 @@ NEW_HASH=$(bash "$SKILL/scripts/work-dispatch.sh" --spec-hash "$PLAN_ABS") \
 # Staged beside args.json, never over it: the gate below has to be able to refuse without having
 # already spent a round. Same directory, so plan-lint resolves the run dir the way it will at run time.
 STAGE="$RUN_DIR/.args.redispatch.json"
+# The approved snapshot the gates read under this spec (archive_plan names it by the spec hash).
+FROZEN="$RUN_DIR/plan-${NEW_HASH:0:12}.md"
 
-OLD_HASH=$(python3 - "$ARGS_ABS" "$NEW_HASH" "$PLAN_ABS" "$STAGE" "$DISPATCH" "$SKILL" "$PLUGIN_ROOT" <<'PY'
+OLD_HASH=$(python3 - "$ARGS_ABS" "$NEW_HASH" "$PLAN_ABS" "$STAGE" "$DISPATCH" "$SKILL" "$PLUGIN_ROOT" "$FROZEN" <<'PY'
 import json, sys
-args_path, new_hash, plan_path, stage_path, dispatch, skill_root, plugin_root = sys.argv[1:8]
+args_path, new_hash, plan_path, stage_path, dispatch, skill_root, plugin_root, snapshot = sys.argv[1:9]
 try:
     with open(args_path) as fh:
         args = json.load(fh)
@@ -162,7 +170,8 @@ if not isinstance(cap, int) or isinstance(cap, bool) or cap < 1:
 # `carriedFindings` and `taskFixes` are derived from the PREVIOUS VERDICT below and in the selection
 # block; a plan never declares either, so syncing them would mean deleting the round's own carry.
 RUN_LOCAL = {"onlyTasks", "priorResults", "priorFindings", "carriedFindings", "taskFixes",
-             "maxAgents", "rounds", "freezeFindingSet", "maxRounds", "runBaseline", "readOnlyBaseline"}
+             "maxAgents", "rounds", "freezeFindingSet", "maxRounds", "runBaseline", "readOnlyBaseline",
+             "roundBaseline", "priorRoundEnd"}
 synced = []
 try:
     import re
@@ -186,9 +195,38 @@ if isinstance(plan_args, dict):
         sys.exit((x.stderr.strip() or f"expand-presets.py exited {x.returncode}") + ": " + plan_path)
     plan_args = json.loads(x.stdout)
 
+import os, subprocess, tempfile
+
+def frozen_gates(plan_args):
+    """The plan's gates as the run holds them: each --plan <live> rewritten to the snapshot by
+    work-dispatch.sh's one implementation. {} when there is no snapshot yet or the rewrite fails."""
+    gates = {k: plan_args[k] for k in ("mechanicalChecks", "ruleChecks") if k in plan_args}
+    if not gates or not os.path.isfile(snapshot):
+        return {}
+    proj = plan_args.get("projectDir") or args.get("projectDir")
+    fd, tmp = tempfile.mkstemp(prefix="work-redispatch-gates.", suffix=".json")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            json.dump({**({"projectDir": proj} if proj else {}), **gates}, fh)
+        subprocess.run(["bash", os.path.join(skill_root, "scripts", "work-dispatch.sh"), "--freeze-plan-refs",
+                        tmp, plan_path, snapshot], check=True, capture_output=True, timeout=60)
+        with open(tmp) as fh:
+            out = json.load(fh)
+        return {k: out[k] for k in gates if k in out}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}      # compared live, as before: the freeze after archiving re-points a re-synced gate
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
 if plan_args is not None:
+    # The run's gates were frozen onto the snapshot after the last archive, so the live block's gates
+    # are compared in that form; compared raw, an unchanged gate re-syncs and is re-reported every round.
+    frozen = frozen_gates(plan_args)
     for key, value in plan_args.items():
         if key in RUN_LOCAL or key in ("planPath", "planHash", "specHash"):
+            continue
+        if key in frozen and args.get(key) == frozen[key]:
             continue
         if args.get(key) != value:
             args[key] = value
@@ -419,6 +457,183 @@ if [ "$OLD_HASH" = "$NEW_HASH" ]; then
   HASH_CHANGED=0
   printf 'note:     spec hash unchanged — the dispatch block was not edited\n'
 fi
+# archive_plan never overwrites a snapshot, so a differing one under this hash is the copy the gates read.
+if [ -f "$FROZEN" ] && ! cmp -s -- "$FROZEN" "$PLAN_ABS"; then
+  printf 'note:     plan edited since it was frozen (%s): the gates read the frozen copy, so this edit is NOT in effect for them — only a work:dispatch edit (a new spec hash) archives a new snapshot.\n' "$FROZEN"
+fi
+
+# A mechanical check whose finding cites the PLAN fails again under the same spec whatever the lens
+# routed: no task's writablePaths reaches the plan. Refused before any mutation, and ahead of the
+# plan-routed carry below, which would let a task route proceed.
+if [ "$DISPATCH" = "--dispatch" ] && [ "$HASH_CHANGED" = 0 ] \
+   && [ -n "$PREV_RESULT" ] && [ -f "$PREV_RESULT" ]; then
+  PLAN_CITED=$(python3 - "$PREV_RESULT" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1]) as fh: r = json.load(fh)
+except (OSError, json.JSONDecodeError):
+    raise SystemExit(0)      # unreadable is the FULL-re-run fallback below, not this refusal
+mech = r.get("mechanical") if isinstance(r, dict) else None
+hits = []
+for m in mech if isinstance(mech, list) else []:
+    if not isinstance(m, dict) or m.get("exitCode") == 0 or not isinstance(m.get("planCited"), list):
+        continue
+    cited = [s for s in m["planCited"] if isinstance(s, str) and s.strip()]
+    if cited:
+        hits.append((str(m.get("name") or "(unnamed)"), m.get("exitCode"), cited))
+if not hits:
+    raise SystemExit(0)
+print(len(hits))
+for name, code, cited in hits:
+    print(f"  - {name} (exit {code}):")
+    for line in cited:
+        print(f"      {line}")
+PY
+) || die "cannot read the previous verdict's plan-cited mechanical findings"
+  if [ -n "$PLAN_CITED" ]; then
+    rm -f "$STAGE"
+    {
+      printf '\nBLOCKED: %s mechanical check(s) failed on the PLAN in %s, and the spec hash is unchanged.\n' \
+        "${PLAN_CITED%%$'\n'*}" "$PREV_RESULT"
+      printf 'Nothing dispatched; the run stays armed. Nothing was spent: args.json is unchanged, the\n'
+      printf 'counters above were NOT written, result.json is unrotated.\n'
+      printf '%s\n' "$(printf '%s\n' "$PLAN_CITED" | tail -n +2)"
+      printf 'No task can close a finding in the plan: no writablePaths reaches it, whatever the lens routed,\n'
+      printf 'so re-dispatching under the same spec re-derives the same failure.\n'
+      printf 'Amend the plan, get it re-approved, and run this command again.\n'
+    } >&2
+    exit 3
+  fi
+fi
+
+# A plan route whose every cited path is task-owned is a task's to fix: the lens wrote `plan` for a failure
+# it could not attribute, and the refusals below would stop a round a task can close. Rewritten to the
+# covering owners in a session-scoped copy of the verdict that every reader below takes; result.json
+# is never mutated. One citing nothing, an unowned path, the plan or its snapshot, or planCited stays plan.
+VERDICT=$PREV_RESULT
+VERDICT_TMP=""
+# Without a temp file the override is skipped, never fatal: the verdict is then read exactly as before.
+if [ "$DISPATCH" = "--dispatch" ] && [ -n "$PREV_RESULT" ] && [ -f "$PREV_RESULT" ] \
+   && ! VERDICT_TMP=$(mktemp "${TMPDIR:-/tmp}/work-redispatch-verdict.XXXXXX" 2>/dev/null); then
+  printf 'WARNING: no temp file under %s; plan routes are read as the lens wrote them, none rerouted\n' "${TMPDIR:-/tmp}" >&2
+  VERDICT_TMP=""
+fi
+if [ -n "$VERDICT_TMP" ]; then
+  trap 'rm -f -- "$VERDICT_TMP"' EXIT
+  REROUTED=$(WORK_RR_PREV="$PREV_RESULT" WORK_RR_OUT="$VERDICT_TMP" WORK_RR_STAGE="$STAGE" \
+             WORK_RR_PLAN="$PLAN_ABS" WORK_RR_RUN_DIR="$RUN_DIR" WORK_SKILL="$SKILL" bun -e '
+import { readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { isAbsolute, join, resolve } from "node:path"
+const { parseArgs, coveredBy, stripLineSuffix } = await import(process.env.WORK_SKILL + "/scripts/plan-lint.ts")
+
+const env = (k: string) => process.env[k] || ""
+let prev: any, args: any, tasks: any[]
+try {
+  prev = JSON.parse(readFileSync(env("WORK_RR_PREV"), "utf8"))
+  args = JSON.parse(readFileSync(env("WORK_RR_STAGE"), "utf8"))
+  tasks = parseArgs(args).tasks
+} catch { process.exit(0) }                   // unreadable: the readers below fall back as before
+if (!prev || typeof prev !== "object" || Array.isArray(prev) || typeof args.projectDir !== "string") process.exit(0)
+const proj = args.projectDir.replace(/\/+$/, "")
+const real = (p: string) => { try { return realpathSync(p) } catch { return resolve(p) } }
+const projReal = real(proj)
+const isFile = (p: string) => { try { return statSync(p).isFile() } catch { return false } }
+const isDir = (p: string) => { try { return statSync(p).isDirectory() } catch { return false } }
+const abs = (p: string) => (isAbsolute(p) ? p : join(proj, p))
+const relOf = (a: string): string | null => {
+  if (a.startsWith(proj + "/")) return a.slice(proj.length + 1)
+  const r = real(a)
+  return r.startsWith(projReal + "/") ? r.slice(projReal.length + 1) : null
+}
+// The live plan and every snapshot archived beside the run: no task reaches either.
+const plans = new Set([env("WORK_RR_PLAN"), ...(typeof args.planPath === "string" ? [args.planPath] : [])].map(real))
+try {
+  for (const f of readdirSync(env("WORK_RR_RUN_DIR"))) if (/^plan-[0-9a-f]+\.md$/.test(f)) plans.add(real(join(env("WORK_RR_RUN_DIR"), f)))
+} catch {}
+
+const rec = (k: string) => (Array.isArray(prev[k]) ? prev[k] : [])
+const ruleName = args.ruleChecks && typeof args.ruleChecks.name === "string" ? args.ruleChecks.name : ""
+const failedRules = new Set(rec("rulesThatFailed").map((m: any) => (m && typeof m === "object" ? String(m.name ?? "") : String(m))))
+const violated = rec("ruleVerdicts").filter((v: any) => v && v.verdict === "VIOLATED" && Array.isArray(v.spans))
+const mechanical = rec("mechanical").filter((m: any) => m && typeof m === "object")
+
+const PATHISH = /\/|\.[A-Za-z][A-Za-z0-9]{0,9}$/
+const tokens = (text: unknown) => String(text ?? "").split(/[\s()\[\]{}"\x27`,;<>|]+/)
+  .map(t => stripLineSuffix(t.replace(/[.:]+$/, "")))
+  .filter(t => t && !t.includes(":") && !t.startsWith("-") && PATHISH.test(t))
+const fileTokens = (text: unknown) => tokens(text).map(abs).filter(isFile)
+
+/** The covering owners in declaration order, or null with the reason the item stays plan. */
+function owners(x: any): string[] | null {
+  const texts = [x.failure, x.cause, x.title, x.detail].filter((s: unknown): s is string => typeof s === "string")
+  const joined = texts.join("\n")
+  const cited = new Set<string>()
+  if (typeof x.file === "string" && x.file.trim()) {
+    const f = abs(stripLineSuffix(x.file.trim()))
+    if (isDir(f)) return null
+    cited.add(f)
+  }
+  for (const t of texts) for (const a of fileTokens(t)) cited.add(a)
+  for (const m of joined.matchAll(/(?:^|[^\w-])(?:plan:)?mechanical:([^\s(),;:`—–]+)/g)) {
+    for (const r of mechanical.filter((r: any) => r.name === m[1])) {
+      if (Array.isArray(r.planCited) && r.planCited.length) return null
+      for (const a of fileTokens(r.output)) cited.add(a)
+    }
+  }
+  for (const m of joined.matchAll(/rules:([^\s(),;:`—–]+)/g)) {
+    const ids = m[1] === ruleName ? failedRules : new Set(failedRules.has(m[1]) ? [m[1]] : [])
+    for (const v of violated) if (ids.has(v.rule))
+      for (const s of v.spans) if (typeof s === "string" && s.trim()) cited.add(abs(stripLineSuffix(s.trim())))
+  }
+  if (!cited.size) return null
+  const own = new Set<string>()
+  for (const a of cited) {
+    if (plans.has(real(a))) return null
+    const rel = relOf(a)
+    if (rel === null) return null
+    const os = tasks.filter(t => coveredBy(rel, t.writablePaths)).map(t => t.id)
+    if (!os.length) return null
+    for (const o of os) own.add(o)
+  }
+  return tasks.map(t => t.id).filter(id => own.has(id))
+}
+
+const isPlanOwned = (x: any) => !!x && typeof x === "object" && typeof x.ownerTask === "string" && x.ownerTask.trim() === "plan"
+const key = (x: unknown) => JSON.stringify(x)
+const decided = new Map<string, string[] | null>()
+const decide = (x: any) => {
+  const k = key(x)
+  if (!decided.has(k)) decided.set(k, owners(x))
+  return decided.get(k)!
+}
+const split = (xs: any[]) => xs.flatMap(x => {
+  const o = isPlanOwned(x) ? decide(x) : null
+  return o ? o.map(id => ({ ...x, ownerTask: id })) : [x]
+})
+const routes = split(rec("routes"))
+const findings = split(rec("findings"))
+const twins = new Set([...rec("routes"), ...rec("findings")].map(key))
+const planFindings: any[] = []
+for (const x of rec("planFindings")) {
+  const o = isPlanOwned(x) ? decide(x) : null
+  if (!o) { planFindings.push(x); continue }
+  // A plan item with no twin among routes/findings still has to reach its owners.
+  if (!twins.has(key(x))) (x.title ? findings : routes).push(...o.map(id => ({ ...x, ownerTask: id })))
+}
+const notes: string[] = []
+for (const [k, o] of decided) if (o) {
+  const x = JSON.parse(k)
+  notes.push(`rerouted plan -> ${o.join(", ")}: ${x.failure || x.title || x.id || "(unlabelled item)"} (every cited path is task-owned)`)
+}
+if (!notes.length) process.exit(0)
+writeFileSync(env("WORK_RR_OUT"), JSON.stringify({ ...prev, routes, findings, planFindings }, null, 2) + "\n")
+console.log(notes.join("\n"))
+') || die "cannot derive the plan-route override from the previous verdict"
+  if [ -s "$VERDICT_TMP" ]; then
+    VERDICT=$VERDICT_TMP
+    printf '%s\n' "$REROUTED"
+  fi
+fi
 
 # Plan-owned findings cannot close under the same spec, but they block only a round with nothing else
 # to do — except mechanical checks routed to the plan, which fail every round until the plan changes
@@ -428,7 +643,7 @@ fi
 # to withhold the task's fix. Otherwise refused before any mutation.
 if [ "$DISPATCH" = "--dispatch" ] && [ "$HASH_CHANGED" = 0 ] \
    && [ -n "$PREV_RESULT" ] && [ -f "$PREV_RESULT" ]; then
-  PLAN_ROUTED=$(python3 - "$PREV_RESULT" "$STAGE" "$LINT" <<'PY'
+  PLAN_ROUTED=$(python3 - "$VERDICT" "$STAGE" "$LINT" <<'PY'
 import hashlib, json, re, sys
 try:
     with open(sys.argv[1]) as fh: r = json.load(fh)
@@ -542,12 +757,13 @@ PY
   esac
 elif [ "$DISPATCH" = "--dispatch" ] && [ "$HASH_CHANGED" = 1 ] && [ "$LINT" = 1 ] \
    && [ -n "$PREV_RESULT" ] && [ -f "$PREV_RESULT" ]; then
-  PLAN_ADDRESSED=$(python3 - "$PREV_RESULT" "$STAGE" "$ARGS_ABS" "$OLD_HASH" "$RUN_DIR" <<'PY'
+  PLAN_ADDRESSED=$(python3 - "$PREV_RESULT" "$STAGE" "$ARGS_ABS" "$OLD_HASH" "$RUN_DIR" "$VERDICT" <<'PY'
 import json, os, re, sys
 
-prev_path, stage_path, prior_args_path, old_hash, run_dir = sys.argv[1:6]
+# prev_path names the verdict and dates it; verdict_path is what is read (the plan-route override's copy, if any).
+prev_path, stage_path, prior_args_path, old_hash, run_dir, verdict_path = sys.argv[1:7]
 try:
-    with open(prev_path) as fh:
+    with open(verdict_path) as fh:
         r = json.load(fh)
 except (OSError, json.JSONDecodeError):
     raise SystemExit(0)
@@ -867,7 +1083,7 @@ fi
 # graph closed over here is the graph that will run. A cycle is refused by falling back, not by
 # laying out half of an unschedulable plan.
 if [ "$DISPATCH" = "--dispatch" ]; then
-  SEL=$(WORK_SEL_STAGE="$STAGE" WORK_SEL_PREV="$PREV_RESULT" WORK_SEL_FULL="$FULL" \
+  SEL=$(WORK_SEL_STAGE="$STAGE" WORK_SEL_PREV="$PREV_RESULT" WORK_SEL_VERDICT="$VERDICT" WORK_SEL_FULL="$FULL" \
         WORK_SEL_ROUND="$ROUND" WORK_SEL_HASH_CHANGED="$HASH_CHANGED" \
         WORK_SEL_PRIOR_ARGS="$ARGS_ABS" WORK_SEL_OLD_HASH="$OLD_HASH" WORK_SKILL="$SKILL" bun -e '
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
@@ -897,12 +1113,16 @@ const byId = new Map(tasks.map(t => [t.id, t]))
 const PLAN_OWNER = "plan"
 const ownerOf = (x: any) => (x && typeof x.ownerTask === "string" ? x.ownerTask.trim() : "")
 const isBlocking = (f: any) => !!f && (f.severity === "critical" || f.severity === "major")
+// Findings and rule spans may name an absolute path while writablePaths are project-relative.
+const root = typeof args.projectDir === "string" ? args.projectDir.replace(/\/+$/, "") + "/" : ""
+const rel = (p: string) => (root && p.startsWith(root) ? p.slice(root.length) : p)
 
 // ---- the previous verdict, read ONCE -----------------------------------------------------------
 let prev: any = null
 let unreadable = ""
 if (prevPath) {
-  try { prev = JSON.parse(readFileSync(prevPath, "utf8")) }
+  // WORK_SEL_VERDICT: the rewritten copy the plan-route override wrote when it rerouted anything; prevPath names it.
+  try { prev = JSON.parse(readFileSync(process.env.WORK_SEL_VERDICT || prevPath, "utf8")) }
   catch (e) { unreadable = `previous result ${prevPath} is unreadable (${(e as Error).message})` }
   if (!unreadable && (prev === null || typeof prev !== "object" || Array.isArray(prev))) {
     prev = null
@@ -912,6 +1132,7 @@ if (prevPath) {
 const rec = (k: string) => (prev && Array.isArray(prev[k]) ? prev[k] : [])
 const routes = rec("routes").filter((r: any) => r && typeof r === "object")
 const planRouted = rec("planFindings").filter((x: any) => x && typeof x === "object")
+const ruleIds = new Set(rec("rulesThatFailed").map((m: any) => m && typeof m === "object" ? String(m.name ?? "(unnamed)") : String(m)))
 
 // Build fixes before selection so FULL carries them too; stale fixes must not survive a round.
 // Only declared owners are valid taskFixes keys in workflow.js.
@@ -923,11 +1144,37 @@ for (const x of [...routes, ...rec("findings").filter(isBlocking)]) {
   if (!taskFixes[owner]) taskFixes[owner] = []
   taskFixes[owner].push(x)
 }
+// The round rule check rescores every line changed since runBaseline, so a violation in a task the lens
+// did not route fails the next round with nobody able to touch it. Every VIOLATED span of a failed rule
+// (ruleVerdicts keeps them all; the digest string is capped) goes to EVERY task owning it, with its full list.
+const spanOwners = new Set<string>()
+const spanNote: string[] = []
+const violated = rec("ruleVerdicts").filter((v: any) => v && typeof v === "object" && v.verdict === "VIOLATED" && Array.isArray(v.spans))
+for (const id of ruleIds) {
+  const spans = [...new Set(violated.filter((v: any) => v.rule === id).flatMap((v: any) => v.spans)
+    .filter((x: unknown): x is string => typeof x === "string" && x.trim() !== "").map((x: string) => rel(x.trim())))]
+  if (!spans.length) continue
+  const owned = new Map<string, string[]>()
+  const unowned: string[] = []
+  for (const span of spans) {
+    const owners = tasks.filter(t => coveredBy(stripLineSuffix(span), t.writablePaths)).map(t => t.id)
+    if (!owners.length) unowned.push(span)
+    for (const o of owners) owned.set(o, [...(owned.get(o) ?? []), span])
+  }
+  const owners = tasks.map(t => t.id).filter(o => owned.has(o))
+  for (const o of owners) {
+    spanOwners.add(o)
+    ;(taskFixes[o] ??= []).push({ failure: `rules:${id}`, cause: `${id} VIOLATED at ${owned.get(o)!.join(", ")}`,
+                                  fix: `make ${id} pass at each listed span in your files` })
+  }
+  spanNote.push(`${id} -> ${owners.join(", ") || "(no task)"}${unowned.length ? ` (owned by no task: ${unowned.join(", ")})` : ""}`)
+}
 const fixNote: string[] = []
 if (Object.keys(taskFixes).length) {
   args.taskFixes = taskFixes
   fixNote.push(`  taskFixes -> implementer prompts (M3): ${Object.entries(taskFixes).map(([id, xs]) => `${id}:${xs.length} item(s)`).join(", ")}`)
 }
+if (spanNote.length) fixNote.push(`  rule span owner(s) unioned into the scope: ${spanNote.join("; ")}`)
 
 // ---- M1: PROVEN red adjudications, carried even on a FULL re-run -------------------------------
 // An id alone cannot certify an amended redCommand; filter before every carry/settlement path.
@@ -975,7 +1222,6 @@ const mechFailed: string[] = [
 // The digest names a rule failure by its runner, `rules:<ruleChecks.name>`, never by rule id, so a
 // route quoting it is the route for every rule id that runner failed.
 const ruleRunner = args.ruleChecks && typeof args.ruleChecks.name === "string" ? `rules:${args.ruleChecks.name}`.toLowerCase() : ""
-const ruleIds = new Set(rec("rulesThatFailed").map((m: any) => m && typeof m === "object" ? String(m.name ?? "(unnamed)") : String(m)))
 const routeFor = (name: string) => routes.find((r: any) => {
   const o = ownerOf(r)
   const failure = String(r.failure ?? "").toLowerCase()
@@ -1062,6 +1308,7 @@ let flagged = [...new Set([...reported, ...routedOwners])]
 let lensScoped = ""
 if (routedOwners.length && reported.length !== flagged.length)
   mechNote.push(`  route owner(s) unioned into the scope: ${routedOwners.filter((o: string) => !reported.includes(o)).join(", ")}`)
+flagged = [...new Set([...flagged, ...spanOwners])]
 if (flagged.length === 0) {
   const blocking = rec("findings").filter(isBlocking)
 
@@ -1098,10 +1345,6 @@ if (flagged.length === 0) {
   // unmapped orphans that force a FULL fallback.
   const taskBlocking = specChanged.length ? blocking.filter((f: any) => ownerOf(f) !== PLAN_OWNER) : blocking
   if (taskBlocking.length) {
-    // Findings may name an absolute path while writablePaths are project-relative.
-    const root = typeof args.projectDir === "string" ? args.projectDir.replace(/\/+$/, "") + "/" : ""
-    const rel = (p: string) => (root && p.startsWith(root) ? p.slice(root.length) : p)
-
     const scopedTo = new Set<string>()
     const mapped: string[] = []
     const orphan: string[] = []
@@ -1291,6 +1534,44 @@ if [ "$DISPATCH" != "--dispatch" ]; then
   exit 0
 fi
 
+# The round's own baseline, taken last so the gates' red probes are already in it: roundBaseline is the
+# tree now, priorRoundEnd the roundEndTree work-checks.sh recorded when the round just finished. scope-check.sh
+# exempts a path changed between the two and not since — an orchestrator edit between rounds, not a task's.
+# Only the LIVE result.json names the round just finished: a rotated one predates a round that died, and its
+# end tree would exempt that dead round's unchecked edits. Both keys are re-derived every round, never carried.
+python3 - "$STAGE" "$PREV_RESULT" "$SKILL/scripts/tree-snapshot.sh" <<'PY' || { rm -f "$STAGE"; die "cannot stamp the round baseline into the staged args"; }
+import json, os, re, subprocess, sys
+stage, prev, snapshot = sys.argv[1:4]
+SHA = re.compile(r"[0-9a-f]{40,64}")
+with open(stage) as fh:
+    a = json.load(fh)
+a.pop("roundBaseline", None)
+a.pop("priorRoundEnd", None)
+# A readOnly run never writes projectDir's .git, which a snapshot would.
+if a.get("readOnly") is not True and isinstance(a.get("projectDir"), str):
+    s = subprocess.run(["bash", snapshot, a["projectDir"]], capture_output=True, text=True, check=False).stdout.strip()
+    if SHA.fullmatch(s):
+        a["roundBaseline"] = s
+    end = None
+    if prev and os.path.basename(prev) == "result.json":
+        try:
+            with open(prev) as fh:
+                end = json.load(fh).get("roundEndTree")
+        except (OSError, ValueError, AttributeError):
+            end = None
+    if isinstance(end, str) and SHA.fullmatch(end):
+        a["priorRoundEnd"] = end
+with open(stage, "w") as fh:
+    json.dump(a, fh, indent=2, ensure_ascii=False)
+    fh.write("\n")
+if "roundBaseline" in a and "priorRoundEnd" in a:
+    print(f"round:    baseline {a['roundBaseline'][:12]}, prior round end {a['priorRoundEnd'][:12]} — "
+          "paths changed between them and not since are out of scope")
+else:
+    print("round:    no " + " or ".join(k for k in ("roundBaseline", "priorRoundEnd") if k not in a)
+          + " — scope is judged against the run baseline alone")
+PY
+
 mv "$STAGE" "$ARGS_ABS"
 
 # The plan, archived with the round that will run under it — the FAIL loop amends the plan every
@@ -1298,6 +1579,9 @@ mv "$STAGE" "$ARGS_ABS"
 # nothing, so it has no round to archive against. One implementation, in work-dispatch.sh.
 if [ "$DISPATCH" = "--dispatch" ]; then
   bash "$SKILL/scripts/work-dispatch.sh" --archive-plan "$PLAN_ABS" "$RUN_DIR" "$NEW_HASH"
+  # The plan-sync above copies mechanicalChecks/ruleChecks back from the live plan when they changed, so the
+  # gates are re-pointed at the snapshot on the args that will run, through work-dispatch.sh's one implementation.
+  bash "$SKILL/scripts/work-dispatch.sh" --freeze-plan-refs "$ARGS_ABS" "$PLAN_ABS" "$FROZEN"
 fi
 
 # The same red column work-dispatch.sh prints, from its one implementation: gated vs dispositioned,

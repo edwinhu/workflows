@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Flag cross-provider token occurrences added during a gemini/codex row."""
+"""Flag cross-provider token occurrences added during a gemini/codex row.
+
+usage: cross-provider-scan.py CWD STAMP [START_HEAD [LOG]] [--local-tips SHA,SHA,...]
+
+stdout: a `cross-provider: ...` line for code-context additions (the caller fails the row) and an
+`advisory: ...` line for additions in .md files or shell string/heredoc text (shown, not failed).
+"""
+import bisect
 import collections
 import io
 import os
@@ -13,6 +20,18 @@ PAT = re.compile(rb"v1/messages|ANTHROPIC_AUTH_TOKEN")
 STR_PAT = re.compile(r"v1/messages|ANTHROPIC_AUTH_TOKEN")
 TOKENS = (b"v1/messages", b"ANTHROPIC_AUTH_TOKEN")
 GIT_TIMEOUT = 10
+SHA_RE = re.compile(r"[0-9a-f]{7,64}")
+
+SH_EXTS = (".sh", ".bash", ".zsh", ".ksh")
+SH_SHEBANG_RE = re.compile(rb"#![ \t]*\S*/(?:env[ \t]+(?:-\S+[ \t]+)*)?(?:ba|z|k|da)?sh(?![\w.-])")
+# A shell string or heredoc whose command line names a network tool or an interpreter is code, not
+# text: `curl "…/v1/messages"` and `python3 - <<'PY'` call the API as surely as an unquoted word.
+SH_CODE_CMD_RE = re.compile(
+    r"(?:^|[\s;&|(`'\"/])"
+    r"(?:curl|wget|python[0-9.]*|node|deno|bun|ruby|perl|php|bash|sh|zsh|eval)"
+    r"(?=[\s;&|)]|$)"
+)
+HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|(\\?)([A-Za-z0-9_.\-]+))")
 
 JS_TEST_SUFFIXES = (".test.ts", ".test.js", ".test.mjs", ".spec.ts")
 JS_REGEX_KEYWORDS = frozenset({
@@ -273,6 +292,211 @@ def count_tokens(data: bytes, test_lang: str | None) -> collections.Counter[byte
     return counts
 
 
+def sh_text_spans(text: str) -> list[tuple[int, int, int]]:
+    """Return (start, end, open_pos) spans of shell string and heredoc TEXT.
+
+    Expansions ($NAME, ${…}, $(…), backticks) inside double quotes and unquoted heredocs are code,
+    so they split the text around them. Comments are code too. Raises ValueError when unterminated.
+    """
+    n = len(text)
+    spans: list[tuple[int, int, int]] = []
+    pending: list[tuple[str, bool, bool, int]] = []
+
+    def dollar(i: int) -> int:
+        nxt = text[i + 1] if i + 1 < n else ""
+        if nxt == "(":
+            return code(i + 2, ")")
+        if nxt == "{":
+            return code(i + 2, "}")
+        j = i + 1
+        while j < n and (text[j].isalnum() or text[j] == "_"):
+            j += 1
+        return j
+
+    def expands(i: int, limit: int) -> bool:
+        c = text[i]
+        return c == "`" or (c == "$" and i + 1 < limit and (text[i + 1] in "({_" or text[i + 1].isalpha()))
+
+    def dq(i: int, open_pos: int, end: int | None = None) -> int:
+        limit = n if end is None else end
+        seg = i
+        while i < limit:
+            c = text[i]
+            if c == "\\":
+                i += 2
+                continue
+            if end is None and c == '"':
+                if seg < i:
+                    spans.append((seg, i, open_pos))
+                return i + 1
+            if expands(i, limit):
+                if seg < i:
+                    spans.append((seg, i, open_pos))
+                i = code(i + 1, "`") if c == "`" else dollar(i)
+                seg = i
+                continue
+            i += 1
+        if end is None:
+            raise ValueError("unterminated double quote")
+        if seg < end:
+            spans.append((seg, end, open_pos))
+        return end
+
+    def heredoc_bodies(i: int) -> int:
+        queued = pending[:]
+        pending.clear()
+        for delim, strip, quoted, open_pos in queued:
+            start = i
+            while True:
+                nl = text.find("\n", i)
+                stop = n if nl == -1 else nl
+                line = text[i:stop].rstrip("\r")
+                if (line.lstrip("\t") if strip else line) == delim:
+                    end, i = i, (n if nl == -1 else nl + 1)
+                    break
+                if nl == -1:
+                    raise ValueError("unterminated heredoc")
+                i = nl + 1
+            if quoted:
+                if start < end:
+                    spans.append((start, end, open_pos))
+            else:
+                dq(start, open_pos, end)
+        return i
+
+    def code(i: int, stop: str | None) -> int:
+        opener = {")": "(", "}": "{"}.get(stop or "")
+        depth = 0
+        while i < n:
+            c = text[i]
+            if c == "\\":
+                i += 2
+                continue
+            if c == "\n":
+                i += 1
+                if pending:
+                    i = heredoc_bodies(i)
+                continue
+            if stop is not None and c == stop:
+                if depth == 0:
+                    return i + 1
+                depth -= 1
+                i += 1
+                continue
+            if opener and c == opener:
+                depth += 1
+                i += 1
+                continue
+            if c == "#" and (i == 0 or text[i - 1] in " \t\n;&|()<>"):
+                nl = text.find("\n", i)
+                i = n if nl == -1 else nl
+                continue
+            if c == "'":
+                close = text.find("'", i + 1)
+                if close == -1:
+                    raise ValueError("unterminated single quote")
+                spans.append((i + 1, close, i))
+                i = close + 1
+                continue
+            if c == '"':
+                i = dq(i + 1, i)
+                continue
+            if c == "`":
+                i = code(i + 1, "`")
+                continue
+            if c == "$" and text[i + 1:i + 2] in ("'", '"'):
+                if text[i + 1] == '"':
+                    i = dq(i + 2, i)
+                    continue
+                j = i + 2
+                while j < n and text[j] != "'":
+                    j += 2 if text[j] == "\\" else 1
+                if j >= n:
+                    raise ValueError("unterminated $'' string")
+                spans.append((i + 2, j, i))
+                i = j + 1
+                continue
+            if c == "$":
+                i = dollar(i)
+                continue
+            if text.startswith("<<<", i):
+                i += 3
+                continue
+            if text.startswith("<<", i):
+                m = HEREDOC_RE.match(text, i)
+                if not m:
+                    i += 2
+                    continue
+                if m.group(2) is not None or m.group(3) is not None:
+                    delim, quoted = (m.group(2) if m.group(2) is not None else m.group(3)), True
+                else:
+                    delim, quoted = m.group(5), bool(m.group(4))
+                pending.append((delim, m.group(1) == "-", quoted, i))
+                i = m.end()
+                continue
+            i += 1
+        if stop is not None or pending:
+            raise ValueError("unterminated shell construct")
+        return i
+
+    code(0, None)
+    spans.sort()
+    return spans
+
+
+def logical_line_prefix(text: str, pos: int) -> str:
+    """Text from the start of pos's logical line (backslash continuations joined) up to pos."""
+    start = text.rfind("\n", 0, pos) + 1
+    while start >= 2 and text[start - 2] == "\\":
+        start = text.rfind("\n", 0, start - 1) + 1
+    return text[start:pos]
+
+
+def sh_split_counts(data: bytes) -> tuple[collections.Counter[bytes], collections.Counter[bytes]]:
+    """(code, advisory) token counts for a shell file; anything unparsable counts as code."""
+    every = collections.Counter(PAT.findall(data))
+    if not every:
+        return every, collections.Counter()
+    try:
+        text = data.decode("utf-8")
+        spans = sh_text_spans(text)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return every, collections.Counter()
+    starts = [s for s, _, _ in spans]
+    code_c: collections.Counter[bytes] = collections.Counter()
+    adv_c: collections.Counter[bytes] = collections.Counter()
+    for m in STR_PAT.finditer(text):
+        k = bisect.bisect_right(starts, m.start()) - 1
+        tok = m.group(0).encode("ascii")
+        if k >= 0 and m.end() <= spans[k][1]:
+            if not SH_CODE_CMD_RE.search(logical_line_prefix(text, spans[k][2])):
+                adv_c[tok] += 1
+                continue
+        code_c[tok] += 1
+    return code_c, adv_c
+
+
+def file_kind(fpath: str, data: bytes) -> str:
+    """'md', 'sh' or 'code' -- decides whether a hit can be advisory."""
+    base = os.path.basename(fpath).lower()
+    if base.endswith(".md"):
+        return "md"
+    ext = os.path.splitext(base)[1]
+    if ext in SH_EXTS or (not ext and SH_SHEBANG_RE.match(data)):
+        return "sh"
+    return "code"
+
+
+def split_counts(
+    data: bytes, kind: str, test_lang: str | None,
+) -> tuple[collections.Counter[bytes], collections.Counter[bytes]]:
+    if kind == "md":
+        return collections.Counter(), collections.Counter(PAT.findall(data))
+    if kind == "sh":
+        return sh_split_counts(data)
+    return count_tokens(data, test_lang), collections.Counter()
+
+
 def git_run(
     repo: str,
     *args: str,
@@ -320,11 +544,12 @@ def matches_remote_blob(
     rel_git: str,
     content: bytes,
     refs_cache: dict[str, list[str]],
+    local_tips: list[str] | tuple[str, ...] = (),
 ) -> bool:
-    """True if content matches the blob at rel_git on any remote-tracking ref."""
+    """True if content matches the blob at rel_git on any remote-tracking ref or row-start local tip."""
     if "\n" in rel_git:
         return False
-    refs = get_remote_refs(git_repo, refs_cache)
+    refs = get_remote_refs(git_repo, refs_cache) + list(local_tips)
     if not refs:
         return False
     r_hash = git_run(git_repo, "hash-object", "--no-filters", "--stdin", input_bytes=content)
@@ -400,13 +625,30 @@ def nested_scope(wt_path: str, parent_git: str, start_head: str) -> tuple[str, s
     return ("", "", "")
 
 
+def parse_argv(argv: list[str]) -> tuple[list[str], list[str]]:
+    """Split argv into positionals and the --local-tips SHA list (non-SHA entries dropped)."""
+    pos: list[str] = []
+    tips: list[str] = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--local-tips":
+            raw = argv[i + 1] if i + 1 < len(argv) else ""
+            tips = [t for t in raw.split(",") if SHA_RE.fullmatch(t)]
+            i += 2
+            continue
+        pos.append(argv[i])
+        i += 1
+    return pos, tips
+
+
 def main() -> int:
-    if len(sys.argv) < 3:
+    args, local_tips = parse_argv(sys.argv[1:])
+    if len(args) < 2:
         return 0
-    cwd = sys.argv[1]
-    stamp_path = sys.argv[2]
-    start_head = sys.argv[3] if len(sys.argv) > 3 else ""
-    log_path = sys.argv[4] if len(sys.argv) > 4 else ""
+    cwd = args[0]
+    stamp_path = args[1]
+    start_head = args[2] if len(args) > 2 else ""
+    log_path = args[3] if len(args) > 3 else ""
 
     cwd_real = os.path.realpath(cwd)
     try:
@@ -472,6 +714,7 @@ def main() -> int:
 
     remote_refs_cache: dict[str, list[str]] = {}
     hits: list[str] = []
+    advisories: list[str] = []
     for fpath, (tree_root, git_repo, base_rev), rel_tree in candidates:
         if tree_root and rel_tree and rel_tree in ignored_by_repo.get(tree_root, ()):
             continue
@@ -481,25 +724,35 @@ def main() -> int:
         except OSError:
             continue
         test_lang = test_file_lang(fpath)
-        now_c = count_tokens(cur, test_lang)
-        if not now_c:
+        kind = file_kind(fpath, cur)
+        now_code, now_adv = split_counts(cur, kind, test_lang)
+        if not now_code and not now_adv:
             continue
-        prev_c: collections.Counter[bytes] = collections.Counter()
+        prev_code: collections.Counter[bytes] = collections.Counter()
+        prev_adv: collections.Counter[bytes] = collections.Counter()
         rel_git = ""
         if tree_root and git_repo and base_rev and rel_tree:
             rel_git = rel_tree
             r = git_run(git_repo, "show", f"{base_rev}:{rel_git}")
             if r and r.returncode == 0:
-                prev_c = count_tokens(r.stdout, test_lang)
-        added = [t.decode() for t in TOKENS if now_c[t] > prev_c[t]]
-        if added:
-            if git_repo and rel_git and matches_remote_blob(git_repo, rel_git, cur, remote_refs_cache):
+                prev_code, prev_adv = split_counts(r.stdout, kind, test_lang)
+        added = [t.decode() for t in TOKENS if now_code[t] > prev_code[t]]
+        noted = [t.decode() for t in TOKENS if now_adv[t] > prev_adv[t]]
+        if added or noted:
+            if git_repo and rel_git and matches_remote_blob(
+                git_repo, rel_git, cur, remote_refs_cache, local_tips
+            ):
                 continue
             rel_cwd = os.path.relpath(fpath, cwd_real).replace(os.sep, "/")
-            hits.append(f"{rel_cwd} added {', '.join(added)}")
+            if added:
+                hits.append(f"{rel_cwd} added {', '.join(added)}")
+            if noted:
+                advisories.append(f"{rel_cwd} added {', '.join(noted)}")
 
     if hits:
-        sys.stdout.write("cross-provider: " + "; ".join(hits))
+        sys.stdout.write("cross-provider: " + "; ".join(hits) + "\n")
+    if advisories:
+        sys.stdout.write("advisory: " + "; ".join(advisories) + "\n")
     return 0
 
 

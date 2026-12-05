@@ -13,6 +13,8 @@
 # gate reads as unproven, never as a pass. Output keeps the LAST 60 lines: the evidence is at the end.
 # `legs` ([{name, exit, examined, unit, text}], first 64 legs, `legsOmitted` counts the rest, text clipped
 # to 240 chars) is read from the FULL output by leg_counts.leg_records, so the head's verdicts survive the tail.
+# A mechanical entry's `planCited` holds, from the FULL output, every `<path>:<line>: …` line citing args.planPath or the cmd's
+# `--plan` (same realpath; first 20, deduplicated, 400 chars), and any cut from the tail is re-appended under PLAN-CITED FINDINGS.
 # A rule check's stdout is its last non-empty stdout line when that parses as a JSON object; else the
 # verdict line rule-check.ts copied to $RULE_CHECK_OUT (a `workflow-check <wf> --rules-only` ruleChecks);
 # else, for a runner that exited 0 saying `nothing in scope`, an empty verdict set carrying that scope;
@@ -21,6 +23,8 @@
 # writablePaths reach it, else by 'plan'. WORK_CHECK_TIMEOUT (seconds, default 1800) bounds each command.
 # A rules command running rule-check.ts (directly or through workflow-check) AND naming --project-dir gets `--since args.runBaseline`
 # appended: the tree work-dispatch.sh snapshotted, so only lines THIS run changed are scored, not the tree's WIP.
+# Mechanical and rule commands see WORK_RUN_BASELINE, and WORK_ROUND_BASELINE / WORK_PRIOR_ROUND_END from args.roundBaseline /
+# args.priorRoundEnd when set. OUT's `roundEndTree` is a tree-snapshot.sh of projectDir after every leg (absent under readOnly).
 # Every command sees WORK_READ_ONLY=1 under args.readOnly, else 0: a gate whose scope differs between a
 # diagnose run (nothing edited, so judge the whole file) and a repair run (judge what it added) reads it.
 # NON-VACUITY: a red, acceptance or mechanical command's FULL output (before the tail) goes through
@@ -31,8 +35,9 @@ set -euo pipefail
 [[ $# -eq 3 ]] || { echo "usage: work-checks.sh ARGS RAW OUT" >&2; exit 2; }
 
 python3 - "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" "$1" "$2" "$3" <<'PY'
-import hashlib, json, os, re, subprocess, sys, tempfile
+import hashlib, json, os, re, shlex, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
 sys.path.insert(0, sys.argv[1])
 from leg_counts import audit, leg_records
@@ -50,11 +55,51 @@ env = {**os.environ, 'WORK_READ_ONLY': '1' if args.get('readOnly') is True else 
 TAIL = 60
 VACUOUS = {}   # cmd -> the audit's failures, for the summary line
 LEGS = {}      # cmd -> (leg records, omitted) read from the FULL output
+PLAN_CITED = {}  # mechanical cmd -> the plan-citing finding lines read from the FULL output
+FINDING = re.compile(r'(.+?):\d+: ')
 
 def tail(s):
     return '\n'.join(s.splitlines()[-TAIL:])
 
-def run(cmd, extra_env=None):
+@lru_cache(maxsize=None)  # a suite's tracebacks repeat the same `file:line:` paths
+def real(p):
+    try:
+        return os.path.realpath(p if os.path.isabs(p) else os.path.join(cwd, p))
+    except (OSError, ValueError):  # a NUL in captured output is no path, and must not crash the round
+        return None
+
+def plan_paths(cmd):
+    # Shell operators split off (`--plan p; next` names p); an unsplittable cmd adds nothing to args.planPath.
+    paths = [args.get('planPath')]
+    try:
+        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lex.whitespace_split, lex.commenters = True, ''
+        toks = list(lex)
+    except ValueError:
+        toks = []
+    paths += [toks[i + 1] for i, t in enumerate(toks[:-1]) if t == '--plan']
+    paths += [t[len('--plan='):] for t in toks if t.startswith('--plan=')]
+    return {real(p) for p in paths if isinstance(p, str) and p} - {None}
+
+def plan_cited(cmd, full, stored):
+    # The plan's own finding prints first (the gate leg runs before the suite), so the tail can drop it, and a
+    # lens that never sees it routes a plan defect to a task that cannot reach the plan.
+    plans, cited, hidden = plan_paths(cmd), [], []
+    shown = set(stored.splitlines())
+    for line in full.splitlines():
+        m = FINDING.match(line)
+        if not m or real(m.group(1)) not in plans or line[:400] in cited:
+            continue
+        cited.append(line[:400])
+        if line not in shown:
+            hidden.append(line[:400])
+        if len(cited) == 20:
+            break
+    if cited:
+        PLAN_CITED[cmd] = cited
+    return stored + ('\nPLAN-CITED FINDINGS (above the tail):\n' + '\n'.join(hidden) if hidden else '')
+
+def run(cmd, extra_env=None, mechanical=False):
     try:
         p = subprocess.run(['bash', '-c', cmd], cwd=cwd, env={**env, **(extra_env or {})}, capture_output=True, text=True,
                            errors='replace', timeout=timeout)
@@ -66,12 +111,12 @@ def run(cmd, extra_env=None):
     if p.returncode in (126, 127):
         return -1, f'could not run (exit {p.returncode}): {cmd}\n{tail(full)}'
     LEGS[cmd] = leg_records(full)
-    vacuous = audit(full)
+    code, vacuous = p.returncode, audit(full)
     if vacuous:
         full += ''.join(f'\nCOULD-NOT-CHECK: {v}' for v in vacuous)
         VACUOUS[cmd] = vacuous
-        return max(p.returncode, 2), tail(full)
-    return p.returncode, tail(full)
+        code = max(code, 2)
+    return code, plan_cited(cmd, full, tail(full)) if mechanical else tail(full)
 
 def json_object(line):
     try:
@@ -90,8 +135,9 @@ def since_cmd(cmd):
 
 def baseline_env():
     # The run's baseline tree for any rule command, wrapper or not; rule-check.ts reads it when --since is absent.
-    base = args.get('runBaseline')
-    return {'WORK_RUN_BASELINE': str(base)} if base and re.fullmatch(r'[0-9a-f]{40,64}', str(base)) else {}
+    # The round's pair (work-redispatch.sh stamps it) lets scope-check.sh exempt an edit made between rounds.
+    keys = {'WORK_RUN_BASELINE': 'runBaseline', 'WORK_ROUND_BASELINE': 'roundBaseline', 'WORK_PRIOR_ROUND_END': 'priorRoundEnd'}
+    return {var: str(args[k]) for var, k in keys.items() if args.get(k) and re.fullmatch(r'[0-9a-f]{40,64}', str(args[k]))}
 
 def run_rules(cmd):
     cmd = since_cmd(cmd)
@@ -134,9 +180,16 @@ jobs = [('red', r['id'], r['command']) for r in plan.get('red') or []] \
      + [('rules', r['name'], r['cmd']) for r in plan.get('rules') or []]
 with ThreadPoolExecutor(max_workers=max(1, min(8, len(jobs)))) as ex:
     # mechanical cmds (a check.sh running authoring-lint) get the baseline too; red/acceptance run unscoped
-    results = list(ex.map(lambda j: run_rules(j[2]) if j[0] == 'rules' else run(j[2], baseline_env() if j[0] == 'mechanical' else None), jobs))
+    results = list(ex.map(lambda j: run_rules(j[2]) if j[0] == 'rules'
+                          else run(j[2], baseline_env(), True) if j[0] == 'mechanical' else run(j[2]), jobs))
 
 out = {'red': [], 'acceptance': [], 'mechanical': [], 'rules': []}
+# The tree as this round leaves it, after every leg; the next round's priorRoundEnd. Not under readOnly, whose
+# projectDir's .git a snapshot would write; absent when projectDir is no git tree.
+if args.get('readOnly') is not True:
+    snap = subprocess.run(['bash', os.path.join(sys.argv[1], 'tree-snapshot.sh'), cwd], capture_output=True, text=True, check=False)
+    if re.fullmatch(r'[0-9a-f]{40,64}', snap.stdout.strip()):
+        out['roundEndTree'] = snap.stdout.strip()
 for (kind, key, cmd), res in zip(jobs, results):
     if kind == 'rules':
         code, stdout, text = res
@@ -149,6 +202,8 @@ for (kind, key, cmd), res in zip(jobs, results):
         entry['legs'] = LEGS[cmd][0]
         if LEGS[cmd][1]:
             entry['legsOmitted'] = LEGS[cmd][1]
+    if kind == 'mechanical' and PLAN_CITED.get(cmd):
+        entry['planCited'] = PLAN_CITED[cmd]
     out[kind].append(entry)
 
 # Ownership mirrors work-stage.mjs `covers`: a glob, or the path itself, or a directory prefix.

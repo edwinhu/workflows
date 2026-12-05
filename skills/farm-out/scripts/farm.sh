@@ -498,9 +498,11 @@ This run is stopped after $cap model requests. Write the deliverable before then
   [ -n "$model" ] && cmd+=(--model "$model")
   [ -n "$effort" ] && cmd+=(--effort "$effort")
   [ -n "$schema" ] && cmd+=(--json-schema "$schema")
-  local cp_start_head=""
+  local cp_start_head="" cp_local_tips=""
   if [ "$provider" = "gemini" ] || [ "$provider" = "codex" ]; then
     cp_start_head=$(git -C "$CWD" rev-parse --verify HEAD 2>/dev/null || true)
+    # Local branch tips at row start: content already committed locally was not added by this row.
+    cp_local_tips=$(git -C "$CWD" for-each-ref --format='%(objectname)' refs/heads 2>/dev/null | sort -u | paste -sd, - || true)
   fi
   local row_base=""
   if [ -n "${FARM_ROW_WORKFLOW:-}" ]; then
@@ -540,9 +542,12 @@ This run is stopped after $cap model requests. Write the deliverable before then
   [ -n "$wd_usage" ] || wd_usage='{}'
   
   # Flag only pattern occurrences added during this row (including worktrees created this row).
-  local cross_provider=false cp_fail=""
+  # An `advisory:` line (.md or shell string/heredoc text) is shown in the row; any other output fails it.
+  local cross_provider=false cp_fail="" cp_advisory="" cp_out=""
   if [ "$provider" = "gemini" ] || [ "$provider" = "codex" ]; then
-    cp_fail=$(python3 "$PLUGIN_ROOT/skills/farm-out/scripts/cross-provider-scan.py" "$CWD" "$log.stamp" "$cp_start_head" "$log" 2>/dev/null || true)
+    cp_out=$(python3 "$PLUGIN_ROOT/skills/farm-out/scripts/cross-provider-scan.py" "$CWD" "$log.stamp" "$cp_start_head" "$log" --local-tips "$cp_local_tips" 2>/dev/null || true)
+    cp_advisory=$(printf '%s\n' "$cp_out" | grep '^advisory: ' || true)
+    cp_fail=$(printf '%s\n' "$cp_out" | grep -v '^advisory: ' | grep -v '^$' || true)
     if [ -n "$cp_fail" ]; then
       cross_provider=true
       rc=1
@@ -824,12 +829,13 @@ PY
         --argjson models "${models:-[]}" --argjson exit "$rc" \
         --arg stderr "$stderr_tail" \
         --argjson tokensW "$wd_tokens" --argjson usage "$wd_usage" --argjson budgetExceeded "$wd_exceeded" \
-        --argjson crossProvider "$cross_provider" \
+        --argjson crossProvider "$cross_provider" --arg cpAdvisory "$cp_advisory" \
         --argjson orphaned "$orphaned" --arg failure "$failure" \
         --argjson missing "$(printf '%s\n' "${missing[@]:-}" | jq -Rsc 'split("\n") | map(select(length>0))')" \
     '{label:$label, ok: (($missing|length)==0 and $exit==0 and ($budgetExceeded | not) and ($crossProvider | not) and ($orphaned|length)==0 and ($failure|length)==0), exit:$exit,
       toolCalls:$toolCalls, models:$models, missing:$missing, orphaned:$orphaned, result:$result, tokensW:$tokensW, usage:$usage, budgetExceeded:$budgetExceeded, crossProvider:$crossProvider}
      + (if ($failure|length) > 0 then {failure:$failure} else {} end)
+     + (if ($cpAdvisory|length) > 0 then {crossProviderAdvisory:$cpAdvisory} else {} end)
      + (if $exit != 0 and ($stderr|length) > 0 then {stderr:$stderr} else {} end)')
 
   # The outcome line takes only the verdict fields: `result` is the child's own text and can quote

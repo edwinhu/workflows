@@ -48,16 +48,14 @@ export const ownerOfPath = (tasks, file) => {
 
 const tail = (s, n = 60) => String(s == null ? '' : s).split('\n').slice(-n).join('\n')
 
-// A mechanical failure owns no task by declaration; name the owner when the output points at files
-// exactly one task can reach, else leave it to the lens (the RED-mode route).
-const ownerFromOutput = (tasks, output) => {
-  const owners = new Set()
-  for (const m of String(output || '').matchAll(/[\w./-]+\.[A-Za-z0-9]+/g)) {
-    const o = ownerOfPath(tasks, m[0])
-    if (o !== 'plan') owners.add(o)
-  }
-  return owners.size === 1 ? [...owners][0] : null
+// A mechanical failure owns no task by declaration: every task whose writablePaths reach a file the
+// output cites owns it, in declaration order; with none, the lens routes it (the RED-mode route).
+const ownersFromOutput = (tasks, output) => {
+  const files = [...new Set(Array.from(String(output || '').matchAll(/[\w./-]+\.[A-Za-z0-9]+/g), m => m[0]))]
+  return (tasks || []).filter(t => files.some(f => covers(t.writablePaths, f))).map(t => t.id)
 }
+// `owner` stays only when exactly one task owns the row: work-outcomes.ts attributes a check by f.owner.
+const owned = owners => ({ owners, owner: owners.length === 1 ? owners[0] : null })
 
 function gitDiffStat(cwd, paths) {
   const r = spawnSync('git', ['diff', '--stat', 'HEAD', '--', ...paths], { cwd, encoding: 'utf8' })
@@ -85,7 +83,7 @@ export function buildDigest(args, checks, gate, cwd) {
     ;(r.exitCode === 0 ? settled : failures).push(row)
   }
   for (const r of checks.mechanical || []) {
-    const row = { kind: 'mechanical', check: `mechanical:${r.name}`, command: r.cmd, exitCode: r.exitCode, output: tail(r.output), owner: r.exitCode === 0 ? null : ownerFromOutput(tasks, r.output) }
+    const row = { kind: 'mechanical', check: `mechanical:${r.name}`, command: r.cmd, exitCode: r.exitCode, output: tail(r.output), ...owned(r.exitCode === 0 ? [] : ownersFromOutput(tasks, r.output)) }
     ;(r.exitCode === 0 ? settled : failures).push(row)
   }
   // One row for the rule check, failed when the gate's rulesThatFailed is non-empty (p >= blockAt, or
@@ -100,7 +98,7 @@ export function buildDigest(args, checks, gate, cwd) {
     try { const j = JSON.parse(rec && rec.stdout); verdictCount = Array.isArray(j.verdicts) ? j.verdicts.length : 0 } catch {}
     const legDead = !rec || !Number.isInteger(rec.exitCode) || (rec.exitCode !== 0 && verdictCount === 0)
     const output = [...failed, tail(rec ? [rec.stdout, rec.output].filter(Boolean).join('\n') : 'work-checks.sh reported no rule-check record')].filter(Boolean).join('\n')
-    const row = { kind: 'rules', check: `rules:${rc.name}`, command: rc.cmd, exitCode: rec && Number.isInteger(rec.exitCode) ? rec.exitCode : -1, output, owner: failed.length || legDead ? ownerFromOutput(tasks, `${output}\n${rec ? rec.output || '' : ''}`) : null }
+    const row = { kind: 'rules', check: `rules:${rc.name}`, command: rc.cmd, exitCode: rec && Number.isInteger(rec.exitCode) ? rec.exitCode : -1, output, ...owned(failed.length || legDead ? ownersFromOutput(tasks, `${output}\n${rec ? rec.output || '' : ''}`) : []) }
     ;(failed.length || legDead ? failures : settled).push(row)
   }
   for (const c of (checks.suite && checks.suite.changed) || []) {
@@ -134,7 +132,8 @@ export function digestMarkdown(d) {
   L.push(`## Failures (${d.failures.length})`)
   if (!d.failures.length) L.push('None. Every command below exited as required.')
   for (const f of d.failures) {
-    L.push('', `### ${f.check} — owner ${f.owner || 'unrouted (route it)'}${f.severity ? ` — ${f.severity.toUpperCase()}` : ''}`)
+    const who = Array.isArray(f.owners) && f.owners.length > 1 ? `owners ${f.owners.join(', ')}` : `owner ${f.owner || 'unrouted (route it)'}`
+    L.push('', `### ${f.check} — ${who}${f.severity ? ` — ${f.severity.toUpperCase()}` : ''}`)
     if (f.command) L.push(`command: \`${f.command}\``, `exit: ${f.exitCode}${f.beforeExit !== undefined ? ` (before: ${f.beforeExit})` : ''}`)
     L.push('```', f.output || '(no output)', '```')
   }

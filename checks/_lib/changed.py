@@ -35,7 +35,12 @@ def _since_tree(root, since):
     return (b, now) if now else None
 
 
+# What the harness itself writes: run records, the cursor, the writing shim. An authored .planning/ noun stays (A-STATE).
+_HARNESS = re.compile(r'\.work/|\.planning/(?:ACTIVE_WORKFLOW\.md$|\.state/)')
+
+
 def _changed(project, since, scope):
+    """Project-relative names, minus the harness's own files (`.work/`, `.planning/ACTIVE_WORKFLOW.md`, `.planning/.state/`)."""
     top = _git(project, 'rev-parse', '--show-toplevel')
     if top.returncode != 0:
         return None
@@ -43,11 +48,11 @@ def _changed(project, since, scope):
     # scope lists deletions and both sides of a rename; the added-lines callers want only files that still exist.
     flt = ['--no-renames'] if scope else ['--diff-filter=d']
     if tr:
-        r = _git(project, 'diff', '--name-only', '--relative', *flt, tr[0], tr[1], '--', '.')
-        return [n for n in r.stdout.split('\n') if n]
-    names = _git(project, 'diff', '--name-only', '--relative', *flt, 'HEAD', '--', '.').stdout.split('\n') + \
-        _git(project, 'ls-files', '--others', '--exclude-standard').stdout.split('\n')
-    return [n for n in names if n]
+        names = _git(project, 'diff', '--name-only', '--relative', *flt, tr[0], tr[1], '--', '.').stdout.split('\n')
+    else:
+        names = _git(project, 'diff', '--name-only', '--relative', *flt, 'HEAD', '--', '.').stdout.split('\n') + \
+            _git(project, 'ls-files', '--others', '--exclude-standard').stdout.split('\n')
+    return [n for n in names if n and not _HARNESS.match(n)]
 
 
 def changed_files(project, since=None):

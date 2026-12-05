@@ -1289,10 +1289,13 @@ const redResults = checkPlan.red.map(({ id, command }) => {
     afterOutput: after ? after.output : 'work-checks.sh reported no after-probe for this task',
   }
 })
+// planCited: the finding lines citing the plan that work-checks.sh read from the FULL output; the
+// redispatcher stops on them, since no task's writablePaths reach the plan.
 const mechanical = mechanicalChecks.map(c => {
   const r = checkRecord('mechanical', x => x && x.name === c.name)
-  return r ? { name: c.name, exitCode: asExit(r), output: String(r.output || '') }
-    : { name: c.name, exitCode: -1, output: 'work-checks.sh reported no result for this check' }
+  if (!r) return { name: c.name, exitCode: -1, output: 'work-checks.sh reported no result for this check' }
+  const cited = Array.isArray(r.planCited) && r.planCited.length && r.planCited.every(s => typeof s === 'string') ? r.planCited : null
+  return { name: c.name, exitCode: asExit(r), output: String(r.output || ''), ...(cited ? { planCited: cited } : {}) }
 })
 // An acceptanceCmd task is judged by its exit code, recorded in the verifier's shape so every
 // downstream reader (carry-forward, taskDims, the digest) is unchanged.
@@ -1600,7 +1603,8 @@ log(`gate: ${overallPass ? 'PASS' : 'FAIL'} — ${judged}${redNote}${mechNote}${
 // agree; work-result.sh's CONTRACT pins the required subset):
 //   overallPass, verdict, scoreTable, judged, implemented, verified, red?, findings, carried,
 //   routes, dispositions, lensChecklist, residue?, mechanical, scores, attempts,
-//   tasksThatFlagged, mechanicalThatFailed, lensesThatFlagged, planFindings, rulesThatFailed, ruleVerdicts
+//   tasksThatFlagged, mechanicalThatFailed, lensesThatFlagged, planFindings, rulesThatFailed, ruleVerdicts,
+//   roundEndTree?
 return {
   overallPass,
   verdict: overallPass ? 'PASS' : 'FAIL',
@@ -1713,4 +1717,8 @@ return {
   lensesThatFlagged, // ['lens'] iff a blocking lens finding stands
   rulesThatFailed,
   ruleVerdicts,
+  // The tree work-checks.sh snapshotted after its legs; the next round's args.priorRoundEnd. Absent
+  // when none was recorded (readOnly, or no git tree), so scope-check.sh exempts nothing.
+  ...(typeof checks.roundEndTree === 'string' && /^[0-9a-f]{40,64}$/.test(checks.roundEndTree)
+    ? { roundEndTree: checks.roundEndTree } : {}),
 }

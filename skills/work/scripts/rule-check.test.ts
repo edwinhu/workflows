@@ -4,6 +4,7 @@ import { join, basename } from "path";
 import { spawnSync } from "child_process";
 import * as fs from "fs";
 import { useTmp } from "../../../tests/helpers/tmp.ts";
+import { changedFiles } from "./rule-check.ts";
 setDefaultTimeout(720_000)
 
 const mkTmp = useTmp();
@@ -901,3 +902,42 @@ test('A1: no check anywhere in the package tree still fires, filed against the t
   expect(a1.spans).toEqual(['src/models/curve.py:7']);
   expect(res.exitCode).toBe(2);
 });
+
+test('[harness-paths] untracked .work/ and harness .planning/ files are dropped from changedFiles and changedRanges while authored .planning/ nouns stay visible', () => {
+  const { d, git } = repo('rule-check-harness-paths-');
+  try {
+    fs.mkdirSync(join(d, 'src'), { recursive: true });
+    fs.writeFileSync(join(d, 'src/base.py'), 'x = 1\n');
+    git('add', '-A');
+    git('commit', '-qm', 'init');
+    const since = spawnSync('bash', [join(import.meta.dir, 'tree-snapshot.sh'), d], { encoding: 'utf8', timeout: 30_000 }).stdout.trim();
+
+    fs.mkdirSync(join(d, '.work', 'r'), { recursive: true });
+    fs.mkdirSync(join(d, '.planning', '.state'), { recursive: true });
+    fs.writeFileSync(join(d, '.work', 'r', 'digest.md'), '# digest\n');
+    fs.writeFileSync(join(d, '.planning', 'ACTIVE_WORKFLOW.md'), 'workflow: dev\n');
+    fs.writeFileSync(join(d, '.planning', '.state', 'review.json'), '{}\n');
+    fs.writeFileSync(join(d, '.planning', 'CSV-NOTES.md'), '# authored note\n');
+    fs.writeFileSync(join(d, 'src/new.py'), 'y = 2\n');
+
+    for (const base of [undefined, since]) {
+      const files = changedFiles(d, base);
+      expect(files.some(p => p.endsWith('src/new.py'))).toBe(true);
+      expect(files.some(p => p.includes('.work/r/digest.md'))).toBe(false);
+      expect(files.some(p => p.includes('.planning/ACTIVE_WORKFLOW.md'))).toBe(false);
+      expect(files.some(p => p.includes('.planning/.state/review.json'))).toBe(false);
+      expect(files.some(p => p.endsWith('.planning/CSV-NOTES.md'))).toBe(true);
+
+      const ranges = changedRanges(d, base);
+      expect(ranges).not.toBeNull();
+      const keys = Object.keys(ranges!);
+      expect(keys.some(p => p.endsWith('src/new.py'))).toBe(true);
+      expect(keys.some(p => p.includes('.work/r/digest.md'))).toBe(false);
+      expect(keys.some(p => p.includes('.planning/ACTIVE_WORKFLOW.md'))).toBe(false);
+      expect(keys.some(p => p.includes('.planning/.state/review.json'))).toBe(false);
+    }
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+}, 750_000);
+

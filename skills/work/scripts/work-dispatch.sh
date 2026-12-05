@@ -32,6 +32,7 @@
 #   work-dispatch.sh --red-probe ARGS run the red-gate probe on an args.json and exit 0/3 (reused
 #                                      by work-redispatch.sh so there is one implementation)
 #   work-dispatch.sh --archive-plan SRC DIR HASH  archive a plan into a run dir (same reuse)
+#   work-dispatch.sh --freeze-plan-refs ARGS LIVE SNAPSHOT  point the gates' --plan LIVE at SNAPSHOT (same reuse)
 #   work-dispatch.sh --resolve-routing ARGS RUNID [PROVIDER]  write args.routing into ARGS in place;
 #                                      exit 3 when route.ts refuses a kind or lensProvider is
 #                                      refused (same reuse)
@@ -781,6 +782,105 @@ archive_plan() {
   echo "plan:  $dest"
 }
 
+# freeze_plan_refs <args.json> <live-plan> <snapshot>
+# Rewrites, in place, every `--plan <live>` / `--plan=<live>` word of mechanicalChecks[].cmd and ruleChecks.cmd
+# to name the snapshot (realpaths compared; a relative path is taken from projectDir, where the gates run). The
+# snapshot is the approved plan, and a gate reading the live file changes its verdict on a mid-run edit nobody
+# re-approved. args.planPath stays the live plan: it is the spec-hash authority. Only the matched words change; a
+# cmd whose quoting does not split the way shlex splits it is left as it was.
+freeze_plan_refs() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import json, os, shlex, sys
+args_path, live, snap = sys.argv[1:4]
+try:
+    a = json.load(open(args_path))
+except (OSError, ValueError) as exc:
+    sys.exit(f"freeze-plan-refs: cannot read {args_path} ({exc})")
+proj = a.get("projectDir") or os.getcwd()
+live_real, snap = os.path.realpath(live), os.path.abspath(snap)
+
+
+def words(s):
+    """(start, end, value) per shell word, quoting as shlex.split does it; None when a quote does not close."""
+    out, i, n = [], 0, len(s)
+    while True:
+        while i < n and s[i] in " \t\r\n":
+            i += 1
+        if i >= n:
+            return out
+        start, val = i, []
+        while i < n and s[i] not in " \t\r\n":
+            c = s[i]
+            if c == "'":
+                j = s.find("'", i + 1)
+                if j < 0:
+                    return None
+                val.append(s[i + 1:j])
+                i = j + 1
+            elif c == '"':
+                i += 1
+                while i < n and s[i] != '"':
+                    if s[i] == "\\" and i + 1 < n and s[i + 1] in '"\\':
+                        i += 1
+                    val.append(s[i])
+                    i += 1
+                if i >= n:
+                    return None
+                i += 1
+            elif c == "\\" and i + 1 < n:
+                val.append(s[i + 1])
+                i += 2
+            else:
+                val.append(c)
+                i += 1
+        out.append((start, i, "".join(val)))
+
+
+def is_live(p):
+    return bool(p) and os.path.realpath(p if os.path.isabs(p) else os.path.join(proj, p)) == live_real
+
+
+def frozen(cmd):
+    ws = words(cmd)
+    try:
+        if ws is None or [w[2] for w in ws] != shlex.split(cmd):
+            return cmd, 0
+    except ValueError:
+        return cmd, 0
+    edits = []
+    for k, (s, e, v) in enumerate(ws):
+        if v == "--plan" and k + 1 < len(ws) and is_live(ws[k + 1][2]):
+            edits.append((ws[k + 1][0], ws[k + 1][1], shlex.quote(snap)))
+        elif v.startswith("--plan=") and is_live(v[len("--plan="):]):
+            edits.append((s, e, shlex.quote("--plan=" + snap)))
+    for s, e, rep in reversed(edits):
+        cmd = cmd[:s] + rep + cmd[e:]
+    return cmd, len(edits)
+
+
+n = 0
+gates = [m for m in a.get("mechanicalChecks") or [] if isinstance(m, dict)]
+if isinstance(a.get("ruleChecks"), dict):
+    gates.append(a["ruleChecks"])
+for g in gates:
+    if isinstance(g.get("cmd"), str):
+        g["cmd"], k = frozen(g["cmd"])
+        n += k
+if n:
+    tmp = args_path + ".freeze.tmp"
+    try:
+        with open(tmp, "w") as f:
+            json.dump(a, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, args_path)
+    except OSError as exc:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        sys.exit(f"freeze-plan-refs: could not write {args_path} ({exc})")
+print(f"  gates frozen: {n} --plan reference(s) now read {snap}")
+PY
+}
+
 # ---------------------------------------------------------------- the kind map, resolved per round
 # resolve_routing <args.json> <run-id> [provider] — sets args.routing in place, once per round.
 # workflow.js has no fs or process access and agent() takes only a model id, so the map has to be
@@ -945,6 +1045,12 @@ if [ "${1:-}" = "--archive-plan" ]; then
   [ -f "${2:-}" ] && [ -d "${3:-}" ] && [ -n "${4:-}" ] \
     || { echo "--archive-plan needs <src> <run-dir> <hash>" >&2; exit 2; }
   archive_plan "$2" "$3" "$4"
+  exit $?
+fi
+if [ "${1:-}" = "--freeze-plan-refs" ]; then
+  [ -f "${2:-}" ] && [ -n "${3:-}" ] && [ -f "${4:-}" ] \
+    || { echo "--freeze-plan-refs needs <args.json> <live-plan> <snapshot>, the args and snapshot existing" >&2; exit 2; }
+  freeze_plan_refs "$2" "$3" "$4"
   exit $?
 fi
 if [ "${1:-}" = "--red-summary" ]; then
@@ -1238,6 +1344,7 @@ mv "$tmp" "$out" || exit 1
 
 # With args.json, never before it: a plan that was refused never ran, so it is not a run artifact.
 archive_plan "$plan" "$R" "$hash" || exit 1
+freeze_plan_refs "$out" "$plan" "$R/plan-${hash:0:12}.md" || exit 1
 
 # THE WORKFLOW CURSOR. projectDir/.planning/ACTIVE_WORKFLOW.md is what the per-edit hooks (hooks/jev,
 # writing-prose-check) read to know which workflow an edit belongs to, and nothing else wrote it for

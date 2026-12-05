@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 import { spawnSync } from 'child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join, basename, dirname, resolve } from 'path';
+import { join, basename, dirname, relative, resolve } from 'path';
 import { decisionsCall, decisionThreshold, OPENROUTER_OUT_OF_CREDITS } from '../../../hooks/work-hold.ts';
 
 /** The shared Jev infrastructure (evidence.py, _common.py, _ds.py); `_jev` is not a workflow. */
@@ -47,45 +47,66 @@ function nowTree(projectDir: string): { top: string; now: string } | null {
   return { top: top.stdout.trim(), now: snap.stdout.trim() };
 }
 
-// Changed and untracked files of a git working tree, as absolute paths. `since` (a tree-ish) scopes it to
-// what changed after that tree, not after HEAD.
-export function changedFiles(projectDir: string, since?: string): string[] {
+/** The harness's own files at the project root, never the work being scored: every run record under `.work/`, and
+ *  of `.planning/` only the cursor and the writing shim's `.state/`. An authored `.planning/` noun stays: A-STATE
+ *  scores it. */
+const HARNESS = /^\.work\/|^\.planning\/(?:ACTIVE_WORKFLOW\.md$|\.state\/)/;
+
+/** The repo top ('' outside git), the project's place in it (`git rev-parse --show-prefix`), and `keep`, which takes
+ *  a repo-relative path and refuses the harness's own files and `plan`, the run's plan. */
+function harness(projectDir: string, plan?: string): { top: string; prefix: string; keep: (repoRel: string) => boolean } {
+  const r = spawnSync('git', ['-C', projectDir, 'rev-parse', '--show-toplevel', '--show-prefix'], { encoding: 'utf8' });
+  const [top = '', prefix = ''] = r.status === 0 ? r.stdout.split('\n').map(s => s.trim()) : [];
+  let planRel = '';
+  if (plan && top) {
+    let abs = resolve(plan);
+    try { abs = realpathSync(abs); } catch { /* not on disk: compare it as named */ }
+    planRel = relative(top, abs);
+  }
+  return { top, prefix, keep: f => !!f && f !== planRel && !(f.startsWith(prefix) && HARNESS.test(f.slice(prefix.length))) };
+}
+
+// Changed and untracked files of a git working tree, as absolute paths, minus the harness's own files and `plan`.
+// `since` (a tree-ish) scopes it to what changed after that tree, not after HEAD.
+export function changedFiles(projectDir: string, since?: string, plan?: string): string[] {
+  const h = harness(projectDir, plan);
   if (since) {
     const t = nowTree(projectDir);
     if (!t) return [];
     const r = spawnSync('git', ['-C', projectDir, '-c', 'core.quotepath=off', 'diff', '--name-only', '--diff-filter=d', since, t.now], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
     if (r.error) throw r.error;
-    return (r.stdout || '').split('\n').filter(Boolean).map(f => join(projectDir, f));
+    return (r.stdout || '').split('\n').filter(h.keep).map(f => join(projectDir, f));
   }
   const diffRes = spawnSync('git', ['-C', projectDir, 'diff', '--name-only', 'HEAD'], { encoding: 'utf8' });
   if (diffRes.error) throw diffRes.error;
-  const diff = (diffRes.stdout || '').trim();
+  const diff = (diffRes.stdout || '').trim().split('\n').filter(h.keep);
 
+  // ls-files --others prints paths relative to projectDir; keep() takes them repo-relative
   const untrackedRes = spawnSync('git', ['-C', projectDir, 'ls-files', '--others', '--exclude-standard'], { encoding: 'utf8' });
   if (untrackedRes.error) throw untrackedRes.error;
-  const untracked = (untrackedRes.stdout || '').trim();
+  const untracked = (untrackedRes.stdout || '').trim().split('\n').filter(f => f && h.keep(h.prefix + f));
 
-  const allFiles = [...diff.split('\n'), ...untracked.split('\n')].filter(Boolean);
-  return allFiles.map(f => join(projectDir, f));
+  return [...diff, ...untracked].map(f => join(projectDir, f));
 }
 
 // Changed line ranges per changed or untracked file (absolute path -> [lo, hi] pairs, inclusive), from
 // `git diff -U0 HEAD` (or, with `since`, `git diff -U0 <since> <tree of now>`); an untracked file is all of its lines. A pure deletion after line c is the point
-// [c + 0.5, c + 0.5], so it hits only a statement that spans both c and c + 1. Null when git cannot diff.
-export function changedRanges(projectDir: string, since?: string): Record<string, number[][]> | null {
+// [c + 0.5, c + 0.5], so it hits only a statement that spans both c and c + 1. The harness's own files and `plan` are
+// left out. Null when git cannot diff.
+export function changedRanges(projectDir: string, since?: string, plan?: string): Record<string, number[][]> | null {
   const git = (...a: string[]) => spawnSync('git', ['-C', projectDir, '-c', 'core.quotepath=off', ...a], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-  const top = git('rev-parse', '--show-toplevel');
+  const h = harness(projectDir, plan);
   // `since`: the recorded tree against a fresh snapshot of now, so a line already there when the run began is out of scope
   const now = since ? nowTree(projectDir) : null;
   if (since && !now) return null;
   const diff = since ? git('diff', '--no-color', '--no-ext-diff', '-U0', since, now!.now) : git('diff', '--no-color', '--no-ext-diff', '-U0', 'HEAD');
-  if (top.status !== 0 || diff.status !== 0) return null;
-  const root = top.stdout.trim();
+  if (!h.top || diff.status !== 0) return null;
+  const root = h.top;
   const out: Record<string, number[][]> = {};
   let cur: number[][] | null = null;
   for (const ln of diff.stdout.split('\n')) {
     if (ln.startsWith('+++ ')) {
-      cur = ln === '+++ /dev/null' ? null : (out[resolve(root, ln.slice(6))] = []);
+      cur = ln === '+++ /dev/null' || !h.keep(ln.slice(6)) ? null : (out[resolve(root, ln.slice(6))] = []);
       continue;
     }
     const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(ln);
@@ -97,7 +118,7 @@ export function changedRanges(projectDir: string, since?: string): Record<string
   }
   // under `since` the untracked files are already in the tree diff above
   const untracked = since ? { stdout: '' } : git('ls-files', '--others', '--exclude-standard', '--full-name');
-  for (const f of untracked.stdout.split('\n').filter(Boolean)) {
+  for (const f of untracked.stdout.split('\n').filter(h.keep)) {
     const abs = resolve(root, f);
     let n = 1;
     try { n = Math.max(1, readFileSync(abs, 'utf8').split('\n').length); } catch { /* unreadable: evidence skips it */ }
@@ -438,8 +459,8 @@ function main() {
     changed = s.changed;
   } else if (projectDir) {
     try {
-      files = files.concat(changedFiles(projectDir, since || undefined));
-      changed = changedRanges(projectDir, since || undefined);
+      files = files.concat(changedFiles(projectDir, since || undefined, plan || undefined));
+      changed = changedRanges(projectDir, since || undefined, plan || undefined);
     } catch (e) {
       console.error("Failed to list files from git:", e);
       process.exit(1);

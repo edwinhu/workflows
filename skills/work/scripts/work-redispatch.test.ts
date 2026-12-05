@@ -2461,4 +2461,195 @@ describe('Tier 1: unchanged plan refuses when any plan-routed item is a mechanic
   }, 240_000)
 })
 
+// ------------------------------------------------------------------ span routing & round baseline
+
+function patchResultJson(dir: string, extra: Record<string, unknown>) {
+  const p = join(dir, 'result.json')
+  writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, 'utf8')), ...extra }, null, 2) + '\n')
+}
+
+function stampRealSpecHash(f: { plan: string; args: string }) {
+  const h = execFileSync('bash', [join(import.meta.dir, 'work-dispatch.sh'), '--spec-hash', f.plan], {
+    encoding: 'utf8', timeout: 60_000,
+  }).trim()
+  const a = readArgs(f.args)
+  a.specHash = h
+  writeFileSync(f.args, JSON.stringify(a, null, 2) + '\n')
+  return h
+}
+
+describe('span routing: rule span union, uncapped spans, plan-route override, plan-cited stop', () => {
+  test('[span-routing] failed rule DQ4 spans in T1 and T2 union T1 into onlyTasks and taskFixes even when lens routes only to T2', () => {
+    const f = selFixture({
+      paths: { T1: ['scripts/a.py'], T2: ['scripts/b.py'] },
+      extra: { ruleChecks: { name: 'jev-ds-rules', cmd: 'true' } },
+    })
+    selResult(f.dir, ['T2'], {
+      rulesThatFailed: ['DQ4'],
+      routes: [{ failure: 'rules:jev-ds-rules — owner unrouted (route it)', ownerTask: 'T2', cause: 'c', fix: 'f' }],
+    })
+    patchResultJson(f.dir, {
+      ruleVerdicts: [
+        { rule: 'DQ4', p: 0.99, verdict: 'VIOLATED', spans: ['scripts/a.py:10', 'scripts/b.py:20'] },
+        { rule: 'DEN', p: 0.2, verdict: 'MET' },
+      ],
+    })
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code, r.out).toBe(0)
+    expect(only(f.args)).toContain('T1')
+    expect(only(f.args)).toContain('T2')
+    const fixes = readArgs(f.args).taskFixes
+    expect(JSON.stringify(fixes?.T1 ?? '')).toContain('scripts/a.py:10')
+  })
+
+  test('[span-routing] VIOLATED verdict with 15 spans in T1 puts all 15 spans into taskFixes.T1 (no 12-cap)', () => {
+    const f = selFixture({
+      paths: { T1: ['scripts/a.py'] },
+      extra: { ruleChecks: { name: 'jev-ds-rules', cmd: 'true' } },
+    })
+    const spans = Array.from({ length: 15 }, (_, i) => `scripts/a.py:${i + 1}`)
+    selResult(f.dir, ['T1'], {
+      rulesThatFailed: ['DQ4'],
+      routes: [{ failure: 'rules:jev-ds-rules', ownerTask: 'T1', cause: 'c', fix: 'f' }],
+    })
+    patchResultJson(f.dir, {
+      ruleVerdicts: [{ rule: 'DQ4', p: 0.99, verdict: 'VIOLATED', spans }],
+    })
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code, r.out).toBe(0)
+    const t1Fix = JSON.stringify(readArgs(f.args).taskFixes?.T1 ?? '')
+    for (const s of spans) {
+      expect(t1Fix).toContain(s)
+    }
+  })
+
+  test('[span-routing] plan route citing an existing task-owned file reroutes to T1 and dispatches (not BLOCKED)', () => {
+    const f = selFixture({ paths: { T1: ['src/x.ts'] } })
+    mkdirSync(join(f.dir, 'src'), { recursive: true })
+    writeFileSync(join(f.dir, 'src/x.ts'), 'export const x = 1\n')
+    const raw = readFileSync(f.plan, 'utf8')
+    const m = raw.match(/(<!--\s*work:dispatch\s*\n)([\s\S]*?)(\n-->)/)!
+    const block = JSON.parse(m[2])
+    block.args.mechanicalChecks = [{ name: 'dev', cmd: 'bun test' }]
+    writeFileSync(f.plan, raw.replace(m[0], `${m[1]}${JSON.stringify(block, null, 2)}${m[3]}`))
+    const a = readArgs(f.args)
+    a.mechanicalChecks = [{ name: 'dev', cmd: 'bun test' }]
+    writeFileSync(f.args, JSON.stringify(a, null, 2) + '\n')
+    stampRealSpecHash(f)
+
+    const routed = {
+      failure: 'mechanical:dev — test failed at src/x.ts:11',
+      ownerTask: 'plan',
+      cause: 'broken export in src/x.ts:11',
+      fix: 'fix src/x.ts',
+    }
+    selResult(f.dir, [], {
+      mechFailed: [{ name: 'dev', exitCode: 1 }],
+      routes: [routed],
+      planFindings: [routed],
+    })
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).not.toContain('BLOCKED')
+    expect(only(f.args)).toContain('T1')
+  }, 180_000)
+
+  test('[span-routing] plan route citing the plan file itself stays BLOCKED', () => {
+    const f = selFixture()
+    const raw = readFileSync(f.plan, 'utf8')
+    const m = raw.match(/(<!--\s*work:dispatch\s*\n)([\s\S]*?)(\n-->)/)!
+    const block = JSON.parse(m[2])
+    block.args.mechanicalChecks = [{ name: 'dev', cmd: 'bun test' }]
+    writeFileSync(f.plan, raw.replace(m[0], `${m[1]}${JSON.stringify(block, null, 2)}${m[3]}`))
+    const a = readArgs(f.args)
+    a.mechanicalChecks = [{ name: 'dev', cmd: 'bun test' }]
+    writeFileSync(f.args, JSON.stringify(a, null, 2) + '\n')
+    stampRealSpecHash(f)
+
+    const routed = {
+      failure: `mechanical:dev — ${f.plan}:1: missing required section`,
+      ownerTask: 'plan',
+      cause: 'plan defect',
+      fix: 'amend the plan',
+    }
+    selResult(f.dir, [], {
+      mechFailed: [{ name: 'dev', exitCode: 1 }],
+      routes: [routed],
+      planFindings: [routed],
+    })
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code).not.toBe(0)
+    expect(r.out).toContain('BLOCKED')
+  }, 180_000)
+
+  test('[span-routing] failed mechanical record with planCited exits 3 even when lens routed it to a task, leaving args.json unchanged', () => {
+    const f = selFixture()
+    stampRealSpecHash(f)
+    const cited = `${f.plan}:1: ds-data-pull-profile The approved native PLAN.md is missing the required '## Data Pull Profile' section.`
+    selResult(f.dir, ['T2'], {
+      mechFailed: [{ name: 'tests' }],
+      routes: [{ failure: 'mechanical:tests — owner unrouted (route it)', ownerTask: 'T2', cause: 'misread', fix: 'add logs' }],
+    })
+    patchResultJson(f.dir, {
+      mechanical: [{ name: 'tests', exitCode: 1, output: '2497 passed', planCited: [cited] }],
+    })
+    const before = readFileSync(f.args, 'utf8')
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code, r.out).toBe(3)
+    expect(r.out).toMatch(/BLOCKED/)
+    expect(r.out).toContain('ds-data-pull-profile')
+    expect(readFileSync(f.args, 'utf8')).toBe(before)
+  }, 180_000)
+})
+
+describe('round baseline stamping and frozen plan refs on redispatch', () => {
+  test('[round-baseline] redispatch stamps args.roundBaseline (tree id) and args.priorRoundEnd (from result.json roundEndTree)', () => {
+    const f = selFixture()
+    execFileSync('git', ['-C', f.dir, 'init', '-q'], { timeout: 30_000 })
+    execFileSync('git', ['-C', f.dir, 'config', 'user.email', 't@t'], { timeout: 30_000 })
+    execFileSync('git', ['-C', f.dir, 'config', 'user.name', 't'], { timeout: 30_000 })
+    execFileSync('git', ['-C', f.dir, 'add', 'plan.md'], { timeout: 30_000 })
+    execFileSync('git', ['-C', f.dir, 'commit', '-qm', 'base'], { timeout: 30_000 })
+    const prevEnd = execFileSync('bash', [join(import.meta.dir, 'tree-snapshot.sh'), f.dir], {
+      encoding: 'utf8', timeout: 30_000,
+    }).trim()
+    expect(prevEnd).toMatch(/^[0-9a-f]{40,64}$/)
+
+    selResult(f.dir, ['T1'])
+    patchResultJson(f.dir, { roundEndTree: prevEnd })
+
+    const r = redispatch(f.plan, f.args)
+    expect(r.code, r.out).toBe(0)
+    const a = readArgs(f.args)
+    expect(a.roundBaseline).toMatch(/^[0-9a-f]{40,64}$/)
+    expect(a.priorRoundEnd).toBe(prevEnd)
+  }, 300_000)
+
+  test('[round-baseline] mechanical --plan <live> is rewritten to archived snapshot and mid-run live plan edit is reported as not in effect', () => {
+    const f = selFixture()
+    const live = `bun test --plan ${f.plan}`
+    for (const p of [f.plan, f.args]) {
+      writeFileSync(p, readFileSync(p, 'utf8').replace('"cmd": "bun test"', `"cmd": ${JSON.stringify(live)}`))
+    }
+    selResult(f.dir, ['T1'])
+    const r1 = redispatch(f.plan, f.args)
+    expect(r1.code, r1.out).toBe(0)
+    const a = readArgs(f.args)
+    expect(a.mechanicalChecks[0].cmd).toBe(`bun test --plan ${join(f.dir, `plan-${a.specHash.slice(0, 12)}.md`)}`)
+
+    writeFileSync(f.plan, readFileSync(f.plan, 'utf8').replace('# Plan\n', '# Plan\n\n## Data Pull Profile\n\nadded mid-run\n'))
+    selResult(f.dir, ['T1'])
+    const r2 = redispatch(f.plan, f.args)
+    expect(r2.code, r2.out).toBe(0)
+    expect(r2.out).toContain('plan edited since it was frozen')
+    expect(r2.out).toContain('NOT in effect')
+  }, 240_000)
+})
+
+
 

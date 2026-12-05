@@ -527,3 +527,75 @@ test('python test file ignores fixture strings and comments but flags direct req
   expect(call.row?.failure).toContain('v1/messages')
 })
 
+const SCANNER = join(import.meta.dir, '..', 'skills', 'farm-out', 'scripts', 'cross-provider-scan.py')
+
+test('[scanner-false-fail] unpushed local commit adding v1/messages with a row-created worktree changing nothing is not flagged', () => {
+  const r = rig({
+    gitFiles: {
+      'README.md': '# repo\n',
+    },
+  })
+  const mainBranch = git(r.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
+  git(r.cwd, 'checkout', '-q', '-b', 'local-unpushed')
+  mkdirSync(join(r.cwd, 'src'), { recursive: true })
+  writeFileSync(join(r.cwd, 'src', 'client.py'), 'URL = "https://api.example/v1/messages"\n')
+  git(r.cwd, 'add', '-A')
+  git(r.cwd, 'commit', '-q', '-m', 'local commit with v1/messages')
+  const tipSha = git(r.cwd, 'rev-parse', 'HEAD')
+  git(r.cwd, 'checkout', '-q', mainBranch)
+  // Disable reflog so the worktree falls back to merge-base and must consult --local-tips.
+  git(r.cwd, 'config', 'core.logAllRefUpdates', 'false')
+
+  const { res, row } = r.run(
+    `rm -rf .git/logs && git worktree add -q -b wt-local .claude/worktrees/wt-local local-unpushed`
+  )
+  expect(row?.ok, res.stderr).toBe(true)
+  expect(row?.crossProvider).toBe(false)
+  expect(row?.failure).toBeUndefined()
+
+  // T3 contract: cross-provider-scan.py accepts --local-tips <sha,...> (comma-separated refs/heads SHAs
+  // captured at row start by farm.sh) and exempts blobs matching any of those local tips.
+  const stamp = join(r.root, 'direct.stamp')
+  writeFileSync(stamp, '')
+  const past = new Date(Date.now() - 10_000)
+  utimesSync(stamp, past, past)
+  const startHead = git(r.cwd, 'rev-parse', 'HEAD')
+  const direct = spawnSync('python3', [SCANNER, r.cwd, stamp, startHead, '', '--local-tips', tipSha], {
+    encoding: 'utf8',
+    timeout: SPAWN_MS,
+  })
+  expect(direct.status, direct.stderr).toBe(0)
+  expect(direct.stdout.trim()).toBe('')
+}, 315_000)
+
+test('[scanner-false-fail] appending ANTHROPIC_AUTH_TOKEN to README.md is advisory, not a crossProvider failure', () => {
+  const r = rig({
+    gitFiles: {
+      'README.md': '# repo\n',
+    },
+  })
+  const { res, row } = r.run(`printf 'Set ANTHROPIC_AUTH_TOKEN in your environment.\\n' >> README.md`)
+  expect(row?.ok, res.stderr).toBe(true)
+  expect(row?.crossProvider).toBe(false)
+  expect(row?.failure).toBeUndefined()
+  const surfaced = [res.stderr ?? '', JSON.stringify(row ?? {})].join('\n')
+  expect(surfaced).toContain('advisory:')
+  expect(surfaced).toContain('README.md')
+})
+
+test('[scanner-false-fail] adding fetch("https://x/v1/messages") in f.py still flags', () => {
+  const r = rig({
+    gitFiles: {
+      'f.py': 'OK = True\n',
+    },
+  })
+  const { res, row } = r.run(`printf 'fetch("https://x/v1/messages")\\n' >> f.py`)
+  expect(row?.ok, res.stderr).toBe(false)
+  expect(row?.crossProvider).toBe(true)
+  expect(row?.exit).toBe(1)
+  expect(row?.failure).toContain('cross-provider:')
+  expect(row?.failure).toContain('f.py')
+  expect(row?.failure).toContain('v1/messages')
+})
+
+
