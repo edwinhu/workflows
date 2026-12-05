@@ -836,15 +836,13 @@ test('only clear sign-off phrases set a standing mandate: talk about overnight m
   ]) expect(judgeContext(human('u1', t, at)).standing).toBeNull()
 })
 
-test('every incident mandate text in the calibration fixture is still a mandate, plus the canonical sign-offs', () => {
+test('every incident mandate text from the calibration set is still a mandate, plus the canonical sign-offs', () => {
   const at = '2026-10-07T01:00:00.000Z'
-  const cases = JSON.parse(readFileSync(join(ROOT, 'tests/fixtures/early-stop-cal/cases.json'), 'utf8')).cases as {
-    incident: boolean
-    context: { standing: string | null }
-  }[]
-  // 10 incident cases; the tenth carries no mandate (the leg's known miss), so nine texts, two distinct
-  const texts = cases.filter((c) => c.incident && c.context.standing).map((c) => c.context.standing as string)
-  expect(texts.length).toBe(9)
+  // the nine incident mandates in the (now local-only) calibration set reduce to these two texts
+  const texts = [
+    'need you to work autonomously since i am going to bed, so don\'t askquestions, just go with the recommended route, but make sure you are regularly making commits so we have checkpoints',
+    'ok i\'m going to bed work overnight autonomously subject to a $50 gemini spend cap',
+  ]
   for (const t of [...texts, "Grind away I'm going to bed", "Do whatever you think is best, I'm going to bed", 'do not ask questions, work overnight'])
     expect(judgeContext(human('u1', t, at)).standing).not.toBeNull()
 })
