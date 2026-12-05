@@ -230,7 +230,7 @@ Then score the draft using the process below.
 
 Score against all 12 patterns. Use the scoring template from the checklist. Focus on:
 
-1. **Iron Laws** — Does the skill have absolute constraints for high-drift actions? Are they wrapped in `<EXTREMELY-IMPORTANT>` tags? Soft wording inside one is A-SOFT's to decide.
+1. **Iron Laws** — Does the skill state its absolute constraints for high-drift actions plainly, each with its reason? Soft wording inside one is A-SOFT's to decide.
 
 2. **Fact Rows** (supersedes Rationalization Tables, v5.36.0) — Does the skill state its incident-learned knowledge as declarative facts? Each row must be *non-derivable* (a number, threshold, named incident, or tool quirk from observed failures — not a restatement of the rule), with the consequence framed as a property of the action (counterproductive / unhelpful / dishonest / incompetent). Legacy excuse/reality tables in existing skills count as present but should convert on next touch; never author new ones.
 

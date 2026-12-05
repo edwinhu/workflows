@@ -55,13 +55,9 @@ failure mode this rule exists to prevent. You still do not edit: these tools are
 
 ## Step 1: Read the spans you were given
 
-**THE SPANS ARE ALREADY IN YOUR PROMPT. DO NOT RUN A SCORER.**
-
-This block used to tell you to run `de_ai_audit.py` yourself. That instruction was a suggestion in
-a markdown file with nothing checking it, the script it named was blind to the entire
-provenance-leak class, and no artifact survived from which anyone could tell whether you had run
-it. `scripts/prose-audit.py` now runs before you are dispatched, over every pattern table at once,
-de-duplicated, with stable ids — and its output is handed to you as evidence.
+The spans are already in your prompt; work from them rather than re-scoring the draft.
+`scripts/prose-audit.py` runs before you are dispatched, over every pattern table at once,
+de-duplicated, with stable ids; its output is your evidence.
 
 Each span carries an id (`S001`), a severity, a line, the matching table, and the exact quote:
 

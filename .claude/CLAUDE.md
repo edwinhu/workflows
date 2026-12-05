@@ -157,8 +157,7 @@ The version is spelled in **six places across four files** — `plugin.json`, tw
 `marketplace.json`, `capabilities.json`, and both `TARGET_VERSION` and the test title in
 `tests/public-extension-contract.test.ts`. Four of the six are enforced by that contract
 test, so a hand-bump that misses one turns the suite red; the test title is not enforced,
-so it goes stale silently and lies. This section previously documented three of the six,
-which is how the gap kept being rediscovered one bump at a time. The script is the spec —
+so it goes stale silently and lies. The script is the spec —
 if a version site is ever added, add it there and `--check` will keep everyone honest.
 
 **Then ship it — and the tag is what ships:**
