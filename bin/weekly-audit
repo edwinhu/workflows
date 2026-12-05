@@ -35,6 +35,7 @@ done
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CLAUDE_BIN=${WEEKLY_AUDIT_CLAUDE:-claude}
 REPORT_DIR=${WEEKLY_AUDIT_STATE:-$HOME/.local/state/workflows/weekly-review}
+SNAP_ROOT=${WEEKLY_AUDIT_SNAP:-/var/tmp/wf-health}
 MODEL=${WEEKLY_AUDIT_MODEL:-claude-sonnet-5-5}
 JUDGE=${WEEKLY_AUDIT_JUDGE:-claude-haiku-5-5}
 PROMPT_BUDGET=${WEEKLY_AUDIT_PROMPT_BUDGET:-1.50}
@@ -302,7 +303,8 @@ eval_reason=""
 if [ "$SKIP_EVAL" -eq 1 ]; then
   eval_status="skipped"
 else
-  SNAP="$WORK/snap"
+  SNAP="$SNAP_ROOT/snap"
+  rm -rf "$SNAP"
   mkdir -p "$SNAP"
   snap_rc=0
   git -C "$REPO" archive HEAD 2>"$WORK/archive.err" | tar -x -C "$SNAP" 2>>"$WORK/archive.err" || snap_rc=$?

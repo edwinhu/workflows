@@ -71,6 +71,7 @@ const STUB_BIN = makeStubBin();
 
 function runAudit(args: string[], env: Record<string, string>) {
   const fakeHome = mkTmp("weekly-audit-home-");
+  const snapRoot = mkTmp("weekly-audit-snap-");
   mkdirSync(fakeHome, { recursive: true });
   const r = Bun.spawnSync([BIN, ...args], {
     cwd: REPO,
@@ -78,6 +79,7 @@ function runAudit(args: string[], env: Record<string, string>) {
     env: {
       ...process.env,
       HOME: fakeHome,
+      WEEKLY_AUDIT_SNAP: snapRoot,
       PATH: `${STUB_BIN}:${process.env.PATH ?? ""}`,
       ...env,
     },
