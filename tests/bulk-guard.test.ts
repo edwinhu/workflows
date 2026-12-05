@@ -356,7 +356,7 @@ test("agent-written model-API-in-a-loop scripts are denied (Write, Bash heredoc,
 
 // One local PDF sent to Vertex Flex, twice per API version: the route the denial text prescribes.
 const flexPy = (header: string, setup = "") => `import base64, glob, json, os, subprocess, urllib.request
-PROJECT = "eddyhu-research"
+PROJECT = "example-project"
 pdf = base64.b64encode(open("filing.pdf", "rb").read()).decode()
 token = subprocess.check_output(["gcloud", "auth", "print-access-token"], text=True).strip()
 
