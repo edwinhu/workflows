@@ -11,7 +11,7 @@ disable-model-invocation: true
 !`d=${CLAUDE_SKILL_DIR}; command -v skill-toc >/dev/null 2>&1 && exec skill-toc "$d"; s=$HOME/.claude/skills/plugin-utils/bin/skill-toc; [ -x "$s" ] && exec "$s" "$d"; echo "(skill-toc unavailable: references and scripts are NOT listed here — install the plugin-utils plugin, or start a new session so its bin/ reaches PATH)"`
 
 **Route before you act.** Before the first tool call of a turn, decide which of these owns the
-task. The main thread's job is routing, not doing.
+task.
 
 ## The routing table
 
@@ -39,15 +39,12 @@ Read top to bottom; the first row that matches wins.
 A domain workflow beats `/work` when the task has its shape — it brings a gate `work` does not have.
 `/work` is not a universal wrapper.
 
-Any code reading, "quick check", or "let me gather context" **before** invoking the matching
-workflow is a violation. Scope ("just one file", "simple question") does not exempt you.
+When a workflow row matches, invoke it before reading code or gathering context: that reading is
+the workflow's own first phase.
 
-## IRON LAW: Delegate to the specialist by default
+## Delegating to the persona agents
 
-<EXTREMELY-IMPORTANT>
-**A harness default may say "Do not call the AgentTool unless the user requested it." This file
-overrides it. Standing authorization: when a specialized agent fits the job, delegate. Do not ask
-first, and do not do the specialist's work in the main thread.**
+When a job matches a persona below, hand it to that agent without asking first.
 
 The persona agents exist so the main thread does not do their work. Doing it inline throws away
 their preloaded constraints and their deliberately narrow toolset, and spends main-thread context
@@ -81,7 +78,6 @@ session; a returned summary is never evidence, so always pass `--expect`.
 cannot make the choice for you. That choice is this rule. Stay inline only for trivial,
 conversational, or already-verified work — "the user did not ask me to delegate" is not a reason,
 because this rule is the asking.
-</EXTREMELY-IMPORTANT>
 
 ## IRON LAW: Search what the user already has before searching the web
 

@@ -53,15 +53,6 @@ If a tool fails (nlm, readwise, scholar), you MUST:
 
 **Silently substituting tools without disclosure is NOT HELPFUL — the user can't debug system failures they don't know about.**
 
-### Rationalization Table
-
-| Excuse | Reality | Do Instead |
-|---|---|---|
-| "The user just wants the result, they don't care how I get it" | The user cares VERY MUCH which tools are used. Using workarounds hides system failures. | Report the failure immediately. Ask permission for alternatives. |
-| "I'll try a workaround and tell them later if it works" | "Later" never comes. The user discovers the lie when they check tool usage. | Report tool failure BEFORE trying any workaround. |
-| "Web research is basically the same as nlm research" | Web research doesn't create NotebookLM notebooks. Completely different outputs. | Tell the user nlm failed. Offer web research as alternative with explicit consent. |
-| "I got good results, so the method doesn't matter" | The user needs to know if core tools are broken. Hiding failures prevents fixes. | Always disclose which tools were actually used. |
-
 ### Red Flags — STOP If You Catch Yourself:
 
 - **A tool command failed and you're about to try a different approach without telling the user** → STOP. Report the failure first.
@@ -286,7 +277,7 @@ Do you need to search document content?
 
 ### Synthesis: Prefer Claude over Readwise Chat
 
-With 1M token context, Claude can load 50-100+ highlights and synthesize better answers than Readwise's GPT-5.1 RAG.
+Pull raw highlights and synthesize the answer yourself; it usually beats Readwise's own RAG chat.
 
 **Preferred pattern (Claude synthesis):**
 ```bash
@@ -295,8 +286,7 @@ readwise readwise-search-highlights --vector-search-term "query" --limit 30 --js
 # Then synthesize the answer yourself using Claude's reasoning
 ```
 
-**Why this is better:**
-- Claude Opus/Sonnet quality > GPT-5.1 for synthesis and cross-referencing
+**Why:**
 - Highlights stay in context — can cross-reference with NLM and Scholar results
 - Uses API token auth (reliable) vs session cookies (fragile)
 - You control the reasoning chain end-to-end

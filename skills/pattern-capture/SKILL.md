@@ -121,11 +121,9 @@ Identify which skill the pattern belongs to, then add the appropriate enforcemen
 
 **Iron Law** (for high-drift actions the agent rationalizes skipping):
 ```markdown
-<EXTREMELY-IMPORTANT>
-**[RULE IN ALL CAPS]. This is not negotiable.**
+## Iron Law: [short name]
 
-[One sentence explaining concrete user harm if violated.]
-</EXTREMELY-IMPORTANT>
+**[The rule, stated once in plain imperative.]** [One sentence: the concrete harm if it is broken.]
 ```
 
 **Fact Row entry** (for incident-learned knowledge the agent overrode or lacked — supersedes Rationalization Table entries, v5.36.0):
