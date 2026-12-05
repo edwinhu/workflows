@@ -65,32 +65,32 @@ const pfPlan = (over: any = {}) => ({ ...base(), ...over })
 const pfOpts = (over: any = {}) => ({ cwd: dir, timeout: 20, skip: new Set<string>(), unsafe: false, only: 'acceptance', ...over })
 
 /** Fails as an assertion, never as a module-load crash, if the export this needs is not there. */
-const probe = (p: any, o: any) => {
+const probe = async (p: any, o: any) => {
   const fn = (preflightMod as any).preflight
   expect(typeof fn).toBe('function')
-  return fn(p, o) as { defects: { rule: string }[] }
+  return (await fn(p, o)) as { defects: { rule: string }[] }
 }
 const defects = (r: { defects: { rule: string }[] }) => r.defects.map(d => d.rule)
 
-test('preflight: an acceptance command that exits 127 at baseline is acceptance-command-not-found', () => {
+test('preflight: an acceptance command that exits 127 at baseline is acceptance-command-not-found', async () => {
   const p = pfPlan({
     tasks: [task({ id: 'T', redCommand: null, redDisposition: 'work complete', acceptance: '`definitely-not-a-real-binary-xyz sub` exits 0' })],
   })
-  expect(defects(probe(p, pfOpts()))).toContain('acceptance-command-not-found')
+  expect(defects(await probe(p, pfOpts()))).toContain('acceptance-command-not-found')
 })
 
-test('preflight: an acceptance command green at baseline with no redCommand is acceptance-green-at-baseline', () => {
+test('preflight: an acceptance command green at baseline with no redCommand is acceptance-green-at-baseline', async () => {
   const p = pfPlan({
     tasks: [task({ id: 'T', redCommand: null, redDisposition: 'work complete', acceptance: '`bash scripts/green.sh` exits 0' })],
   })
-  expect(defects(probe(p, pfOpts()))).toContain('acceptance-green-at-baseline')
+  expect(defects(await probe(p, pfOpts()))).toContain('acceptance-green-at-baseline')
 })
 
-test('preflight: a task WITH a redCommand carries the proof already — a green acceptance is not a defect', () => {
+test('preflight: a task WITH a redCommand carries the proof already — a green acceptance is not a defect', async () => {
   const p = pfPlan({
     tasks: [task({ id: 'T', redCommand: 'bash scripts/red.sh', acceptance: '`bash scripts/green.sh` exits 0' })],
   })
-  expect(defects(probe(p, pfOpts()))).not.toContain('acceptance-green-at-baseline')
+  expect(defects(await probe(p, pfOpts()))).not.toContain('acceptance-green-at-baseline')
 })
 
 // ---------------------------------------------------------------- deletion: the judged layer is gone

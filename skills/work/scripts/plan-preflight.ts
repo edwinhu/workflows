@@ -24,7 +24,6 @@
  * is skipped unless --unsafe, because a plan under review is exactly the artifact whose commands
  * have not been vetted yet.
  */
-import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { parseArgs, parseMarkdown, commandsIn, type Plan } from './plan-lint.ts'
 
@@ -48,16 +47,41 @@ type Defect = {
 const DANGEROUS =
   /\b(systemctl|launchctl|reboot|shutdown|rm\s+-rf|git\s+(push|commit|reset\s+--hard)|sendmail|swaks|mail\s+-s)\b|:1143\b|--port\s+1143/
 
-const run = (cmd: string, cwd: string, timeoutSec: number): { status: number | null; ms: number; output: string } => {
+/** How long after the probe exits to keep waiting for its pipes to close. */
+const PIPE_GRACE_MS = 3000
+
+/** Async, because a synchronous spawn blocks the worker's event loop, and under bun 1.4 a missed
+ * child exit then left the worker spinning beside a zombie until the suite's wall cap. */
+const run = async (cmd: string, cwd: string, timeoutSec: number): Promise<{ status: number | null; ms: number; output: string }> => {
   const t0 = Date.now()
-  const r = spawnSync('bash', ['-c', cmd], {
-    cwd,
-    timeout: timeoutSec * 1000,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  const output = [r.stdout ?? '', r.stderr ?? ''].filter(Boolean).join('\n')
-  return { status: r.status, ms: Date.now() - t0, output }
+  let proc: ReturnType<typeof Bun.spawn<'ignore', 'pipe', 'pipe'>>
+  try {
+    proc = Bun.spawn(['bash', '-c', cmd], { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+  } catch {
+    return { status: null, ms: Date.now() - t0, output: '' }
+  }
+  // SIGKILL: a probe that traps SIGTERM would otherwise outlive its timeout. 0 means no timeout.
+  const timer = timeoutSec > 0 ? setTimeout(() => proc.kill('SIGKILL'), timeoutSec * 1000) : undefined
+  // A grandchild that inherited a pipe keeps it open after the probe exits, so EOF is awaited only
+  // for a short grace once `exited` resolves.
+  const out: string[] = []
+  const err: string[] = []
+  const drain = async (s: ReadableStream<Uint8Array>, into: string[]) => {
+    const dec = new TextDecoder()
+    for await (const chunk of s) into.push(dec.decode(chunk, { stream: true }))
+    into.push(dec.decode())
+  }
+  const readers = Promise.all([drain(proc.stdout, out), drain(proc.stderr, err)]).catch(() => {})
+  try {
+    const code = await proc.exited
+    let grace: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([readers, new Promise(r => (grace = setTimeout(r, PIPE_GRACE_MS)))])
+    clearTimeout(grace)
+    const output = [out.join(''), err.join('')].filter(Boolean).join('\n')
+    return { status: proc.signalCode ? null : code, ms: Date.now() - t0, output }
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** leg_counts.py emits two COULD-NOT-CHECK forms: a leg that printed no count line (cannot run) and
@@ -97,7 +121,7 @@ const acceptanceCommands = (acceptance: string): string[] => {
   return [...new Set([...known, ...extra])]
 }
 
-const preflight = (
+const preflight = async (
   p: Plan,
   opts: {
     cwd: string
@@ -109,7 +133,7 @@ const preflight = (
      * otherwise execute every redCommand a second time. */
     only?: Probe['kind']
   },
-): { probes: Probe[]; defects: Defect[] } => {
+): Promise<{ probes: Probe[]; defects: Defect[] }> => {
   const probes: Probe[] = []
   const defects: Defect[] = []
   const add = (
@@ -120,7 +144,7 @@ const preflight = (
     evidence: string,
   ) => defects.push({ rule, severity, where, message, evidence })
 
-  const exec = (kind: Probe['kind'], key: string, cmd: string): { pr: Probe; output: string } => {
+  const exec = async (kind: Probe['kind'], key: string, cmd: string): Promise<{ pr: Probe; output: string }> => {
     if (opts.skip.has(key)) {
       const pr: Probe = { kind, key, cmd, status: null, skipped: 'named in --skip', ms: 0 }
       probes.push(pr)
@@ -138,7 +162,7 @@ const preflight = (
       probes.push(pr)
       return { pr, output: '' }
     }
-    const { status, ms, output } = run(cmd, opts.cwd, opts.timeout)
+    const { status, ms, output } = await run(cmd, opts.cwd, opts.timeout)
     const pr: Probe = { kind, key, cmd, status, ms }
     probes.push(pr)
     return { pr, output }
@@ -148,7 +172,7 @@ const preflight = (
 
   for (const t of kind('redCommand') ? p.tasks : []) {
     if (!t.redCommand) continue
-    const { pr } = exec('redCommand', t.id, t.redCommand)
+    const { pr } = await exec('redCommand', t.id, t.redCommand)
     if (pr.skipped != null) continue
 
     if (pr.status === 127)
@@ -179,7 +203,7 @@ const preflight = (
 
   for (const m of kind('mechanical') ? p.mechanicalChecks : []) {
     if (!m.cmd) continue
-    const { pr, output } = exec('mechanical', m.name, m.cmd)
+    const { pr, output } = await exec('mechanical', m.name, m.cmd)
     if (pr.skipped != null) continue
 
     if (pr.status === 127)
@@ -224,7 +248,7 @@ const preflight = (
     if (!cmds.length) continue
     const ran: Probe[] = []
     for (const cmd of cmds) {
-      const { pr } = exec('acceptance', t.id, cmd)
+      const { pr } = await exec('acceptance', t.id, cmd)
       if (pr.skipped != null) continue
       ran.push(pr)
       if (pr.status === 127)
@@ -266,7 +290,7 @@ const preflight = (
   return { probes, defects }
 }
 
-const main = () => {
+const main = async () => {
   const argv = process.argv.slice(2)
   const flag = (n: string) => {
     const i = argv.indexOf(n)
@@ -297,7 +321,7 @@ const main = () => {
     process.exit(2)
   }
 
-  const { probes, defects } = preflight(plan, {
+  const { probes, defects } = await preflight(plan, {
     cwd,
     timeout: Number(flag('--timeout') ?? 120),
     skip: new Set((flag('--skip') ?? '').split(',').filter(Boolean)),
