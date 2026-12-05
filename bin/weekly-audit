@@ -249,6 +249,85 @@ render_findings_section() {
   ' "$findings_file"
 }
 
+find_newest_eval_baseline() {
+  local dir=$1
+  local d=""
+  for d in "$dir"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-eval-baseline; do
+    [ -d "$d" ] || continue
+    printf '%s\n' "$(basename "$d")"
+  done | LC_ALL=C sort | tail -n 1
+}
+
+build_eval_baseline_map() {
+  local base_dir=$1
+  local out_map=$2
+  printf '{}\n' >"$out_map"
+  local fname=""
+  local f=""
+  while IFS= read -r fname; do
+    [ -z "$fname" ] && continue
+    f="$base_dir/$fname"
+    [ -f "$f" ] || continue
+    if jq -e 'type == "object" and (.cases | type == "array")' "$f" >/dev/null 2>&1; then
+      jq -n --slurpfile acc "$out_map" --slurpfile cur "$f" '
+        reduce ($cur[0].cases[]) as $c ($acc[0];
+          if ($c.name != null) and (($c.aggregates.score // null) | type == "number") then
+            .[($c.name | tostring)] = $c.aggregates.score
+          else
+            .
+          end
+        )
+      ' >"$out_map.tmp"
+      mv "$out_map.tmp" "$out_map"
+    fi
+  done < <(
+    for f in "$base_dir"/*.json; do
+      [ -f "$f" ] || continue
+      printf '%s\n' "$(basename "$f")"
+    done | LC_ALL=C sort
+  )
+}
+
+render_eval_baseline_table() {
+  local base_name=$1
+  local base_map=$2
+  local run_json=$3
+  printf '\n#### vs baseline %s\n\n' "$base_name"
+  jq -r -n --slurpfile base "$base_map" --slurpfile run "$run_json" '
+    def esc: tostring | gsub("\r?\n"; " ") | gsub("\t"; " ") | gsub("\\|"; "\\|");
+    def fmt_delta:
+      ((. * 10000 | round) / 10000) as $d
+      | if $d > 0 then "+" + ($d | tostring)
+        elif $d < 0 then ($d | tostring)
+        else "0"
+        end;
+    ($base[0]) as $bmap
+    | (reduce (($run[0].cases // [])[]) as $c ({};
+         if $c.name != null then .[($c.name | tostring)] = ($c.aggregates.score // 0) else . end
+       )) as $rmap
+    | (($bmap | keys) + ($rmap | keys) | unique) as $names
+    | if ($names | length) == 0 then
+        "_No cases._"
+      else
+        "| case | baseline | this run | change |\n| --- | ---: | ---: | ---: |\n"
+        + (
+          $names | map(
+            . as $k
+            | ($bmap | has($k)) as $in_b
+            | ($rmap | has($k)) as $in_r
+            | if $in_b and $in_r then
+                "| `" + ($k | esc) + "` | " + ($bmap[$k] | tostring) + " | " + ($rmap[$k] | tostring) + " | " + (($rmap[$k] - $bmap[$k]) | fmt_delta) + " |"
+              elif $in_r then
+                "| `" + ($k | esc) + "` | — | " + ($rmap[$k] | tostring) + " | new |"
+              else
+                "| `" + ($k | esc) + "` | " + ($bmap[$k] | tostring) + " | — | missing |"
+              end
+          ) | join("\n")
+        )
+      end
+  '
+}
+
 # ---------------------------------------------------------------------------
 # Piece 1: prompt-audit
 # ---------------------------------------------------------------------------
@@ -349,6 +428,12 @@ printf '[]\n' >"$eval_findings"
 eval_cost="0"
 eval_status="ok"
 eval_reason=""
+eval_json="$WORK/eval.json"
+eval_baseline_name=""
+eval_baseline_map="$WORK/eval-baseline-map.json"
+printf '{}\n' >"$eval_baseline_map"
+eval_case_count=0
+eval_below_baseline=0
 
 if [ "$SKIP_EVAL" -eq 1 ]; then
   eval_status="skipped"
@@ -423,17 +508,38 @@ else
         elif [ -s "$eval_json" ]; then
           if jq -e 'type == "object"' "$eval_json" >/dev/null 2>&1; then
             eval_cost=$(jq -r '(.costUsd // .total_cost_usd // 0) | if type == "number" then . else 0 end' "$eval_json")
-            jq '
-              [
-                (.cases // [])[]
-                | select((.aggregates.score // 1) < 1)
-                | {
-                    file: ("evals/" + ((.name // "unknown") | tostring)),
-                    category: "eval-regression",
-                    summary: ("score " + ((.aggregates.score // 0) | tostring))
-                  }
-              ]
-            ' "$eval_json" >"$eval_findings"
+            eval_case_count=$(jq -r '(.cases // []) | length' "$eval_json")
+            eval_baseline_name=$(find_newest_eval_baseline "$REPORT_DIR")
+            if [ -n "$eval_baseline_name" ]; then
+              build_eval_baseline_map "$REPORT_DIR/$eval_baseline_name" "$eval_baseline_map"
+              jq --slurpfile base "$eval_baseline_map" --arg bname "$eval_baseline_name" '
+                [
+                  (.cases // [])[]
+                  | (.name // "unknown" | tostring) as $name
+                  | (.aggregates.score // 0) as $now
+                  | ($base[0][$name]) as $b
+                  | select(($b | type == "number") and ($now | type == "number") and ($now < $b))
+                  | {
+                      file: ("evals/" + $name),
+                      category: "eval-regression",
+                      summary: ("score " + ($b | tostring) + " -> " + ($now | tostring) + " vs " + $bname)
+                    }
+                ]
+              ' "$eval_json" >"$eval_findings"
+              eval_below_baseline=$(jq -r 'length' "$eval_findings")
+            else
+              jq '
+                [
+                  (.cases // [])[]
+                  | select((.aggregates.score // 1) < 1)
+                  | {
+                      file: ("evals/" + ((.name // "unknown") | tostring)),
+                      category: "eval-regression",
+                      summary: ("score " + ((.aggregates.score // 0) | tostring))
+                    }
+                ]
+              ' "$eval_json" >"$eval_findings"
+            fi
           else
             eval_status="could-not-run"
             eval_reason="invalid eval JSON output"
@@ -504,6 +610,11 @@ eval_cost_fmt=$(fmt_usd "$eval_cost")
     printf '_Skipped (--skip-eval)._\n'
   elif [ "$eval_status" = "ok" ]; then
     render_findings_section "eval" "$eval_findings"
+    if [ -n "$eval_baseline_name" ]; then
+      render_eval_baseline_table "$eval_baseline_name" "$eval_baseline_map" "$eval_json"
+    else
+      printf '\n_no eval baseline_\n'
+    fi
   else
     printf '_Could not run: %s_\n' "$eval_reason"
   fi
@@ -549,6 +660,12 @@ if [ "$eval_status" = "skipped" ]; then
 elif [ "$eval_status" = "ok" ]; then
   printf 'eval: %s %s (%s new, %s gone), $%s\n' \
     "$eval_n" "$(plural_finding "$eval_n")" "$eval_new" "$eval_gone" "$eval_cost_fmt"
+  if [ -n "$eval_baseline_name" ]; then
+    printf 'eval: %s cases, %s below baseline %s\n' \
+      "$eval_case_count" "$eval_below_baseline" "$eval_baseline_name"
+  else
+    printf 'eval: no baseline\n'
+  fi
 else
   printf 'eval: could not run (%s)\n' "$eval_reason"
 fi

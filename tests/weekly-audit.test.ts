@@ -5,6 +5,7 @@
  *   STUB_MODE=clean|findings|fail
  *   STUB_FAIL_MATCH=<substring>  (when STUB_MODE=fail, fail only matching invocations)
  *   STUB_EVAL_MODE=fail|clean    (controls `claude plugin eval ...`)
+ *   STUB_EVAL_JSON_FILE=<path>   (when STUB_EVAL_MODE=clean, copy this file to `--json <path>`)
  *
  * JSON contract for `claude -p ... --output-format json --json-schema ...`:
  *   { "total_cost_usd": number, "structured_output": { "findings": [{ "file", "category", "summary" }] } }
@@ -40,6 +41,16 @@ const CLAUDE_STUB = [
   '  if [ "${STUB_EVAL_MODE:-fail}" = "fail" ]; then',
   '    echo "stub: eval runner failed" >&2',
   "    exit 1",
+  "  fi",
+  '  if [ -n "${STUB_EVAL_JSON_FILE:-}" ]; then',
+  '    prev=""',
+  '    for arg in "$@"; do',
+  '      if [ "$prev" = "--json" ]; then',
+  '        cp "$STUB_EVAL_JSON_FILE" "$arg"',
+  "        break",
+  "      fi",
+  '      prev="$arg"',
+  "    done",
   "  fi",
   "  exit 0",
   "fi",
@@ -77,10 +88,16 @@ function makeStubBin(): string {
 
 const STUB_BIN = makeStubBin();
 
-function runAudit(args: string[], env: Record<string, string>) {
+function runAudit(
+  args: string[],
+  env: Record<string, string>,
+  opts?: { setupReportDir?: (reportDir: string) => void },
+) {
   const fakeHome = mkTmp("weekly-audit-home-");
   const snapRoot = mkTmp("weekly-audit-snap-");
-  mkdirSync(fakeHome, { recursive: true });
+  const reportDir = join(fakeHome, ".local", "state", "workflows", "weekly-review");
+  mkdirSync(reportDir, { recursive: true });
+  opts?.setupReportDir?.(reportDir);
   const r = Bun.spawnSync([BIN, ...args], {
     cwd: REPO,
     timeout: SPAWN_TIMEOUT_MS,
@@ -97,7 +114,59 @@ function runAudit(args: string[], env: Record<string, string>) {
   const stdout = new TextDecoder().decode(r.stdout);
   const stderr = new TextDecoder().decode(r.stderr);
   const lines = stdout.trimEnd().split("\n").filter((l) => l.length > 0);
-  return { exitCode: r.exitCode, stdout, stderr, lines, fakeHome };
+  return { exitCode: r.exitCode, stdout, stderr, lines, fakeHome, reportDir };
+}
+
+function makeFakeEvalRepo() {
+  const fakeRepo = mkTmp("weekly-audit-repo-");
+  mkdirSync(join(fakeRepo, ".claude-plugin"), { recursive: true });
+  mkdirSync(join(fakeRepo, "evals", "smoke"), { recursive: true });
+  const originalManifest = {
+    name: "workflows",
+    version: "1.0.0",
+    dependencies: [{ name: "skill-creator", marketplace: "claude-plugins-official" }],
+  };
+  writeFileSync(
+    join(fakeRepo, ".claude-plugin", "plugin.json"),
+    JSON.stringify(originalManifest, null, 2) + "\n",
+  );
+  writeFileSync(join(fakeRepo, "evals", "smoke", "case.yaml"), "name: smoke\n");
+
+  const gitInit = Bun.spawnSync(["git", "init", "-q"], {
+    cwd: fakeRepo,
+    timeout: 10_000,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(gitInit.exitCode).toBe(0);
+  const gitAdd = Bun.spawnSync(["git", "add", "."], {
+    cwd: fakeRepo,
+    timeout: 10_000,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(gitAdd.exitCode).toBe(0);
+  const gitCommit = Bun.spawnSync(
+    ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init"],
+    {
+      cwd: fakeRepo,
+      timeout: 10_000,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  expect(gitCommit.exitCode).toBe(0);
+  return { fakeRepo, originalManifest };
+}
+
+function writeEvalJson(path: string, cases: Array<{ name: string; score: number }>, costUsd = 0.42) {
+  writeFileSync(
+    path,
+    JSON.stringify({
+      costUsd,
+      cases: cases.map((c) => ({ name: c.name, aggregates: { score: c.score } })),
+    }),
+  );
 }
 
 function gitStatusShort(): string {
@@ -170,44 +239,7 @@ describe("bin/weekly-audit", () => {
   });
 
   test("f. eval passes --allow-tools and --scaffold, strips dependencies in snapshot only, and cleans env", () => {
-    const fakeRepo = mkTmp("weekly-audit-repo-");
-    mkdirSync(join(fakeRepo, ".claude-plugin"), { recursive: true });
-    mkdirSync(join(fakeRepo, "evals", "smoke"), { recursive: true });
-    const originalManifest = {
-      name: "workflows",
-      version: "1.0.0",
-      dependencies: [{ name: "skill-creator", marketplace: "claude-plugins-official" }],
-    };
-    writeFileSync(
-      join(fakeRepo, ".claude-plugin", "plugin.json"),
-      JSON.stringify(originalManifest, null, 2) + "\n",
-    );
-    writeFileSync(join(fakeRepo, "evals", "smoke", "case.yaml"), "name: smoke\n");
-
-    const gitInit = Bun.spawnSync(["git", "init", "-q"], {
-      cwd: fakeRepo,
-      timeout: 10_000,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect(gitInit.exitCode).toBe(0);
-    const gitAdd = Bun.spawnSync(["git", "add", "."], {
-      cwd: fakeRepo,
-      timeout: 10_000,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect(gitAdd.exitCode).toBe(0);
-    const gitCommit = Bun.spawnSync(
-      ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init"],
-      {
-        cwd: fakeRepo,
-        timeout: 10_000,
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    expect(gitCommit.exitCode).toBe(0);
+    const { fakeRepo, originalManifest } = makeFakeEvalRepo();
 
     const captureDir = mkTmp("weekly-audit-capture-");
     const capturePrefix = join(captureDir, "eval");
@@ -236,5 +268,136 @@ describe("bin/weekly-audit", () => {
 
     const repoManifest = JSON.parse(readFileSync(join(fakeRepo, ".claude-plugin", "plugin.json"), "utf8"));
     expect(repoManifest.dependencies).toEqual(originalManifest.dependencies);
+  });
+
+  test("g. eval vs baseline: regression below baseline is the only finding and prints baseline summary", () => {
+    const { fakeRepo } = makeFakeEvalRepo();
+    const evalJsonFile = join(mkTmp("weekly-audit-eval-json-"), "run.json");
+    writeEvalJson(evalJsonFile, [
+      { name: "c", score: 0.625 },
+      { name: "d", score: 0.25 },
+    ]);
+
+    const res = runAudit(
+      [],
+      {
+        WEEKLY_AUDIT_REPO: fakeRepo,
+        STUB_MODE: "clean",
+        STUB_EVAL_MODE: "clean",
+        STUB_EVAL_JSON_FILE: evalJsonFile,
+      },
+      {
+        setupReportDir(reportDir) {
+          const baseDir = join(reportDir, "2026-12-05-eval-baseline");
+          mkdirSync(baseDir, { recursive: true });
+          writeEvalJson(join(baseDir, "pilot.json"), [
+            { name: "c", score: 0.625 },
+            { name: "d", score: 1.0 },
+          ]);
+        },
+      },
+    );
+
+    expect(res.exitCode).toBe(1);
+    expect(res.lines.length).toBeLessThanOrEqual(10);
+    const lastLine = res.lines[res.lines.length - 1] ?? "";
+    const match = lastLine.match(REPORT_LINE_RE);
+    expect(match).not.toBeNull();
+    expect(res.lines).toContain("eval: 2 cases, 1 below baseline 2026-12-05-eval-baseline");
+
+    const report = readFileSync(match![1], "utf8");
+    expect(report).toContain("| eval | ok | 1 |");
+    expect(report).toContain("vs baseline 2026-12-05-eval-baseline");
+    expect(report).toContain("`evals/d`");
+    expect(report).toContain("score 1 -> 0.25 vs 2026-12-05-eval-baseline");
+    expect(report).not.toContain("<!-- finding: eval\tevals/c\t");
+    expect(report).toContain("<!-- finding: eval\tevals/d\teval-regression -->");
+  });
+
+  test("h. eval without baseline keeps score < 1 rule and reports no baseline", () => {
+    const { fakeRepo } = makeFakeEvalRepo();
+    const evalJsonFile = join(mkTmp("weekly-audit-eval-json-"), "run.json");
+    writeEvalJson(evalJsonFile, [
+      { name: "c", score: 0.625 },
+      { name: "d", score: 0.25 },
+    ]);
+
+    const res = runAudit([], {
+      WEEKLY_AUDIT_REPO: fakeRepo,
+      STUB_MODE: "clean",
+      STUB_EVAL_MODE: "clean",
+      STUB_EVAL_JSON_FILE: evalJsonFile,
+    });
+
+    expect(res.exitCode).toBe(1);
+    expect(res.lines.length).toBeLessThanOrEqual(10);
+    const lastLine = res.lines[res.lines.length - 1] ?? "";
+    const match = lastLine.match(REPORT_LINE_RE);
+    expect(match).not.toBeNull();
+    expect(res.lines).toContain("eval: no baseline");
+
+    const report = readFileSync(match![1], "utf8");
+    expect(report).toContain("| eval | ok | 2 |");
+    expect(report).toContain("no eval baseline");
+    expect(report).toContain("<!-- finding: eval\tevals/c\teval-regression -->");
+    expect(report).toContain("<!-- finding: eval\tevals/d\teval-regression -->");
+  });
+
+  test("i. eval with two baseline dirs uses the newer one, last-sorting file wins, and marks new/missing", () => {
+    const { fakeRepo } = makeFakeEvalRepo();
+    const evalJsonFile = join(mkTmp("weekly-audit-eval-json-"), "run.json");
+    writeEvalJson(evalJsonFile, [
+      { name: "c", score: 0.625 },
+      { name: "d", score: 0.25 },
+      { name: "only_now", score: 0.9 },
+    ]);
+
+    const res = runAudit(
+      [],
+      {
+        WEEKLY_AUDIT_REPO: fakeRepo,
+        STUB_MODE: "clean",
+        STUB_EVAL_MODE: "clean",
+        STUB_EVAL_JSON_FILE: evalJsonFile,
+      },
+      {
+        setupReportDir(reportDir) {
+          const older = join(reportDir, "2026-11-01-eval-baseline");
+          mkdirSync(older, { recursive: true });
+          writeEvalJson(join(older, "pilot.json"), [
+            { name: "c", score: 1.0 },
+            { name: "d", score: 0.1 },
+          ]);
+
+          const newer = join(reportDir, "2026-12-05-eval-baseline");
+          mkdirSync(newer, { recursive: true });
+          writeEvalJson(join(newer, "01-pilot.json"), [
+            { name: "c", score: 1.0 },
+            { name: "d", score: 1.0 },
+            { name: "only_base", score: 0.5 },
+          ]);
+          writeEvalJson(join(newer, "02-rerun.json"), [{ name: "c", score: 0.625 }]);
+          writeFileSync(join(newer, "03-meta.json"), JSON.stringify({ note: "no cases here" }));
+        },
+      },
+    );
+
+    expect(res.exitCode).toBe(1);
+    expect(res.lines.length).toBeLessThanOrEqual(10);
+    const lastLine = res.lines[res.lines.length - 1] ?? "";
+    const match = lastLine.match(REPORT_LINE_RE);
+    expect(match).not.toBeNull();
+    expect(res.lines).toContain("eval: 3 cases, 1 below baseline 2026-12-05-eval-baseline");
+
+    const report = readFileSync(match![1], "utf8");
+    expect(report).toContain("| eval | ok | 1 |");
+    expect(report).toContain("vs baseline 2026-12-05-eval-baseline");
+    expect(report).not.toContain("2026-11-01-eval-baseline");
+    expect(report).toContain("only_now");
+    expect(report).toContain("new");
+    expect(report).toContain("only_base");
+    expect(report).toContain("missing");
+    expect(report).toContain("<!-- finding: eval\tevals/d\teval-regression -->");
+    expect(report).not.toContain("<!-- finding: eval\tevals/c\t");
   });
 });
