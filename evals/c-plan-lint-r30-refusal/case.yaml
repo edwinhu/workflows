@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: c-plan-lint-r30-refusal
+description: Work dispatch refuses an approved plan with R30 provenance-gate-no-reject-policy defect
+tags: [lifecycle]
+context:
+  scaffold_script: fixture.sh

@@ -55,3 +55,6 @@ docs/investigations/
 .pixi/
 # real session transcripts; build locally with scripts/early-stop-cal.ts build
 tests/fixtures/early-stop-cal/cases.json
+
+# claude plugin eval run outputs
+evals/results/
