@@ -267,6 +267,8 @@ runs one `workflow.js` and exits. The hold is what carries the outer loop (gate 
 tuicr findings → fix → re-review): on every Stop it blocks while the goal is not met, and it survives a
 run that dies.
 
+Do not use the native `/goal` command with a work run — it is incompatible with the work hold, which is the run's stopping condition.
+
 | | |
 |---|---|
 | **`args.goalCheck`** (optional) | the ONE command that settles the whole plan. Armed as the hold's check. NEVER a round verdict — `plan-lint` runs it through `hold-lint.ts` and a CRITICAL blocks the dispatch |

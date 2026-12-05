@@ -5,7 +5,7 @@ applies-to: [ds]
 
 ## Rule
 
-When a user sends an off-topic message during an active DS role, the orchestrator MUST NOT silently switch context. Silent switches kill iterative loops, obscure `TaskList` status, and force the user to re-establish progress.
+When a user sends an off-topic message during an active DS role, the orchestrator MUST NOT silently switch context. Silent switches kill iterative loops, lose track of open items, and force the user to re-establish progress.
 
 ### The Protocol
 
@@ -16,16 +16,16 @@ User sends off-topic message during active role
     ↓
 2. HANDLE: Process the off-topic request (normal tools allowed outside the workflow loop)
     ↓
-3. ANNOUNCE: "Resuming [role name]. Restoring the approved PLAN, project auto-memory, and TaskList."
+3. ANNOUNCE: "Resuming [role name]. Restoring the approved PLAN, project auto-memory, and open items."
     ↓
-4. RELOAD: Read the immutable approved PLAN and project auto-memory; call TaskList
+4. RELOAD: Read the immutable approved PLAN and project auto-memory; state the open items in the reply
     ↓
 5. RESUME: Continue from the current approved task (dispatch the next agent or proceed to the next item)
 ```
 
 ### Scope changes
 
-A request to add, skip, or revise an approved task is neither a normal pause nor a continuation. Capture it in `TaskList`, stop dispatching the current plan, and obtain a newly approved immutable PLAN before any work resumes. Do not run a superseded task merely because it was on the former plan.
+A request to add, skip, or revise an approved task is neither a normal pause nor a continuation. State the requested change in the reply, stop dispatching the current plan, and obtain a newly approved immutable PLAN before any work resumes. Do not run a superseded task merely because it was on the former plan.
 
 ### What Counts as Off-Topic
 
@@ -48,8 +48,8 @@ A request to add, skip, or revise an approved task is neither a normal pause nor
 User: "What's in the cleaned data?" (during ds-implement)
 Agent: "Pausing ds-implement to address your request."
 Agent: [handles the data question]
-Agent: "Resuming ds-implement. Restoring the approved PLAN, project auto-memory, and TaskList."
-Agent: [reads the approved PLAN and auto-memory; calls TaskList; continues from the current task]
+Agent: "Resuming ds-implement. Restoring the approved PLAN, project auto-memory, and open items."
+Agent: [reads the approved PLAN and auto-memory; states the open items in the reply; continues from the current task]
 ```
 
 ### Incorrect
