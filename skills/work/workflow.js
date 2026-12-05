@@ -1054,6 +1054,11 @@ for (const wave of staged ? [] : IMPLEMENT_WAVES) {
       ...(t.acceptanceCmd
         ? [`- After you return, a script runs \`${t.acceptanceCmd}\` from the project directory and its exit code alone decides acceptance — your report cannot substitute for it.`]
         : ['- A separate verifier will judge the files themselves without seeing this report — your report cannot substitute for the work.']),
+      // The round's own rule command, scoped to this task's files, so a VIOLATED verdict surfaces before the
+      // rules leg rather than a round later. Implementers only; absent ruleChecks adds nothing.
+      ...(ruleChecks
+        ? [`- Before you return, run \`${ruleChecks.cmd} --files <every file you changed>\` from the project directory. Fix each VIOLATED verdict on a line you wrote, re-run, and paste the final output in evidence. A verdict on a line you did not write goes in blockers — never edit outside your writable paths to clear it. The round's rules leg re-runs this check after you return and gates on it.`]
+        : []),
       '- If blocked, set done=false and list blockers; do not loosen the acceptance to pass.',
     ].join('\n'),
     { label: `implement:${t.id}`, phase: 'Implement', schema: IMPL_SCHEMA, ...agentTypeOpt(t.agentType || implementerAgentType), ...optIf('model', implementerModelFor(t)), ...optIf('effort', implementerEffort) }
