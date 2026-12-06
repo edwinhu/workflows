@@ -67,7 +67,7 @@ describe('tree-snapshot.sh', () => {
 });
 
 describe('changedFiles / changedRanges --since', () => {
-  test('with the dispatch snapshot only the run\'s own lines and files are in scope; without it the WIP is too', () => {
+  test('with the dispatch snapshot only the run\'s own lines and files are in scope; without it the WIP is too', async () => {
     const d = wipRepo();
     const snap = snapshot(d).stdout.trim();
     // the run: one compliant line appended, one new file
@@ -75,31 +75,31 @@ describe('changedFiles / changedRanges --since', () => {
     writeFileSync(join(d, 'run_new.py'), 'run_new = 1\n');
 
     // no --since: unchanged behaviour, the whole tree's WIP is scored
-    expect(changedFiles(d).sort()).toEqual([join(d, 'a.py'), join(d, 'run_new.py'), join(d, 'wip_new.py')]);
-    const old = changedRanges(d)!;
+    expect((await changedFiles(d)).sort()).toEqual([join(d, 'a.py'), join(d, 'run_new.py'), join(d, 'wip_new.py')]);
+    const old = (await changedRanges(d))!;
     expect(old[join(d, 'a.py')]).toEqual([[2, 2], [4, 4]]);          // line 2 is the WIP violation
     expect(old[join(d, 'wip_new.py')]).toBeDefined();
 
     // --since: only what the run wrote
-    expect(changedFiles(d, snap).sort()).toEqual([join(d, 'a.py'), join(d, 'run_new.py')]);
-    const scoped = changedRanges(d, snap)!;
+    expect((await changedFiles(d, snap)).sort()).toEqual([join(d, 'a.py'), join(d, 'run_new.py')]);
+    const scoped = (await changedRanges(d, snap))!;
     expect(scoped[join(d, 'a.py')]).toEqual([[4, 4]]);               // the WIP line 2 is out of scope
     expect(scoped[join(d, 'run_new.py')]).toEqual([[1, 1]]);
     expect(scoped[join(d, 'wip_new.py')]).toBeUndefined();
   });
 
-  test('a run that changes nothing has an empty scope even over a dirty tree', () => {
+  test('a run that changes nothing has an empty scope even over a dirty tree', async () => {
     const d = wipRepo();
     const snap = snapshot(d).stdout.trim();
-    expect(changedFiles(d, snap)).toEqual([]);
-    expect(changedRanges(d, snap)).toEqual({});
+    expect(await changedFiles(d, snap)).toEqual([]);
+    expect(await changedRanges(d, snap)).toEqual({});
   });
 
-  test('a file the run deletes is not listed', () => {
+  test('a file the run deletes is not listed', async () => {
     const d = wipRepo();
     const snap = snapshot(d).stdout.trim();
     spawnSync('rm', [join(d, 'wip_new.py')], { timeout: 20_000 });
-    expect(changedFiles(d, snap)).toEqual([]);
+    expect(await changedFiles(d, snap)).toEqual([]);
   });
 });
 
@@ -226,7 +226,7 @@ describe('WORK_RUN_BASELINE reaches a wrapper cmd, and rule-check.ts reads it', 
 });
 
 describe('--files with a baseline is the intersection', () => {
-  test('scopeNamed keeps only named files the run changed, with only the run\'s lines', () => {
+  test('scopeNamed keeps only named files the run changed, with only the run\'s lines', async () => {
     const d = wipRepo();
     writeFileSync(join(d, 'b.py'), 'b = 1\n');
     git(d, 'add', 'b.py');
@@ -235,11 +235,11 @@ describe('--files with a baseline is the intersection', () => {
     writeFileSync(join(d, 'a.py'), 'ok = 1\nWIP_VIOLATION = 2\nend = 3\nrun_line = 4\n');
     writeFileSync(join(d, 'run_new.py'), 'run_new = 1\n');
     const named = [join(d, 'a.py'), join(d, 'b.py'), join(d, 'wip_new.py')];
-    const s = scopeNamed(named, d, snap)!;
+    const s = (await scopeNamed(named, d, snap))!;
     expect(s.files).toEqual([join(d, 'a.py')]);              // b.py untouched, wip_new.py predates the run, run_new.py not named
     expect(s.changed[join(d, 'a.py')]).toEqual([[4, 4]]);    // the WIP line 2 is out
     // no baseline: whole named files, as before
-    expect(scopeNamed(named, d, undefined)!.files).toEqual(named);
+    expect((await scopeNamed(named, d, undefined))!.files).toEqual(named);
   });
 });
 

@@ -61,10 +61,10 @@ const DECLARED =
   '| data/table.csv | one row per statistic x group | pk: statistic, group; sparse: numerator, denominator | n/a |\n' +
   '| data/backfill.csv | one row per filing | pk: accession; freetext: url | n/a |\n'
 
-const dq = (p: Plan) => lint(p).filter(f => f.rule.startsWith('data-outputs-'))
+const dq = async (p: Plan) => (await lint(p)).filter(f => f.rule.startsWith('data-outputs-'))
 
-test('an artifact failing ds-dq only for a missing declaration blocks dispatch', () => {
-  const f = dq(plan(UNDECLARED))
+test('an artifact failing ds-dq only for a missing declaration blocks dispatch', async () => {
+  const f = await dq(plan(UNDECLARED))
   expect(f.map(x => x.rule)).toEqual(Array(3).fill('data-outputs-undeclared'))
   expect(f.every(x => x.severity === 'major')).toBe(true)
   const ev = f.map(x => `${x.where} ${x.message} ${x.evidence}`).join('\n')
@@ -73,15 +73,15 @@ test('an artifact failing ds-dq only for a missing declaration blocks dispatch',
   expect(ev).toContain('freetext: url')
 })
 
-test('the same artifacts with the declarations in the plan are clean', () => {
-  expect(dq(plan(DECLARED))).toEqual([])
+test('the same artifacts with the declarations in the plan are clean', async () => {
+  expect(await dq(plan(DECLARED))).toEqual([])
 })
 
-test('a declared output not yet on disk is not a finding', () => {
-  expect(dq(plan('| data/later.parquet | one row per id | id | n/a |\n'))).toEqual([])
+test('a declared output not yet on disk is not a finding', async () => {
+  expect(await dq(plan('| data/later.parquet | one row per id | id | n/a |\n'))).toEqual([])
 })
 
-test('a task that names the check and column it fixes owns the gap: advisory, not blocking', () => {
+test('a task that names the check and column it fixes owns the gap: advisory, not blocking', async () => {
   const t = {
     id: 'T7',
     name: 'table',
@@ -93,18 +93,18 @@ test('a task that names the check and column it fixes owns the gap: advisory, no
     dependsOn: [],
     refs: [],
   }
-  const f = dq(plan('| data/table.csv | one row per statistic x group | statistic, group | n/a |\n', [t]))
+  const f = await dq(plan('| data/table.csv | one row per statistic x group | statistic, group | n/a |\n', [t]))
   expect(f.length).toBe(2)
   expect(f.every(x => x.severity === 'minor')).toBe(true)
 })
 
-test('a Data Outputs table ds-dq cannot parse is a blocking finding', () => {
-  const f = dq(plan('| data/table.csv | one row per statistic x group | statistic, group |\n'))
+test('a Data Outputs table ds-dq cannot parse is a blocking finding', async () => {
+  const f = await dq(plan('| data/table.csv | one row per statistic x group | statistic, group |\n'))
   expect(f.map(x => x.rule)).toEqual(['data-outputs-unparseable'])
   expect(f[0].severity).toBe('major')
 })
 
-test('a plan with no Data Outputs section is untouched', () => {
+test('a plan with no Data Outputs section is untouched', async () => {
   const p = { ...plan(''), planText: '# p\n\n## Tasks\n' }
-  expect(dq(p)).toEqual([])
+  expect(await dq(p)).toEqual([])
 })

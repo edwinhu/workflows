@@ -32,8 +32,8 @@ text, the constraint id it violates, and a specific fix. The implementer fixes i
 
 **The four indexes are C1-C6 (common constraints), V1-V9 (conventions), A1-A6 (analysis) and E1-E7
 (engineering), and they are preloaded into your context as the `ds-rules` skill** — the rule statements, binding
-however you were launched. Dispatched, `refs` add task-specific files on top: read every one in full
-before grading. Open a rule's canonical file when a specific finding turns on its detail.
+however you were launched. Dispatched, `refs` add task-specific files on top, as extracts in your
+prompt. Open a rule's canonical file when a specific finding turns on a detail its extract omits.
 
 Grade against the constraints the task actually touches. An engineering constraint applied to a
 pure analysis task, or an analysis constraint applied to an ETL step, is a wrong review — and a

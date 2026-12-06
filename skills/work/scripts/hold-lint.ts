@@ -150,11 +150,11 @@ for (const [surface, text] of [
 }
 
 if (probe) {
-  const { spawnSync } = await import('node:child_process')
+  const { spawn } = await import('./lib/spawn.ts')
   const runs: Array<{ code: number; ms: number }> = []
   for (let i = 0; i < 2; i++) {
     const t0 = Date.now()
-    const r = spawnSync('bash', ['-lc', check], { encoding: 'utf8', timeout: 900_000 })
+    const r = await spawn(['bash', '-lc', check], { timeoutMs: 900_000 })
     runs.push({ code: r.status ?? 2, ms: Date.now() - t0 })
   }
   const [a, b] = runs

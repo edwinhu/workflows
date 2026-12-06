@@ -48,26 +48,26 @@ const task = (over: Partial<Plan['tasks'][0]> = {}) => ({
   ...over,
 })
 
-const rules = (p: Plan) => lint(p).map(f => f.rule)
+const rules = async (p: Plan) => (await lint(p)).map(f => f.rule)
 
 // ---------------------------------------------------------------- scaffoldPaths
 
 // scaffoldPaths is a hole in the write guard: it lets the main thread author a path a task also
 // owns, which is the only way a stub can exist before wave 1. A scaffold as wide as the task is
 // that hole with a declaration wrapped round it.
-test('a scaffold naming one stub inside a wider writable surface is fine', () => {
+test('a scaffold naming one stub inside a wider writable surface is fine', async () => {
   const p = base({ tasks: [task({ writablePaths: ['src/'] })], scaffoldPaths: ['src/stub.py'] })
-  expect(rules(p)).not.toContain('scaffold-swallows-task')
+  expect(await rules(p)).not.toContain('scaffold-swallows-task')
 })
 
-test("a scaffold covering the task's whole writable surface is a blanket disarm", () => {
+test("a scaffold covering the task's whole writable surface is a blanket disarm", async () => {
   const p = base({ tasks: [task({ writablePaths: ['src/'] })], scaffoldPaths: ['src/'] })
-  expect(rules(p)).toContain('scaffold-swallows-task')
-  expect(lint(p).find(f => f.rule === 'scaffold-swallows-task')!.severity).toBe('major')
+  expect(await rules(p)).toContain('scaffold-swallows-task')
+  expect((await lint(p)).find(f => f.rule === 'scaffold-swallows-task')!.severity).toBe('major')
 })
 
-test('a plan declaring no scaffoldPaths fires nothing', () => {
-  expect(rules(base({ tasks: [task()] }))).not.toContain('scaffold-swallows-task')
+test('a plan declaring no scaffoldPaths fires nothing', async () => {
+  expect(await rules(base({ tasks: [task()] }))).not.toContain('scaffold-swallows-task')
 })
 
 test('parseArgs carries scaffoldPaths through from the dispatch block', () => {
@@ -76,55 +76,55 @@ test('parseArgs carries scaffoldPaths through from the dispatch block', () => {
 
 // ---------------------------------------------------------------- acceptance clauses
 
-test('acceptance clause with no command is flagged', () => {
+test('acceptance clause with no command is flagged', async () => {
   const p = base({ tasks: [task({ acceptance: 'the usage text documents the flag' })] })
-  expect(rules(p)).toContain('acceptance-clause-uncommanded')
+  expect(await rules(p)).toContain('acceptance-clause-uncommanded')
 })
 
-test('acceptance clause naming a bare script path counts as commanded', () => {
+test('acceptance clause naming a bare script path counts as commanded', async () => {
   const p = base({ tasks: [task({ acceptance: '`scripts/assert-x.sh` exits 0' })] })
-  expect(rules(p)).not.toContain('acceptance-clause-uncommanded')
+  expect(await rules(p)).not.toContain('acceptance-clause-uncommanded')
 })
 
-test('each uncommanded clause is reported separately', () => {
+test('each uncommanded clause is reported separately', async () => {
   const p = base({
     tasks: [task({ acceptance: 'usage text documents it; the banner is renamed; `bun test` passes' })],
   })
-  expect(rules(p).filter(r => r === 'acceptance-clause-uncommanded')).toHaveLength(2)
+  expect((await rules(p)).filter(r => r === 'acceptance-clause-uncommanded')).toHaveLength(2)
 })
 
 // ---------------------------------------------------------------- red gates
 
-test('missing redCommand is flagged', () => {
-  expect(rules(base({ tasks: [task({ redCommand: null })] }))).toContain('redcommand-missing')
+test('missing redCommand is flagged', async () => {
+  expect(await rules(base({ tasks: [task({ redCommand: null })] }))).toContain('redcommand-missing')
 })
 
-test('existence-only redCommand is flagged — satisfiable by touch', () => {
+test('existence-only redCommand is flagged — satisfiable by touch', async () => {
   for (const rc of ['test -x scripts/a.sh', 'ls scripts/a.sh scripts/b.sh', 'stat scripts/a.sh'])
-    expect(rules(base({ tasks: [task({ redCommand: rc })] }))).toContain('redcommand-existence-only')
+    expect(await rules(base({ tasks: [task({ redCommand: rc })] }))).toContain('redcommand-existence-only')
 })
 
-test('a behavioural redCommand is not flagged as existence-only', () => {
+test('a behavioural redCommand is not flagged as existence-only', async () => {
   const p = base({ tasks: [task({ redCommand: 'bash scripts/assert-x.sh' })] })
-  expect(rules(p)).not.toContain('redcommand-existence-only')
+  expect(await rules(p)).not.toContain('redcommand-existence-only')
 })
 
-test('shell operators outside a bash -c wrapper are flagged', () => {
+test('shell operators outside a bash -c wrapper are flagged', async () => {
   const p = base({ tasks: [task({ redCommand: 'bun test && bunx tsc --noEmit' })] })
-  expect(rules(p)).toContain('gate-shell-operator')
+  expect(await rules(p)).toContain('gate-shell-operator')
 })
 
-test('a bash -c wrapper is NOT an exemption — workflow.js refuses the operator either way', () => {
+test('a bash -c wrapper is NOT an exemption — workflow.js refuses the operator either way', async () => {
   const p = base({ tasks: [task({ redCommand: "bash -c 'cd /r && bun test'" })] })
-  expect(rules(p)).toContain('gate-shell-operator')
+  expect(await rules(p)).toContain('gate-shell-operator')
 })
 
-test('every character workflow.js rejects is flagged, so tier 1 and arg-validation agree', () => {
+test('every character workflow.js rejects is flagged, so tier 1 and arg-validation agree', async () => {
   for (const rc of [
     'bun test; true', 'bun test & true', 'bun test | cat', 'bun test `x`', 'bun test $X',
     'bun test > /tmp/o', 'bun test < /tmp/i', 'bun test (x)', 'bun test {x}', 'bun test\ntrue',
   ])
-    expect(rules(base({ tasks: [task({ redCommand: rc })] }))).toContain('gate-shell-operator')
+    expect(await rules(base({ tasks: [task({ redCommand: rc })] }))).toContain('gate-shell-operator')
 })
 
 // ---------------------------------------------------------------- regex-over-escaped
@@ -132,11 +132,11 @@ test('every character workflow.js rejects is flagged, so tier 1 and arg-validati
 // 2026-10-23, run 1023-slides-05-sec-review2: the DECODED acceptanceCmd carried two backslashes
 // before `b` inside single quotes, so grep -E saw a literal backslash and could never match.
 const INCIDENT = String.raw`bash /x/check.sh --course /c 2>&1 | awk '/^=== check:/{ran=1} END{exit !ran}' && grep -qE 'TM line 14(4(7[6-9]|[89][0-9])|5[0-4][0-9])\\b' /c/slides/05-sec/01.typ`
-const overEscaped = (cmd: string, field: 'acceptanceCmd' | 'redCommand' = 'acceptanceCmd') =>
-  lint(base({ tasks: [task({ [field]: cmd })] })).filter(f => f.rule === 'regex-over-escaped')
+const overEscaped = async (cmd: string, field: 'acceptanceCmd' | 'redCommand' = 'acceptanceCmd') =>
+  (await lint(base({ tasks: [task({ [field]: cmd })] }))).filter(f => f.rule === 'regex-over-escaped')
 
-test('the incident acceptanceCmd fires MAJOR, naming JSON over-escaping and the single-backslash fix', () => {
-  const found = overEscaped(INCIDENT)
+test('the incident acceptanceCmd fires MAJOR, naming JSON over-escaping and the single-backslash fix', async () => {
+  const found = await overEscaped(INCIDENT)
   expect(found).toHaveLength(1)
   expect(found[0].severity).toBe('major')
   expect(found[0].message).toMatch(/json\.dumps/)
@@ -144,16 +144,16 @@ test('the incident acceptanceCmd fires MAJOR, naming JSON over-escaping and the 
   expect(found[0].message).toMatch(/\\b/)
 })
 
-test('parseArgs carries acceptanceCmd, so the rule reaches a dispatched args file', () => {
+test('parseArgs carries acceptanceCmd, so the rule reaches a dispatched args file', async () => {
   const p = parseArgs({ tasks: [{ id: 'T1', writablePaths: ['src/'], redCommand: 'bash scripts/check.sh', acceptanceCmd: INCIDENT }] })
-  expect(lint(p).map(f => f.rule)).toContain('regex-over-escaped')
+  expect((await lint(p)).map(f => f.rule)).toContain('regex-over-escaped')
 })
 
-test('a redCommand running rg with a doubled `\\d` fires too', () => {
-  expect(overEscaped(String.raw`rg -q '\\d+ passed' tests`, 'redCommand')).toHaveLength(1)
+test('a redCommand running rg with a doubled `\\d` fires too', async () => {
+  expect(await overEscaped(String.raw`rg -q '\\d+ passed' tests`, 'redCommand')).toHaveLength(1)
 })
 
-test('regex-over-escaped stays silent on the correct and the unrelated forms', () => {
+test('regex-over-escaped stays silent on the correct and the unrelated forms', async () => {
   for (const cmd of [
     String.raw`grep -qE 'TM line 14\b' /c/01.typ`,             // the single-backslash fix
     String.raw`grep -qE "TM line 14\\b" /c/01.typ`,            // bash turns "\\" into one backslash
@@ -162,19 +162,19 @@ test('regex-over-escaped stays silent on the correct and the unrelated forms', (
     String.raw`grep -qF 'C:\\bin' /c/paths.txt`,               // fixed string
     String.raw`grep -E 'a\\(b' /c/x`,                           // doubled backslash, no escape letter
   ])
-    expect(overEscaped(cmd)).toEqual([])
+    expect(await overEscaped(cmd)).toEqual([])
 })
 
-test('relative gate path is flagged only when mechanical checks cd absolute', () => {
+test('relative gate path is flagged only when mechanical checks cd absolute', async () => {
   const t = [task({ redCommand: 'bash scripts/a.sh' })]
-  expect(rules(base({ tasks: t }))).not.toContain('redcommand-relative-path')
+  expect(await rules(base({ tasks: t }))).not.toContain('redcommand-relative-path')
   const withCd = base({ tasks: t, mechanicalChecks: [{ name: 'm', cmd: "bash -c 'cd /repo && bun test'" }] })
-  expect(rules(withCd)).toContain('redcommand-relative-path')
+  expect(await rules(withCd)).toContain('redcommand-relative-path')
 })
 
 // ---------------------------------------------------------------- task graph
 
-test('a task that gates on an assertion script it writes is self-gating', () => {
+test('a task that gates on an assertion script it writes is self-gating', async () => {
   const p = base({
     tasks: [
       task({
@@ -185,54 +185,54 @@ test('a task that gates on an assertion script it writes is self-gating', () => 
       }),
     ],
   })
-  expect(rules(p)).toContain('self-gating-task')
+  expect(await rules(p)).toContain('self-gating-task')
 })
 
-test('running source the task itself wrote is NOT self-gating — that is the point of a red gate', () => {
+test('running source the task itself wrote is NOT self-gating — that is the point of a red gate', async () => {
   const p = base({
     tasks: [task({ work: 'new `src/cli.ts`', writablePaths: ['src/'], redCommand: 'bun run src/cli.ts providers' })],
   })
-  expect(rules(p)).not.toContain('self-gating-task')
+  expect(await rules(p)).not.toContain('self-gating-task')
 })
 
-test('a gate on another task’s artifact with no dependsOn edge is flagged', () => {
+test('a gate on another task’s artifact with no dependsOn edge is flagged', async () => {
   const p = base({
     tasks: [
       task({ id: 'A', work: 'create `scripts/assert-x.sh`', writablePaths: ['scripts/'], redCommand: 'true' }),
       task({ id: 'B', redCommand: 'bash scripts/assert-x.sh', acceptance: '`bash scripts/assert-x.sh` exits 0' }),
     ],
   })
-  expect(rules(p)).toContain('dependson-missing')
+  expect(await rules(p)).toContain('dependson-missing')
 })
 
-test('declaring the dependsOn edge clears it', () => {
+test('declaring the dependsOn edge clears it', async () => {
   const p = base({
     tasks: [
       task({ id: 'A', work: 'create `scripts/assert-x.sh`', writablePaths: ['scripts/'], redCommand: 'true' }),
       task({ id: 'B', dependsOn: ['A'], redCommand: 'bash scripts/assert-x.sh', acceptance: '`bash scripts/assert-x.sh` exits 0' }),
     ],
   })
-  expect(rules(p)).not.toContain('dependson-missing')
+  expect(await rules(p)).not.toContain('dependson-missing')
 })
 
-test('unordered tasks writing overlapping paths are flagged', () => {
+test('unordered tasks writing overlapping paths are flagged', async () => {
   const p = base({
     tasks: [task({ id: 'A', writablePaths: ['src/'] }), task({ id: 'B', writablePaths: ['src/cli.ts'] })],
   })
-  expect(rules(p)).toContain('writable-paths-overlap')
+  expect(await rules(p)).toContain('writable-paths-overlap')
 })
 
-test('a dependsOn chain makes overlapping paths legal — they cannot share a wave', () => {
+test('a dependsOn chain makes overlapping paths legal — they cannot share a wave', async () => {
   const p = base({
     tasks: [
       task({ id: 'A', writablePaths: ['src/'] }),
       task({ id: 'B', writablePaths: ['src/cli.ts'], dependsOn: ['A'] }),
     ],
   })
-  expect(rules(p)).not.toContain('writable-paths-overlap')
+  expect(await rules(p)).not.toContain('writable-paths-overlap')
 })
 
-test('transitive ordering counts as ordering', () => {
+test('transitive ordering counts as ordering', async () => {
   const p = base({
     tasks: [
       task({ id: 'A', writablePaths: ['src/'] }),
@@ -240,64 +240,64 @@ test('transitive ordering counts as ordering', () => {
       task({ id: 'C', writablePaths: ['src/cli.ts'], dependsOn: ['B'] }),
     ],
   })
-  expect(rules(p)).not.toContain('writable-paths-overlap')
+  expect(await rules(p)).not.toContain('writable-paths-overlap')
 })
 
 // ---------------------------------------------------------------- the lens (one, per the one-lens gate)
 
-test('a review lens with no severity is decorative and is flagged', () => {
+test('a review lens with no severity is decorative and is flagged', async () => {
   const p = base({ tasks: [task()], lens: { key: 'lens', text: 'judge whether the thing is right' } })
-  expect(rules(p)).toContain('lens-missing-severity')
+  expect(await rules(p)).toContain('lens-missing-severity')
 })
 
-test('a review lens stating a severity is clean', () => {
+test('a review lens stating a severity is clean', async () => {
   const p = base({ tasks: [task()], lens: { key: 'lens', text: 'judge it. MAJOR; CRITICAL if X' } })
-  expect(rules(p)).not.toContain('lens-missing-severity')
+  expect(await rules(p)).not.toContain('lens-missing-severity')
 })
 
-test('a review lens stating its severity in the schema\'s own lowercase is clean', () => {
+test('a review lens stating its severity in the schema\'s own lowercase is clean', async () => {
   const p = base({ tasks: [task()], lens: { key: 'lens', text: 'judge it. `major` at minimum, `critical` where X' } })
-  expect(rules(p)).not.toContain('lens-missing-severity')
+  expect(await rules(p)).not.toContain('lens-missing-severity')
 })
 
-test('a lens declared with no condition at all is flagged', () => {
+test('a lens declared with no condition at all is flagged', async () => {
   const p = base({ tasks: [task()], lens: { key: 'lens', text: '   ' } })
-  expect(rules(p)).toContain('lens-missing-condition')
+  expect(await rules(p)).toContain('lens-missing-condition')
 })
 
 // An ABSENT lens is legal: work supplies a default prompt, so declaring none is a choice. Flagging it
 // would make every plan that relies on the default fail its own Tier 1 gate.
-test('a plan declaring no lens raises neither lens rule', () => {
+test('a plan declaring no lens raises neither lens rule', async () => {
   const p = base({ tasks: [task()], lens: null })
-  expect(rules(p)).not.toContain('lens-missing-condition')
-  expect(rules(p)).not.toContain('lens-missing-severity')
+  expect(await rules(p)).not.toContain('lens-missing-condition')
+  expect(await rules(p)).not.toContain('lens-missing-severity')
 })
 
 // R9/R10 read `args.lens.prompt` — the single lens object, not an array of them.
-test('R9/R10 grade args.lens.prompt', () => {
+test('R9/R10 grade args.lens.prompt', async () => {
   const noSeverity = parseArgs({
     tasks: [{ id: 'A', work: 'w', writablePaths: ['src/'], acceptance: '`bun test` passes', redCommand: 'bun test' }],
     lens: { prompt: 'judge the deliverable against the approved plan', refs: [] },
   })
   expect(noSeverity.lens!.text).toBe('judge the deliverable against the approved plan')
-  expect(rules(noSeverity)).toContain('lens-missing-severity')
+  expect(await rules(noSeverity)).toContain('lens-missing-severity')
 
   const withSeverity = parseArgs({
     tasks: [{ id: 'A', work: 'w', writablePaths: ['src/'], acceptance: '`bun test` passes', redCommand: 'bun test' }],
     lens: { prompt: 'judge the deliverable. MAJOR at minimum, CRITICAL where it is unreachable', refs: [] },
   })
-  expect(rules(withSeverity)).not.toContain('lens-missing-severity')
+  expect(await rules(withSeverity)).not.toContain('lens-missing-severity')
 })
 
 // The retired array supplies NO lens: workflow.js refuses that arg outright, so the loud failure is
 // there rather than in a lint rule that would have to guess which of the entries was meant.
-test('the retired reviewLenses array yields no lens and no lens findings', () => {
+test('the retired reviewLenses array yields no lens and no lens findings', async () => {
   const p = parseArgs({
     tasks: [{ id: 'A', work: 'w', writablePaths: ['src/'], acceptance: '`bun test` passes', redCommand: 'bun test' }],
     reviewLenses: [{ key: 'k', prompt: 'judge it' }],
   })
   expect(p.lens).toBeNull()
-  expect(rules(p)).not.toContain('lens-missing-severity')
+  expect(await rules(p)).not.toContain('lens-missing-severity')
 })
 
 // ---------------------------------------------------------------- the Run-sizing lens label
@@ -305,17 +305,17 @@ test('the retired reviewLenses array yields no lens and no lens findings', () =>
 const runSizingPlan = (line: string) =>
   ['# Plan', '', '## Run sizing', '', '```', line, 'Mechanical checks: tests — `bun test`', '```', ''].join('\n')
 
-test('the Run-sizing parser accepts `Review lens:` and grades the whole line as the condition', () => {
+test('the Run-sizing parser accepts `Review lens:` and grades the whole line as the condition', async () => {
   const p = parseMarkdown(runSizingPlan('Review lens: deliverable vs the approved plan — MAJOR at minimum'))
   expect(p.lens).not.toBeNull()
   expect(p.lens!.text).toContain('deliverable vs the approved plan')
-  expect(rules(base({ tasks: [task()], lens: p.lens }))).not.toContain('lens-missing-severity')
+  expect(await rules(base({ tasks: [task()], lens: p.lens }))).not.toContain('lens-missing-severity')
 })
 
-test('`Review lens:` prose with no severity is flagged rather than silently discarded', () => {
+test('`Review lens:` prose with no severity is flagged rather than silently discarded', async () => {
   const p = parseMarkdown(runSizingPlan('Review lens: judge the deliverable against the approved plan'))
   expect(p.lens).not.toBeNull()
-  expect(rules(base({ tasks: [task()], lens: p.lens }))).toContain('lens-missing-severity')
+  expect(await rules(base({ tasks: [task()], lens: p.lens }))).toContain('lens-missing-severity')
 })
 
 // The old label still parses: a plan written against the previous spine lints instead of losing its
@@ -333,35 +333,35 @@ test('a plan with no Run-sizing lens line declares no lens', () => {
 
 // ---------------------------------------------------------------- document-level
 
-test('a success criterion naming an artifact no task touches is flagged', () => {
+test('a success criterion naming an artifact no task touches is flagged', async () => {
   const p = base({ tasks: [task()], successCriteria: ['the live map `uidmap.ts` is still opened'] })
-  expect(rules(p)).toContain('criterion-unmapped')
+  expect(await rules(p)).toContain('criterion-unmapped')
 })
 
-test('a stated count that disagrees with the enumeration is flagged', () => {
+test('a stated count that disagrees with the enumeration is flagged', async () => {
   const p = base({
     tasks: [task()],
     verification: ['All four B0 scripts — `a.sh`, `b.sh`, `c.sh`, `d.sh`, `e.sh`'],
   })
-  expect(rules(p)).toContain('count-mismatch')
+  expect(await rules(p)).toContain('count-mismatch')
 })
 
-test('a trailing "plus" addition does not count against the stated number', () => {
+test('a trailing "plus" addition does not count against the stated number', async () => {
   const p = base({
     tasks: [task()],
     verification: ['All four B0 scripts — `a.sh`, `b.sh`, `c.sh`, `d.sh` — plus `extra.sh`'],
   })
-  expect(rules(p)).not.toContain('count-mismatch')
+  expect(await rules(p)).not.toContain('count-mismatch')
 })
 
-test('table and Test-first block declaring different gates is flagged', () => {
+test('table and Test-first block declaring different gates is flagged', async () => {
   const p = base({ tasks: [task({ id: 'T1', redCommand: 'bash scripts/a.sh' })], testFirst: { T1: 'bash scripts/b.sh' } })
-  expect(rules(p)).toContain('redcommand-disagreement')
+  expect(await rules(p)).toContain('redcommand-disagreement')
 })
 
-test('an elided Test-first entry is not compared', () => {
+test('an elided Test-first entry is not compared', async () => {
   const p = base({ tasks: [task({ id: 'T1', redCommand: 'ls a.sh b.sh c.sh' })], testFirst: { T1: 'ls a.sh …' } })
-  expect(rules(p)).not.toContain('redcommand-disagreement')
+  expect(await rules(p)).not.toContain('redcommand-disagreement')
 })
 
 // ---------------------------------------------------------------- parsing
@@ -390,7 +390,7 @@ test('a work args object parses to the same model as a plan file', () => {
   expect(p.lens).toEqual({ key: 'lens', text: 'p' })
 })
 
-test('a clean plan produces no findings at all', () => {
+test('a clean plan produces no findings at all', async () => {
   const p = base({
     tasks: [
       task({ id: 'A', work: 'create `scripts/assert-x.sh`', writablePaths: ['scripts/'], acceptance: '`bun test tests/scaffold.test.ts` passes', redCommand: 'bun test tests/scaffold.test.ts' }),
@@ -398,25 +398,25 @@ test('a clean plan produces no findings at all', () => {
     ],
     lens: { key: 'lens', text: 'a condition. MAJOR' },
   })
-  expect(lint(p)).toEqual([])
+  expect(await lint(p)).toEqual([])
 })
 
 // ---------------------------------------------------------------- FP fixes (measured 2026-08-13)
 
-test('a clause a mechanical check already runs is not "uncommanded"', () => {
+test('a clause a mechanical check already runs is not "uncommanded"', async () => {
   const p = base({
     tasks: [task({ acceptance: 'all pre-existing tests pass' })],
     mechanicalChecks: [{ name: 'tests', cmd: "bash -c 'cd /r && bun test'" }],
   })
-  expect(rules(p)).not.toContain('acceptance-clause-uncommanded')
+  expect(await rules(p)).not.toContain('acceptance-clause-uncommanded')
 })
 
-test('the same clause IS flagged when no mechanical check covers it', () => {
+test('the same clause IS flagged when no mechanical check covers it', async () => {
   const p = base({ tasks: [task({ acceptance: 'all pre-existing tests pass' })] })
-  expect(rules(p)).toContain('acceptance-clause-uncommanded')
+  expect(await rules(p)).toContain('acceptance-clause-uncommanded')
 })
 
-test('multi-sentence acceptance splits on sentences — a mid-sentence `;` is punctuation', () => {
+test('multi-sentence acceptance splits on sentences — a mid-sentence `;` is punctuation', async () => {
   const p = base({
     tasks: [
       task({
@@ -426,22 +426,22 @@ test('multi-sentence acceptance splits on sentences — a mid-sentence `;` is pu
     ],
   })
   // Two sentences, both carrying a command — the trailing prose is not a third requirement.
-  expect(rules(p)).not.toContain('acceptance-clause-uncommanded')
+  expect(await rules(p)).not.toContain('acceptance-clause-uncommanded')
 })
 
-test('acceptance-clause-uncommanded is advisory — deciding whether prose states a requirement is a judgement', () => {
+test('acceptance-clause-uncommanded is advisory — deciding whether prose states a requirement is a judgement', async () => {
   const p = base({ tasks: [task({ acceptance: 'the usage text documents the flag' })] })
-  const f = lint(p).find(x => x.rule === 'acceptance-clause-uncommanded')
+  const f = (await lint(p)).find(x => x.rule === 'acceptance-clause-uncommanded')
   expect(f?.severity).toBe('minor')
 })
 
-test('the rules that DO block are the unambiguous ones', () => {
+test('the rules that DO block are the unambiguous ones', async () => {
   const p = base({
     tasks: [
       task({ id: 'A', work: 'create `scripts/assert-x.sh`', writablePaths: ['scripts/'], redCommand: 'test -x scripts/assert-x.sh', acceptance: '`bash scripts/assert-x.sh` exits 0' }),
     ],
   })
-  const blocking = lint(p).filter(f => f.severity !== 'minor').map(f => f.rule)
+  const blocking = (await lint(p)).filter(f => f.severity !== 'minor').map(f => f.rule)
   expect(blocking).toContain('redcommand-existence-only')
   expect(blocking).toContain('self-gating-task')
 })
@@ -451,27 +451,27 @@ test('the rules that DO block are the unambiguous ones', () => {
 // cell is the append, and the implementer is then handed every superseded instruction alongside the
 // live one. Decidable from the cell alone — no plan history needed.
 
-test('a work cell carrying two round markers is MAJOR', () => {
+test('a work cell carrying two round markers is MAJOR', async () => {
   const p = base({ tasks: [task({ work: 'build the thing. ROUND 2 — also fix x. ROUND 3 — and y.' })] })
-  const f = lint(p).find(x => x.rule === 'work-accretion')
+  const f = (await lint(p)).find(x => x.rule === 'work-accretion')
   expect(f?.severity).toBe('major')
   expect(f?.message).toContain('3')
 })
 
-test('a work cell carrying one round marker is silent — that is a replacement', () => {
+test('a work cell carrying one round marker is silent — that is a replacement', async () => {
   const p = base({ tasks: [task({ work: 'build the thing. ROUND 2 — do it this way instead.' })] })
-  expect(rules(p)).not.toContain('work-accretion')
+  expect(await rules(p)).not.toContain('work-accretion')
 })
 
-test('a work cell carrying no round marker is silent', () => {
-  expect(rules(base({ tasks: [task()] }))).not.toContain('work-accretion')
+test('a work cell carrying no round marker is silent', async () => {
+  expect(await rules(base({ tasks: [task()] }))).not.toContain('work-accretion')
 })
 
-test('the mixed-case dashed form counts, and ordinary prose about rounds does not', () => {
+test('the mixed-case dashed form counts, and ordinary prose about rounds does not', async () => {
   const dashed = base({ tasks: [task({ work: 'x. Round 2 — do a. Round 3 — do b.' })] })
-  expect(rules(dashed)).toContain('work-accretion')
+  expect(await rules(dashed)).toContain('work-accretion')
   const prose = base({ tasks: [task({ work: 'the loop takes 2 rounds; round 3 is the cap and round 4 refuses' })] })
-  expect(rules(prose)).not.toContain('work-accretion')
+  expect(await rules(prose)).not.toContain('work-accretion')
 })
 
 // ------------------------------------------------- the rules, through work-dispatch.sh
@@ -574,15 +574,15 @@ test('a cycle yields the leftover ids and NO waves — a partial layering of an 
   expect([...(g.cycle ?? [])].sort()).toEqual(['T1', 'T2'])
 })
 
-test('a cycle is a hard error at the gate — critical, which work-dispatch.sh refuses', () => {
+test('a cycle is a hard error at the gate — critical, which work-dispatch.sh refuses', async () => {
   const p = base({
     tasks: [
       task({ id: 'T1', writablePaths: ['src/1/'], dependsOn: ['T2'] }),
       task({ id: 'T2', writablePaths: ['src/2/'], dependsOn: ['T1'] }),
     ],
   })
-  expect(rules(p)).toContain('dependson-cycle')
-  expect(lint(p).find(x => x.rule === 'dependson-cycle')?.severity).toBe('critical')
+  expect(await rules(p)).toContain('dependson-cycle')
+  expect((await lint(p)).find(x => x.rule === 'dependson-cycle')?.severity).toBe('critical')
 })
 
 test('a task depending on itself is a cycle, not an ignorable self-edge', () => {
@@ -591,8 +591,8 @@ test('a task depending on itself is a cycle, not an ignorable self-edge', () => 
 })
 
 // REGRESSION GUARD (vacuously true before the feature): no acyclic plan may report a cycle.
-test('an acyclic plan reports no cycle finding', () => {
-  expect(rules(chain(['T1', 'T2'], i => (i ? ['T1'] : [])))).not.toContain('dependson-cycle')
+test('an acyclic plan reports no cycle finding', async () => {
+  expect(await rules(chain(['T1', 'T2'], i => (i ? ['T1'] : [])))).not.toContain('dependson-cycle')
 })
 
 test('an edge to an unknown id is dropped, exactly as workflow.js drops one outside activeTasks', () => {
@@ -680,55 +680,55 @@ test('work-dispatch.sh refuses a cyclic plan and prints no layering', () => {
 // red-at-dispatch probe refuses it (`red-not-red`), omit it and R2 fires. `redDisposition` is the
 // third answer — the same shape `work` already uses for open plan findings, a claim a human filed.
 
-test('a task declaring only redDisposition does not fire redcommand-missing', () => {
+test('a task declaring only redDisposition does not fire redcommand-missing', async () => {
   const p = base({
     tasks: [task({ redCommand: null, redDisposition: 'work complete round 6; covered by extraction-unity lens' })],
   })
-  expect(rules(p)).not.toContain('redcommand-missing')
+  expect(await rules(p)).not.toContain('redcommand-missing')
 })
 
-test('a task declaring BOTH redCommand and redDisposition is MAJOR — pick one', () => {
+test('a task declaring BOTH redCommand and redDisposition is MAJOR — pick one', async () => {
   const p = base({
     tasks: [task({ redCommand: 'bash scripts/check.sh', redDisposition: 'work complete' })],
   })
-  expect(rules(p)).toContain('red-both-declared')
-  expect(lint(p).find(f => f.rule === 'red-both-declared')!.severity).toBe('major')
+  expect(await rules(p)).toContain('red-both-declared')
+  expect((await lint(p)).find(f => f.rule === 'red-both-declared')!.severity).toBe('major')
 })
 
-test('an empty-string redDisposition is treated as absent — REGRESSION GUARD', () => {
+test('an empty-string redDisposition is treated as absent — REGRESSION GUARD', async () => {
   for (const d of ['', '   ', '\t\n'])
-    expect(rules(base({ tasks: [task({ redCommand: null, redDisposition: d })] }))).toContain('redcommand-missing')
+    expect(await rules(base({ tasks: [task({ redCommand: null, redDisposition: d })] }))).toContain('redcommand-missing')
 })
 
-test('neither redCommand nor redDisposition is still redcommand-missing — REGRESSION GUARD', () => {
+test('neither redCommand nor redDisposition is still redcommand-missing — REGRESSION GUARD', async () => {
   const p = base({ tasks: [task({ redCommand: null, redDisposition: null })] })
-  expect(rules(p)).toContain('redcommand-missing')
-  expect(rules(p)).not.toContain('red-both-declared')
+  expect(await rules(p)).toContain('redcommand-missing')
+  expect(await rules(p)).not.toContain('red-both-declared')
 })
 
 const devText = '---\nworkflow: dev\n---\n\n# P\n'
 
-test('dev refuses a free-text redDisposition on an implementation task', () => {
+test('dev refuses a free-text redDisposition on an implementation task', async () => {
   const p = base({ planText: devText, tasks: [task({ redCommand: null, redDisposition: 'already implemented' })] })
-  const f = lint(p).find(x => x.rule === 'dev-red-disposition')
+  const f = (await lint(p)).find(x => x.rule === 'dev-red-disposition')
   expect(f).toBeDefined()
   expect(f!.severity).toBe('major')
 })
 
-test('dev accepts redDisposition only as no-behaviour: or already-covered: with a reason', () => {
+test('dev accepts redDisposition only as no-behaviour: or already-covered: with a reason', async () => {
   for (const d of ['no-behaviour: docs-only rename', 'already-covered: tests/foo.test.ts pins it'])
-    expect(rules(base({ planText: devText, tasks: [task({ redCommand: null, redDisposition: d })] }))).not.toContain('dev-red-disposition')
-  expect(rules(base({ planText: devText, tasks: [task({ redCommand: null, redDisposition: 'no-behaviour:' })] }))).toContain('dev-red-disposition')
+    expect(await rules(base({ planText: devText, tasks: [task({ redCommand: null, redDisposition: d })] }))).not.toContain('dev-red-disposition')
+  expect(await rules(base({ planText: devText, tasks: [task({ redCommand: null, redDisposition: 'no-behaviour:' })] }))).toContain('dev-red-disposition')
 })
 
-test('non-dev plans keep free-text redDisposition — REGRESSION GUARD', () => {
-  expect(rules(base({ tasks: [task({ redCommand: null, redDisposition: 'already implemented' })] }))).not.toContain('dev-red-disposition')
+test('non-dev plans keep free-text redDisposition — REGRESSION GUARD', async () => {
+  expect(await rules(base({ tasks: [task({ redCommand: null, redDisposition: 'already implemented' })] }))).not.toContain('dev-red-disposition')
 })
 
-test('a redCommand with no disposition is unchanged — REGRESSION GUARD', () => {
+test('a redCommand with no disposition is unchanged — REGRESSION GUARD', async () => {
   const p = base({ tasks: [task({ redCommand: 'bash scripts/check.sh', redDisposition: null })] })
-  expect(rules(p)).not.toContain('redcommand-missing')
-  expect(rules(p)).not.toContain('red-both-declared')
+  expect(await rules(p)).not.toContain('redcommand-missing')
+  expect(await rules(p)).not.toContain('red-both-declared')
 })
 
 test('parseArgs carries redDisposition through from an args object', () => {
@@ -737,7 +737,7 @@ test('parseArgs carries redDisposition through from an args object', () => {
   expect(p.tasks[0].redCommand).toBe(null)
 })
 
-test('parseMarkdown reads a redDisposition column without mistaking it for redCommand', () => {
+test('parseMarkdown reads a redDisposition column without mistaking it for redCommand', async () => {
   const md = [
     '| id | name | work | writablePaths | acceptance | redDisposition |',
     '| --- | --- | --- | --- | --- | --- |',
@@ -746,7 +746,7 @@ test('parseMarkdown reads a redDisposition column without mistaking it for redCo
   const p = parseMarkdown(md)
   expect(p.tasks[0].redDisposition).toBe('work complete round 6')
   expect(p.tasks[0].redCommand).toBe(null)
-  expect(lint(p).map(f => f.rule)).not.toContain('redcommand-missing')
+  expect((await lint(p)).map(f => f.rule)).not.toContain('redcommand-missing')
 })
 
 // ------------------------------------------- the plan is the args, not the prose (D1/D2, R17-R19)
@@ -755,7 +755,7 @@ test('parseMarkdown reads a redDisposition column without mistaking it for redCo
 // nothing runs. These four rules decide the shapes that survived three plan-lens rounds on one
 // real plan while zero artifacts were built.
 
-test('a command in prose that no field runs is flagged', () => {
+test('a command in prose that no field runs is flagged', async () => {
   const md = [
     '| id | name | work | writablePaths | acceptance | redCommand |',
     '| --- | --- | --- | --- | --- | --- |',
@@ -767,10 +767,10 @@ test('a command in prose that no field runs is flagged', () => {
     'bash scripts/check-slides.sh --target notes | tee /tmp/mech.log',
     '```',
   ].join('\n')
-  expect(rules(parseMarkdown(md))).toContain('prose-command')
+  expect(await rules(parseMarkdown(md))).toContain('prose-command')
 })
 
-test('the same prose command IS run by an acceptance — nothing to report', () => {
+test('the same prose command IS run by an acceptance — nothing to report', async () => {
   const md = [
     '| id | name | work | writablePaths | acceptance | redCommand |',
     '| --- | --- | --- | --- | --- | --- |',
@@ -782,10 +782,10 @@ test('the same prose command IS run by an acceptance — nothing to report', () 
     'bash scripts/check-slides.sh --target notes',
     '```',
   ].join('\n')
-  expect(rules(parseMarkdown(md))).not.toContain('prose-command')
+  expect(await rules(parseMarkdown(md))).not.toContain('prose-command')
 })
 
-test('a mechanicalCheck command quoted in prose is not a prose-command', () => {
+test('a mechanicalCheck command quoted in prose is not a prose-command', async () => {
   const md = [
     '| id | name | work | writablePaths | acceptance | redCommand |',
     '| --- | --- | --- | --- | --- | --- |',
@@ -799,10 +799,10 @@ test('a mechanicalCheck command quoted in prose is not a prose-command', () => {
     'Mechanical checks: tests — `bun test scripts/`',
     '```',
   ].join('\n')
-  expect(rules(parseMarkdown(md))).not.toContain('prose-command')
+  expect(await rules(parseMarkdown(md))).not.toContain('prose-command')
 })
 
-test('a bare script name in prose is a noun, not a stated command', () => {
+test('a bare script name in prose is a noun, not a stated command', async () => {
   const md = [
     '| id | name | work | writablePaths | acceptance | redCommand |',
     '| --- | --- | --- | --- | --- | --- |',
@@ -813,10 +813,10 @@ test('a bare script name in prose is a noun, not a stated command', () => {
     '- Publication — `generate-notes.sh` / `generate-slides.sh` stay behind a human decision.',
     '- The dispatcher `work-dispatch.sh` and `workflows/work.js` are unchanged.',
   ].join('\n')
-  expect(rules(parseMarkdown(md))).not.toContain('prose-command')
+  expect(await rules(parseMarkdown(md))).not.toContain('prose-command')
 })
 
-test('a bare script path WITH an argument in prose is still a stated command', () => {
+test('a bare script path WITH an argument in prose is still a stated command', async () => {
   const md = [
     '| id | name | work | writablePaths | acceptance | redCommand |',
     '| --- | --- | --- | --- | --- | --- |',
@@ -828,87 +828,87 @@ test('a bare script path WITH an argument in prose is still a stated command', (
     'scripts/check-slides.sh --target notes',
     '```',
   ].join('\n')
-  const f = lint(parseMarkdown(md)).filter(x => x.rule === 'prose-command')
+  const f = (await lint(parseMarkdown(md))).filter(x => x.rule === 'prose-command')
   expect(f).toHaveLength(1)
 })
 
-test('a misaligned task-table row is flagged, naming the row', () => {
+test('a misaligned task-table row is flagged, naming the row', async () => {
   const md = [
     '| id | name | work | writablePaths | acceptance | redCommand |',
     '| --- | --- | --- | --- | --- | --- |',
     '| T1 | one | do it | src/ | `bash scripts/check.sh` exits 0 | `bash scripts/check.sh` |',
     '| T2 | two | do it | src/ | `bash scripts/check.sh` exits 0 |',
   ].join('\n')
-  const f = lint(parseMarkdown(md)).filter(x => x.rule === 'plan-table-column-arity')
+  const f = (await lint(parseMarkdown(md))).filter(x => x.rule === 'plan-table-column-arity')
   expect(f).toHaveLength(1)
   expect(f[0].where).toContain('T2')
 })
 
-test('an aligned table reports no arity finding', () => {
+test('an aligned table reports no arity finding', async () => {
   const md = [
     '| id | name | work | writablePaths | acceptance | redCommand |',
     '| --- | --- | --- | --- | --- | --- |',
     '| T1 | one | do it | src/ | `bash scripts/check.sh` exits 0 | `bash scripts/check.sh` |',
     '| T2 | two | do it | lib/ | `bash scripts/check.sh` exits 0 | `bash scripts/check.sh` |',
   ].join('\n')
-  expect(rules(parseMarkdown(md))).not.toContain('plan-table-column-arity')
+  expect(await rules(parseMarkdown(md))).not.toContain('plan-table-column-arity')
 })
 
-test('an escaped pipe inside a cell is not an extra column', () => {
+test('an escaped pipe inside a cell is not an extra column', async () => {
   const md = [
     '| id | name | work | writablePaths | acceptance | redCommand |',
     '| --- | --- | --- | --- | --- | --- |',
     '| T1 | one | add `x(t: string \\| null)` | src/ | `bash scripts/check.sh` exits 0 | `bash scripts/check.sh` |',
   ].join('\n')
-  expect(rules(parseMarkdown(md))).not.toContain('plan-table-column-arity')
+  expect(await rules(parseMarkdown(md))).not.toContain('plan-table-column-arity')
 })
 
-test('an acceptance that pipes and then reads $? is flagged', () => {
+test('an acceptance that pipes and then reads $? is flagged', async () => {
   const p = base({
     tasks: [task({ acceptance: '`bash scripts/gate.sh | tee /tmp/l; echo $?` prints 2' })],
   })
-  const f = lint(p).filter(x => x.rule === 'pipeline-exit-code')
+  const f = (await lint(p)).filter(x => x.rule === 'pipeline-exit-code')
   expect(f).toHaveLength(1)
   expect(f[0].severity).toBe('major')
 })
 
-test('set -o pipefail makes the same pipeline sound — the rule does not ban pipes', () => {
+test('set -o pipefail makes the same pipeline sound — the rule does not ban pipes', async () => {
   const p = base({
     tasks: [task({ acceptance: '`set -o pipefail; bash scripts/gate.sh | tee /tmp/l; echo $?` prints 2' })],
   })
-  expect(rules(p)).not.toContain('pipeline-exit-code')
+  expect(await rules(p)).not.toContain('pipeline-exit-code')
 })
 
-test('${PIPESTATUS[0]} reads the right stage and is not flagged', () => {
+test('${PIPESTATUS[0]} reads the right stage and is not flagged', async () => {
   const p = base({
     tasks: [task({ acceptance: '`bash scripts/gate.sh | tee /tmp/l; echo ${PIPESTATUS[0]}` prints 2' })],
   })
-  expect(rules(p)).not.toContain('pipeline-exit-code')
+  expect(await rules(p)).not.toContain('pipeline-exit-code')
 })
 
-test('a pipe with no $? read is not this defect', () => {
+test('a pipe with no $? read is not this defect', async () => {
   const p = base({ tasks: [task({ acceptance: '`bash scripts/gate.sh | grep -q ok` succeeds' })] })
-  expect(rules(p)).not.toContain('pipeline-exit-code')
+  expect(await rules(p)).not.toContain('pipeline-exit-code')
 })
 
-test('|| is not a pipeline — $? after it is not this defect', () => {
+test('|| is not a pipeline — $? after it is not this defect', async () => {
   const p = base({
     tasks: [task({ acceptance: '`bash scripts/gate.sh || true; echo $?` prints 0' })],
   })
-  expect(rules(p)).not.toContain('pipeline-exit-code')
+  expect(await rules(p)).not.toContain('pipeline-exit-code')
 })
 
-test('an acceptance whose every command is a mechanicalCheck is flagged', () => {
+test('an acceptance whose every command is a mechanicalCheck is flagged', async () => {
   const p = base({
     tasks: [task({ acceptance: '`bash scripts/check.sh --target notes` exits 0', redCommand: null, redDisposition: 'work complete' })],
     mechanicalChecks: [{ name: 'check', cmd: 'bash scripts/check.sh --target notes' }],
   })
-  const f = lint(p).filter(x => x.rule === 'acceptance-is-the-mechanical-check')
+  const f = (await lint(p)).filter(x => x.rule === 'acceptance-is-the-mechanical-check')
   expect(f).toHaveLength(1)
   expect(f[0].where).toContain('T1')
 })
 
-test('one distinguishing clause is enough — the acceptance is no longer only the mechanical check', () => {
+test('one distinguishing clause is enough — the acceptance is no longer only the mechanical check', async () => {
   const p = base({
     tasks: [task({
       acceptance: '`bash scripts/check.sh --target notes` exits 0; `bash scripts/assert-new.sh` exits 0',
@@ -917,7 +917,7 @@ test('one distinguishing clause is enough — the acceptance is no longer only t
     })],
     mechanicalChecks: [{ name: 'check', cmd: 'bash scripts/check.sh --target notes' }],
   })
-  expect(rules(p)).not.toContain('acceptance-is-the-mechanical-check')
+  expect(await rules(p)).not.toContain('acceptance-is-the-mechanical-check')
 })
 
 // A chain's terminal task carries the whole gate as its redCommand, and red-at-dispatch refuses
@@ -925,16 +925,16 @@ test('one distinguishing clause is enough — the acceptance is no longer only t
 // same command is PROVEN false before the work. Flagging it left the task no lint-clean way to state
 // its acceptance: the bare "that same command exits 0" is R1's uncommanded clause (secreg 18,
 // 2026-10-02, teaching's notes/slides/exams repair and create templates).
-test("an acceptance that is the task's own redCommand is not flagged — red-at-dispatch proves it false before the work", () => {
+test("an acceptance that is the task's own redCommand is not flagged — red-at-dispatch proves it false before the work", async () => {
   const gate = 'bash scripts/check.sh --target notes'
   const p = base({
     tasks: [task({ acceptance: `\`${gate}\` exits 0.`, redCommand: gate })],
     mechanicalChecks: [{ name: 'check', cmd: gate }],
   })
-  expect(lint(p)).toEqual([])
+  expect(await lint(p)).toEqual([])
 })
 
-test("the redCommand exemption is the task's own red, not any red in the plan", () => {
+test("the redCommand exemption is the task's own red, not any red in the plan", async () => {
   const gate = 'bash scripts/check.sh --target notes'
   const p = base({
     tasks: [
@@ -943,16 +943,16 @@ test("the redCommand exemption is the task's own red, not any red in the plan", 
     ],
     mechanicalChecks: [{ name: 'check', cmd: gate }],
   })
-  const f = lint(p).filter(x => x.rule === 'acceptance-is-the-mechanical-check')
+  const f = (await lint(p)).filter(x => x.rule === 'acceptance-is-the-mechanical-check')
   expect(f.map(x => x.where)).toEqual(['task T1'])
 })
 
-test('an acceptance naming no command at all is not this rule — that is R1', () => {
+test('an acceptance naming no command at all is not this rule — that is R1', async () => {
   const p = base({
     tasks: [task({ acceptance: 'the usage text documents the flag' })],
     mechanicalChecks: [{ name: 'check', cmd: 'bash scripts/check.sh' }],
   })
-  expect(rules(p)).not.toContain('acceptance-is-the-mechanical-check')
+  expect(await rules(p)).not.toContain('acceptance-is-the-mechanical-check')
 })
 
 // ---------------------------------------------------------------- R22: args.goalCheck
@@ -962,44 +962,44 @@ test('an acceptance naming no command at all is not this rule — that is R1', (
 // because the arm happens after the run is detached, where a refusal would leave a live run with no
 // hold and nothing saying so.
 
-test('no goalCheck is the common case and clean: a judge-only hold', () => {
-  expect(rules(base({ mechanicalChecks: [{ name: 'm', cmd: 'bun test' }] }))).not.toContain('goalcheck-empty')
+test('no goalCheck is the common case and clean: a judge-only hold', async () => {
+  expect(await rules(base({ mechanicalChecks: [{ name: 'm', cmd: 'bun test' }] }))).not.toContain('goalcheck-empty')
 })
 
-test('a clean goalCheck raises nothing', () => {
+test('a clean goalCheck raises nothing', async () => {
   const p = base({ mechanicalChecks: [{ name: 'm', cmd: 'bun test' }], goalCheck: 'bun test tests/' })
-  expect(rules(p).filter(r => r.startsWith('goalcheck-'))).toEqual([])
+  expect((await rules(p)).filter(r => r.startsWith('goalcheck-'))).toEqual([])
 })
 
-test('a goalCheck that reads a ROUND VERDICT is critical — hold-lint refuses it', () => {
+test('a goalCheck that reads a ROUND VERDICT is critical — hold-lint refuses it', async () => {
   const p = base({
     mechanicalChecks: [{ name: 'm', cmd: 'bun test' }],
     goalCheck: 'bash skills/work/scripts/work-result.sh .work/r/result.json',
   })
-  const f = lint(p).find(x => x.rule === 'goalcheck-round-verdict')
+  const f = (await lint(p)).find(x => x.rule === 'goalcheck-round-verdict')
   expect(f, 'no goalcheck-round-verdict finding').toBeDefined()
   expect(f!.severity).toBe('critical')
   expect(f!.where).toBe('args.goalCheck')
   expect(f!.message).toContain('ROUND VERDICT')
 })
 
-test('an APOSTROPHE in the goalCheck is critical too — it ends the quote work-hold wraps it in', () => {
+test('an APOSTROPHE in the goalCheck is critical too — it ends the quote work-hold wraps it in', async () => {
   const p = base({
     mechanicalChecks: [{ name: 'm', cmd: 'bun test' }],
     goalCheck: "bash scripts/check.sh --lint vendor-lint.sh's exemption",
   })
-  expect(rules(p)).toContain('goalcheck-apostrophe')
+  expect(await rules(p)).toContain('goalcheck-apostrophe')
 })
 
-test("hold-lint's non-critical findings do NOT block: the arm prints them itself", () => {
+test("hold-lint's non-critical findings do NOT block: the arm prints them itself", async () => {
   // `test -f` is hold-lint's R1 milestone rule, severity MAJOR.
   const p = base({ mechanicalChecks: [{ name: 'm', cmd: 'bun test' }], goalCheck: 'test -f report.md' })
-  expect(rules(p).filter(r => r.startsWith('goalcheck-'))).toEqual([])
+  expect((await rules(p)).filter(r => r.startsWith('goalcheck-'))).toEqual([])
 })
 
-test('a declared-but-empty goalCheck is critical — omit the field instead of arming on nothing', () => {
+test('a declared-but-empty goalCheck is critical — omit the field instead of arming on nothing', async () => {
   const p = base({ mechanicalChecks: [{ name: 'm', cmd: 'bun test' }], goalCheck: '   ' })
-  expect(rules(p)).toContain('goalcheck-empty')
+  expect(await rules(p)).toContain('goalcheck-empty')
 })
 
 test('parseArgs reads goalCheck off the args object, and leaves it undefined when absent', () => {
@@ -1007,14 +1007,14 @@ test('parseArgs reads goalCheck off the args object, and leaves it undefined whe
   expect(parseArgs({ tasks: [] }).goalCheck).toBeUndefined()
 })
 
-test('per-document LLM coding triggers a major finding', () => {
+test('per-document LLM coding triggers a major finding', async () => {
   const p = base({ tasks: [task({ work: 'code each document in the folder' })] })
-  expect(lint(p).find(f => f.rule === 'per-document-batch-extraction')?.severity).toBe('major')
+  expect((await lint(p)).find(f => f.rule === 'per-document-batch-extraction')?.severity).toBe('major')
 })
 
-test('per-document batch extraction rule is case-insensitive', () => {
+test('per-document batch extraction rule is case-insensitive', async () => {
   const p = base({ tasks: [task({ work: 'Hand-code each filing' })] })
-  expect(rules(p)).toContain('per-document-batch-extraction')
+  expect(await rules(p)).toContain('per-document-batch-extraction')
 })
 
 // ---------------------------------------------------------------- a plan .md is linted through its dispatch block
@@ -1080,32 +1080,32 @@ test('a plan .md with no block and no task table is still "nothing to lint", exi
 
 // A task's verifier runs before the round's rules and lens, so a lens or rule verdict in an
 // acceptance is one it can never read — secreg 1002-notes-18-repair-b routed exactly this to the plan.
-const verdict = (acceptance: string, over: Partial<Plan> = {}) =>
-  lint(base({ tasks: [task({ acceptance })], ...over })).filter(f => f.rule === 'acceptance-names-a-verdict')
+const verdict = async (acceptance: string, over: Partial<Plan> = {}) =>
+  (await lint(base({ tasks: [task({ acceptance })], ...over }))).filter(f => f.rule === 'acceptance-names-a-verdict')
 
-test("the real r18-style clause naming the lens's style item is a major", () => {
-  const f = verdict("That same command names no failing leg other than `hierarchy`, and the lens's lecture-18 style item returns no surviving COLD transition, NARRATION bullet or HOLLOW bullet.")
+test("the real r18-style clause naming the lens's style item is a major", async () => {
+  const f = await verdict("That same command names no failing leg other than `hierarchy`, and the lens's lecture-18 style item returns no surviving COLD transition, NARRATION bullet or HOLLOW bullet.")
   expect(f.map(x => x.severity)).toEqual(['major'])
   expect(f[0].message).toContain('ruleChecks (rulesThatFailed)')
 })
 
-test('an auditor lens verdict is caught, and is not double-reported as uncommanded', () => {
+test('an auditor lens verdict is caught, and is not double-reported as uncommanded', async () => {
   const p = base({ tasks: [task({ acceptance: 'The `notes-auditor` lens returns no surviving MAJOR for a MISSING inventory item.' })] })
-  expect(rules(p)).toContain('acceptance-names-a-verdict')
-  expect(rules(p)).not.toContain('acceptance-clause-uncommanded')
+  expect(await rules(p)).toContain('acceptance-names-a-verdict')
+  expect(await rules(p)).not.toContain('acceptance-clause-uncommanded')
 })
 
-test('a rule verdict is caught by the ruleChecks name or by a hyphenated rule id, command or not', () => {
+test('a rule verdict is caught by the ruleChecks name or by a hyphenated rule id, command or not', async () => {
   const rc = { ruleChecks: { name: 'jev-notes-rules', cmd: 'bun rule-check.ts' } }
-  expect(verdict('jev-notes-rules reports N-UNCITED MET', rc)).toHaveLength(1)
-  expect(verdict('`bun rule-check.ts --workflow notes` shows N-COLD, N-NARRATION and N-HOLLOW all MET')).toHaveLength(1)
+  expect(await verdict('jev-notes-rules reports N-UNCITED MET', rc)).toHaveLength(1)
+  expect(await verdict('`bun rule-check.ts --workflow notes` shows N-COLD, N-NARRATION and N-HOLLOW all MET')).toHaveLength(1)
 })
 
-test('a bare goal MET, a lens as subject matter, and a ruleChecks name without a verdict are not verdict clauses', () => {
+test('a bare goal MET, a lens as subject matter, and a ruleChecks name without a verdict are not verdict clauses', async () => {
   const rc = { ruleChecks: { name: 'jev-notes-rules', cmd: 'bun rule-check.ts' } }
-  expect(verdict('`bun test tests/work-hold.test.ts` passes and the judge reports MET')).toHaveLength(0)
-  expect(verdict('the notes read the case through the lens of agency theory')).toHaveLength(0)
-  expect(verdict('`bun rule-calibrate.ts jev-notes-rules` exits 0', rc)).toHaveLength(0)
+  expect(await verdict('`bun test tests/work-hold.test.ts` passes and the judge reports MET')).toHaveLength(0)
+  expect(await verdict('the notes read the case through the lens of agency theory')).toHaveLength(0)
+  expect(await verdict('`bun rule-calibrate.ts jev-notes-rules` exits 0', rc)).toHaveLength(0)
 })
 
 test('parseArgs carries ruleChecks through', () => {
@@ -1118,7 +1118,7 @@ test('parseArgs carries ruleChecks through', () => {
 // A temporary plugin root whose checks/zz/ holds one constraint, so R24 has a gate to demand. The shapes are
 // teaching's: notes' check.sh calls the runner through a sourced helper function whose source path is
 // computed at run time; slides' check.sh reaches it two scripts down.
-test('R24 credits a check.sh that reaches workflow-check through a helper function or a script it runs, and refuses one that never does', () => {
+test('R24 credits a check.sh that reaches workflow-check through a helper function or a script it runs, and refuses one that never does', async () => {
   const root = mkdtempSync(join(tmpdir(), 'r24-reach-'))
   const put = (rel: string, body: string) => { mkdirSync(join(root, rel, '..'), { recursive: true }); writeFileSync(join(root, rel), body) }
   put('checks/zz/constraints/a.py', 'print("a: 0 file(s) examined — nothing in scope (test)")\n')
@@ -1135,10 +1135,10 @@ test('R24 credits a check.sh that reaches workflow-check through a helper functi
   const saved = process.env.WORKFLOW_CHECKS_PATH
   process.env.WORKFLOW_CHECKS_PATH = root
   try {
-    expect(rules(plan('helper-call.sh'))).not.toContain('workflow-gate-unreached')
-    expect(rules(plan('nested.sh'))).not.toContain('workflow-gate-unreached')
-    expect(rules(plan('never.sh'))).toContain('workflow-gate-unreached')
-    expect(rules(plan('wrong-wf.sh'))).toContain('workflow-gate-unreached')
+    expect(await rules(plan('helper-call.sh'))).not.toContain('workflow-gate-unreached')
+    expect(await rules(plan('nested.sh'))).not.toContain('workflow-gate-unreached')
+    expect(await rules(plan('never.sh'))).toContain('workflow-gate-unreached')
+    expect(await rules(plan('wrong-wf.sh'))).toContain('workflow-gate-unreached')
   } finally {
     if (saved === undefined) delete process.env.WORKFLOW_CHECKS_PATH
     else process.env.WORKFLOW_CHECKS_PATH = saved
@@ -1149,21 +1149,21 @@ test('R24 credits a check.sh that reaches workflow-check through a helper functi
 // ---------------------------------------------------------------- refs are absolute paths (R26)
 // A ref goes verbatim into an agent prompt that says "Read in full"; `~/x` or a relative path
 // resolves to nothing there. Existence is not checked: a ref may be produced by an earlier task.
-const refFinds = (p: Plan) => lint(p, () => true).filter(f => f.rule === 'ref-not-absolute')
+const refFinds = async (p: Plan) => (await lint(p, () => true)).filter(f => f.rule === 'ref-not-absolute')
 
-test('a task ref that is not absolute is a major naming the task; a ~ ref names the expanded path', () => {
+test('a task ref that is not absolute is a major naming the task; a ~ ref names the expanded path', async () => {
   const home = process.env.HOME ?? ''
-  const found = refFinds(base({ tasks: [task({ refs: ['~/x.md', 'rel/y.md', '/abs/z.md'] })] }))
+  const found = await refFinds(base({ tasks: [task({ refs: ['~/x.md', 'rel/y.md', '/abs/z.md'] })] }))
   expect(found.map(f => f.evidence)).toEqual(['~/x.md', 'rel/y.md'])
   expect(found.every(f => f.severity === 'major' && f.where === 'tasks[T1].refs')).toBe(true)
   expect(found[0].message).toContain(`${home}/x.md`)
 })
 
-test('lens and scoredChecks refs are checked through parseArgs; absolute and absent refs are clean', () => {
+test('lens and scoredChecks refs are checked through parseArgs; absolute and absent refs are clean', async () => {
   const bad = parseArgs({ tasks: [], lens: { prompt: 'p', refs: ['~/l.md'] }, scoredChecks: [{ key: 'k', refs: ['r.md'] }] })
-  expect(refFinds(bad).map(f => f.where)).toEqual(['lens.refs', 'scoredChecks[k].refs'])
+  expect((await refFinds(bad)).map(f => f.where)).toEqual(['lens.refs', 'scoredChecks[k].refs'])
   const ok = parseArgs({ tasks: [{ id: 'T1', refs: ['/a/b.md'] }], lens: { prompt: 'p', refs: ['/l.md'] }, scoredChecks: [{ key: 'k' }] })
-  expect(refFinds(ok)).toEqual([])
+  expect(await refFinds(ok)).toEqual([])
 })
 
 // ---------------------------------------------------------------- agent-type fields (R25)
@@ -1172,21 +1172,21 @@ test('lens and scoredChecks refs are checked through parseArgs; absolute and abs
 // restriction the plan named it for — so an unresolvable name refuses dispatch. Resolution is
 // injected here; the default resolver reads the plugin's agent dirs and ~/.claude/agents.
 const agentsKnown = (...names: string[]) => (n: string) => names.includes(n)
-const lintAgents = (p: Plan, ...known: string[]) => lint(p, agentsKnown(...known)).filter(f => f.rule.startsWith('agent-type'))
+const lintAgents = async (p: Plan, ...known: string[]) => (await lint(p, agentsKnown(...known))).filter(f => f.rule.startsWith('agent-type'))
 
-test('a per-task agentType that names no agent file is a CRITICAL naming the task', () => {
+test('a per-task agentType that names no agent file is a CRITICAL naming the task', async () => {
   const p = base({ tasks: [task({ agentType: 'ghost-solver' })] })
-  const found = lintAgents(p, 'writer')
+  const found = await lintAgents(p, 'writer')
   expect(found.map(f => f.rule)).toEqual(['agent-type-unresolvable'])
   expect(found[0].severity).toBe('critical')
   expect(found[0].where).toContain('T1')
   expect(found[0].message).toContain('ghost-solver')
 })
 
-test('a per-task agentType that resolves, a built-in, and an absent one are clean', () => {
-  expect(lintAgents(base({ tasks: [task({ agentType: 'blind-solver' })] }), 'blind-solver')).toEqual([])
-  expect(lintAgents(base({ tasks: [task({ agentType: 'Explore' })] }))).toEqual([])
-  expect(lintAgents(base({ tasks: [task()] }))).toEqual([])
+test('a per-task agentType that resolves, a built-in, and an absent one are clean', async () => {
+  expect(await lintAgents(base({ tasks: [task({ agentType: 'blind-solver' })] }), 'blind-solver')).toEqual([])
+  expect(await lintAgents(base({ tasks: [task({ agentType: 'Explore' })] }))).toEqual([])
+  expect(await lintAgents(base({ tasks: [task()] }))).toEqual([])
 })
 
 test('parseArgs carries a task agentType and the run-level agent fields through', () => {
@@ -1201,10 +1201,10 @@ test('parseArgs carries a task agentType and the run-level agent fields through'
 })
 
 // An unsubstituted template placeholder (`"<writing|writing-legal|writing-econ>"`) names no agent.
-test('an agent-type field still holding a template placeholder is a CRITICAL naming the field', () => {
+test('an agent-type field still holding a template placeholder is a CRITICAL naming the field', async () => {
   for (const value of ['<writing|writing-legal|writing-econ>', '<agent>', 'a|b', 'x>']) {
     for (const field of ['implementerAgentType', 'verifierAgentType', 'lens.agentType', 'tasks[T1].agentType']) {
-      const found = lint(base({ agentFields: [{ field, value }] }), () => true).filter(f => f.rule === 'agent-type-placeholder')
+      const found = (await lint(base({ agentFields: [{ field, value }] }), () => true)).filter(f => f.rule === 'agent-type-placeholder')
       expect(found.length).toBe(1)
       expect(found[0].severity).toBe('critical')
       expect(found[0].where).toBe(field)
@@ -1213,11 +1213,11 @@ test('an agent-type field still holding a template placeholder is a CRITICAL nam
   }
 })
 
-test('a rendered agent name is not a placeholder, and the real args path catches the template', () => {
+test('a rendered agent name is not a placeholder, and the real args path catches the template', async () => {
   const ok = parseArgs({ tasks: [], implementerAgentType: 'writing-legal', verifierAgentType: 'Explore', lens: { prompt: 'p', agentType: 'plugin:name' } })
-  expect(lint(ok, () => true).filter(f => f.rule === 'agent-type-placeholder')).toEqual([])
+  expect((await lint(ok, () => true)).filter(f => f.rule === 'agent-type-placeholder')).toEqual([])
   const tpl = parseArgs({ tasks: [], implementerAgentType: '<writing|writing-legal|writing-econ>' })
-  expect(lint(tpl, () => true).filter(f => f.rule === 'agent-type-placeholder').map(f => f.where)).toEqual(['implementerAgentType'])
+  expect((await lint(tpl, () => true)).filter(f => f.rule === 'agent-type-placeholder').map(f => f.where)).toEqual(['implementerAgentType'])
 })
 
 // Every agentType field workflow.js reads: implementerAgentType, verifierAgentType, lens.agentType,
@@ -1230,39 +1230,39 @@ test('parseArgs carries scoredChecks and attempts agentType into agentFields', (
   ])
 })
 
-test('a template placeholder in scoredChecks/attempts agentType is a CRITICAL naming the field', () => {
+test('a template placeholder in scoredChecks/attempts agentType is a CRITICAL naming the field', async () => {
   const p = parseArgs({ tasks: [], scoredChecks: [{ key: 'c1', agentType: '<a|b>' }], attempts: [{ key: 'a1', agentType: '<agent>' }] })
-  const found = lint(p, () => true).filter(f => f.rule === 'agent-type-placeholder')
+  const found = (await lint(p, () => true)).filter(f => f.rule === 'agent-type-placeholder')
   expect(found.map(f => f.where)).toEqual(['scoredChecks[c1].agentType', 'attempts[a1].agentType'])
 })
 
-test('an unresolvable run-level agentType is a CRITICAL naming the field', () => {
+test('an unresolvable run-level agentType is a CRITICAL naming the field', async () => {
   const p = parseArgs({
     tasks: [], implementerAgentType: 'ghost-impl', verifierAgentType: 'ghost-ver', lens: { prompt: 'p', agentType: 'ghost-lens' },
     scoredChecks: [{ key: 'c1', agentType: 'ghost-sc' }], attempts: [{ key: 'a1', agentType: 'ghost-at' }],
   })
-  const found = lintAgents(p)
+  const found = await lintAgents(p)
   expect(found.map(f => f.rule)).toEqual(Array(5).fill('agent-type-unresolvable'))
   expect(found.map(f => f.where)).toEqual([
     'implementerAgentType', 'verifierAgentType', 'lens.agentType', 'scoredChecks[c1].agentType', 'attempts[a1].agentType',
   ])
-  expect(lintAgents(p, 'ghost-impl', 'ghost-ver', 'ghost-lens', 'ghost-sc', 'ghost-at')).toEqual([])
+  expect(await lintAgents(p, 'ghost-impl', 'ghost-ver', 'ghost-lens', 'ghost-sc', 'ghost-at')).toEqual([])
 })
 
 // R25 against the real resolver: the project's own .claude/agents/ is a root the harness discovers.
-test('an agent defined only in the project .claude/agents resolves; a missing one still refuses', () => {
+test('an agent defined only in the project .claude/agents resolves; a missing one still refuses', async () => {
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require('node:fs')
   const { join } = require('node:path')
   const proj = mkdtempSync(join(require('node:os').tmpdir(), 'r25-proj-'))
   try {
     mkdirSync(join(proj, '.claude', 'agents'), { recursive: true })
     writeFileSync(join(proj, '.claude', 'agents', 'proj-only-impl.md'), '---\nname: proj-only-impl\n---\n')
-    const resolves = (agentType: string) => {
+    const resolves = async (agentType: string) => {
       const p = parseArgs({ projectDir: proj, tasks: [{ id: 'T1', agentType }] })
-      return lint(p).filter(f => f.rule === 'agent-type-unresolvable')
+      return (await lint(p)).filter(f => f.rule === 'agent-type-unresolvable')
     }
-    expect(resolves('proj-only-impl')).toEqual([])
-    const missing = resolves('proj-ghost-impl')
+    expect(await resolves('proj-only-impl')).toEqual([])
+    const missing = await resolves('proj-ghost-impl')
     expect(missing).toHaveLength(1)
     expect(missing[0].message).toContain('.claude/agents')
   } finally { rmSync(proj, { recursive: true, force: true }) }
@@ -1272,17 +1272,17 @@ test('an agent defined only in the project .claude/agents resolves; a missing on
 
 // The hold releases on these tokens with no judge, so one that names nothing would hold the session
 // to its ceiling on a typo. Each must name a red-gated task, a mechanical check, `lens` or `rules`.
-test('goalSettledBy naming a red-gated task, a mechanical check, lens and rules is fine', () => {
+test('goalSettledBy naming a red-gated task, a mechanical check, lens and rules is fine', async () => {
   const p = base({ tasks: [task()], mechanicalChecks: [{ name: 'dev', cmd: 'bash check.sh' }],
     goalSettledBy: ['red:T1', 'mechanical:dev', 'lens', 'rules'] } as any)
-  expect(rules(p)).not.toContain('goal-settled-by-unknown')
+  expect(await rules(p)).not.toContain('goal-settled-by-unknown')
 })
 
-test('goalSettledBy naming an unknown task, a task with no redCommand, or an unknown check is MAJOR', () => {
+test('goalSettledBy naming an unknown task, a task with no redCommand, or an unknown check is MAJOR', async () => {
   const p = base({ tasks: [task(), task({ id: 'T2', redCommand: undefined, redDisposition: 'no-behaviour: docs' })],
     mechanicalChecks: [{ name: 'dev', cmd: 'bash check.sh' }],
     goalSettledBy: ['red:T9', 'red:T2', 'mechanical:nope', 'vibes'] } as any)
-  const f = lint(p).filter(x => x.rule === 'goal-settled-by-unknown')
+  const f = (await lint(p)).filter(x => x.rule === 'goal-settled-by-unknown')
   expect(f.map(x => x.severity)).toEqual(['major', 'major', 'major', 'major'])
   for (const tok of ['red:T9', 'red:T2', 'mechanical:nope', 'vibes']) expect(f.some(x => x.message.includes(tok))).toBe(true)
 })

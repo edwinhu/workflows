@@ -8,12 +8,12 @@
 // Nothing is written to the repo; --json prints to stdout. Manifest paths are absolute, or relative to the
 // manifest's `root` (itself relative to the manifest file) when it has one, else to this repo: a plugin
 // that ships its own rule set (teaching's checks/<workflow>/rules) keeps its calibration set in its own tree.
-import { spawnSync } from 'child_process';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join, relative, resolve } from 'path';
 import { changedFiles, changedRanges, collectEvidence, scoreRule } from './rule-check.ts';
 import { decisionsCall } from '../../../hooks/work-hold.ts';
+import { spawn } from './lib/spawn.ts';
 
 const BASE = join(import.meta.dir, '../../..');
 const DEFAULT_MANIFEST = join(BASE, 'tests/fixtures/jev/calibration.json');
@@ -49,7 +49,7 @@ function listFiles(dir: string): string[] {
 // The extractor input for one case: files layout hands the case dir over as is, diff layout replays
 // before/ as a commit and after/ as the working tree, as jev-dev-rules.test.ts does. A case with a base
 // is replayed the same way, base as before/ and the case dir as after/, in either layout.
-export function caseInput(layout: string, caseDir: string, temps: string[], baseDir?: string): { files: string[]; plan?: string; root: string; changed: Record<string, number[][]> | null } {
+export async function caseInput(layout: string, caseDir: string, temps: string[], baseDir?: string): Promise<{ files: string[]; plan?: string; root: string; changed: Record<string, number[][]> | null }> {
   if (layout === 'files' && !baseDir) {
     const all = listFiles(caseDir);
     const plan = all.find(f => relative(caseDir, f) === 'plan.md');
@@ -57,18 +57,18 @@ export function caseInput(layout: string, caseDir: string, temps: string[], base
   }
   const d = mkdtempSync(join(tmpdir(), 'rule-calibrate-'));
   temps.push(d);
-  const git = (...a: string[]) => spawnSync('git', ['-C', d, ...a], { encoding: 'utf8' });
-  git('init', '-q');
-  git('config', 'user.email', 't@t');
-  git('config', 'user.name', 't');
+  const git = (...a: string[]) => spawn(['git', '-C', d, ...a]);
+  await git('init', '-q');
+  await git('config', 'user.email', 't@t');
+  await git('config', 'user.name', 't');
   const before = baseDir ?? join(caseDir, 'before');
   if (existsSync(before)) cpSync(before, d, { recursive: true });
   stripSuffix(d);
-  git('add', '-A');
-  git('commit', '-qm', 'before', '--allow-empty');
+  await git('add', '-A');
+  await git('commit', '-qm', 'before', '--allow-empty');
   cpSync(baseDir ? caseDir : join(caseDir, 'after'), d, { recursive: true });
   stripSuffix(d);
-  return { files: changedFiles(d), root: d, changed: changedRanges(d) };
+  return { files: await changedFiles(d), root: d, changed: await changedRanges(d) };
 }
 
 // Worker mode: score one rule on one evidence entry in its own process, so the sync curl calls run in parallel.
@@ -144,13 +144,13 @@ async function main() {
     const setRules = new Map<string, boolean>();
     // evidence per case dir, collected once over both the wired and the uncalibrated rules directory
     const evCache = new Map<string, Record<string, any>>();
-    const evidenceFor = (c: CaseSpec) => {
+    const evidenceFor = async (c: CaseSpec) => {
       const casePath = c.path;
       if (!evCache.has(casePath)) {
-        const input = caseInput(spec.layout, resolve(ROOT, casePath), temps, c.base && resolve(ROOT, c.base));
+        const input = await caseInput(spec.layout, resolve(ROOT, casePath), temps, c.base && resolve(ROOT, c.base));
         const ev: Record<string, any> = {};
         for (const [dir, wired] of dirs) {
-          const got = collectEvidence({ ...input, rulesDir: dir });
+          const got = await collectEvidence({ ...input, rulesDir: dir });
           for (const [r, d] of Object.entries(got)) { ev[r] = d; setRules.set(r, wired); }
         }
         evCache.set(casePath, ev);
@@ -158,14 +158,14 @@ async function main() {
       return evCache.get(casePath)!;
     };
     // every rule the extractors know, so a rule without cases is reported rather than silently skipped
-    for (const cases of Object.values(spec.rules)) for (const c of cases) evidenceFor(c);
+    for (const cases of Object.values(spec.rules)) for (const c of cases) await evidenceFor(c);
     for (const r of Object.keys(spec.rules)) if (!setRules.has(r)) { console.error(`manifest names ${s}/${r}, which no rules directory defines`); process.exit(1); }
     for (const [r, wired] of setRules) rules.push({ set: s, rule: r, wired });
     const project = `calibration-${s}`;
     for (let run = 1; run <= runs; run++) {
       for (const [caseRule, cases] of Object.entries(spec.rules)) {
         for (const c of cases) {
-          const ev = evidenceFor(c);
+          const ev = await evidenceFor(c);
           const scorers = c.kind === 'violating' ? [...setRules.keys()] : [caseRule];
           for (const rule of scorers) {
             if (only && rule !== only && caseRule !== only) continue;

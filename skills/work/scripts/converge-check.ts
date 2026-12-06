@@ -113,7 +113,7 @@ const failureSignature = (r: Result): string[] => {
   return [...sig].sort()
 }
 
-function main() {
+async function main() {
   const argv = process.argv.slice(2)
   const asJson = argv.includes('--json')
   const dir = argv.find(a => !a.startsWith('--'))
@@ -134,7 +134,7 @@ function main() {
     }
   }
   const plan = planOf(dir!)
-  const accretion = plan ? lint(plan).filter(f => f.rule === 'work-accretion') : []
+  const accretion = plan ? (await lint(plan)).filter(f => f.rule === 'work-accretion') : []
 
   // The blocking count is COUNTED from the findings when the table does not carry it — a round whose
   // scoreTable is absent is still a round, and dropping it would shorten the sequence silently.

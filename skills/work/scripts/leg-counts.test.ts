@@ -211,11 +211,11 @@ describe('every Jev rule declares EXAMINED, and no calibration case reads as exa
     expect(missing.map(f => f.slice(JEV.length + 1))).toEqual([])
   })
 
-  test('a Python file the AST rules cannot parse is examined 0 and unavailable; the regex rules still read it', () => {
+  test('a Python file the AST rules cannot parse is examined 0 and unavailable; the regex rules still read it', async () => {
     const dir = mkTmp('jev-unparsed-')
     const f = join(dir, 'analysis.py')
     writeFileSync(f, 'df = load(\nresult = df.filter(x > 1\nprint(result.height)\n')
-    const ev = collectEvidence({ files: [f], root: dir, rulesDir: join(JEV, 'ds', 'rules') })
+    const ev = await collectEvidence({ files: [f], root: dir, rulesDir: join(JEV, 'ds', 'rules') })
     for (const r of ['A1', 'DQ4', 'DQ6', 'M1', 'UNI']) {
       expect(ev[r].examinedKey).toBe('n_lines_searched')
       expect(unexamined(ev[r])).toMatch(/examined 0 n_lines_searched in 1 covered file/)
@@ -226,7 +226,7 @@ describe('every Jev rule declares EXAMINED, and no calibration case reads as exa
   // The count must be what the extractor READ, never what it matched: a candidate count is 0 on every
   // clean file, which would turn each compliant case UNAVAILABLE. Every calibration case covers its
   // rules' files with a non-zero count, so none of them changes path.
-  test('every calibration case: each rule carries its count, and none is unavailable', () => {
+  test('every calibration case: each rule carries its count, and none is unavailable', async () => {
     const manifest = JSON.parse(readFileSync(join(ROOT, 'tests/fixtures/jev/calibration.json'), 'utf8'))
     const temps: string[] = []
     const bad: string[] = []
@@ -237,9 +237,9 @@ describe('every Jev rule declares EXAMINED, and no calibration case reads as exa
         const cases = new Map<string, any>()
         for (const cs of Object.values<any[]>(spec.rules)) for (const c of cs) cases.set(c.path, c)
         for (const c of cases.values()) {
-          const input = caseInput(spec.layout, resolve(ROOT, c.path), temps, c.base && resolve(ROOT, c.base))
+          const input = await caseInput(spec.layout, resolve(ROOT, c.path), temps, c.base && resolve(ROOT, c.base))
           for (const dir of dirs) {
-            for (const [rule, data] of Object.entries<any>(collectEvidence({ ...input, rulesDir: dir }))) {
+            for (const [rule, data] of Object.entries<any>(await collectEvidence({ ...input, rulesDir: dir }))) {
               judged++
               if (!data.examinedKey) bad.push(`${set}/${rule} on ${c.path}: no examinedKey`)
               const why = unexamined(data)

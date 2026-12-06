@@ -1285,10 +1285,28 @@ fi
 # The gate has passed (or --no-lint skipped it): the first write of the dispatch.
 mkdir -p "$R" || exit 1
 tmp="$R/.args.lint.json"
-python3 - "$lint_input" "$tmp" "$SKILL/scripts/tree-snapshot.sh" "$out" <<'PY' || exit 1
+python3 - "$lint_input" "$tmp" "$SKILL/scripts/tree-snapshot.sh" "$out" "$PLUGIN_ROOT/scripts/load-constraints.ts" <<'PY' || exit 1
 import json, os, subprocess, sys
-src, tmp, snapshot, prior = sys.argv[1:5]
+src, tmp, snapshot, prior, loader = sys.argv[1:6]
 a = json.loads(src)
+# refDigests: each ref's normative extract, which workflow.js (no fs) inlines into the prompt. Filled
+# after the gate, so TIER 1 writes nothing and plan-lint never sees it. A ref with no digest (absent
+# until an earlier task writes it, unreadable) is left out, and its prompt keeps a read instruction.
+a.pop("refDigests", None)
+refs = [p for t in a.get("tasks") or [] for p in t.get("refs") or []]
+refs += (a.get("lens") or {}).get("refs") or []
+refs += [p for s in a.get("scoredChecks") or [] for p in s.get("refs") or []]
+refs = sorted({p for p in refs if isinstance(p, str)})
+if refs:
+    try:
+        d = subprocess.run(["bun", loader, "--ref-digests", *refs], capture_output=True, text=True, timeout=60, check=False)
+        digests = json.loads(d.stdout) if d.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        digests = None
+    if digests is None:
+        print("ref digests: load-constraints --ref-digests failed; every ref keeps a read instruction", file=sys.stderr)
+    elif digests:
+        a["refDigests"] = digests
 # runBaseline: the working tree as it stands at dispatch (a tree sha from a throwaway index, so the real
 # index and tree are untouched). work-checks.sh passes it to the rule runners as --since, so they score only
 # what this run changes, not the WIP already there. Kept across a re-dispatch of the same run; absent when

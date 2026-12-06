@@ -63,12 +63,12 @@ function wiredRules(spec: any): [string, any][] {
   return Object.entries<any>(spec.rules).filter(([rule]) => existsSync(join(ROOT, spec.rulesDir, `${rule}.py`)))
 }
 
-// rule-check.ts's argv for `rule`'s first violating case. Synchronous (git, workflow-check), so every
-// case is prepared before the first child starts.
-function prepare(spec: any, cases: any[], temps: string[]) {
+// rule-check.ts's argv for `rule`'s first violating case. Every case is prepared before the first child
+// starts.
+async function prepare(spec: any, cases: any[], temps: string[]) {
   if (live) syncWhileLive++
   const c = cases.find(x => x.kind === 'violating')
-  const input = caseInput(spec.layout, resolve(ROOT, c.path), temps, c.base && resolve(ROOT, c.base))
+  const input = await caseInput(spec.layout, resolve(ROOT, c.path), temps, c.base && resolve(ROOT, c.base))
   const args = [RULE_CHECK, '--workflow', workflowOfDir(spec.rulesDir), '--files', ...input.files]
   if (input.plan) args.push('--plan', input.plan)
   if (input.changed) {
@@ -104,7 +104,7 @@ for (const [set, spec] of Object.entries<any>(manifest.sets)) {
     const temps: string[] = []
     let found
     try {
-      const jobs = rules.map(([, cases]) => prepare(spec, cases, temps))
+      const jobs = await Promise.all(rules.map(([, cases]) => prepare(spec, cases, temps)))
       found = await Promise.all(rules.map(([rule], i) => violatedVerdict(rule, jobs[i]!)))
     } finally {
       for (const d of temps) rmSync(d, { recursive: true, force: true })

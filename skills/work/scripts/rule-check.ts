@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
-import { spawnSync } from 'child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, basename, dirname, relative, resolve } from 'path';
 import { decisionsCall, decisionThreshold, OPENROUTER_OUT_OF_CREDITS } from '../../../hooks/work-hold.ts';
+import { spawn } from './lib/spawn.ts';
 
 /** The shared Jev infrastructure (evidence.py, _common.py, _ds.py); `_jev` is not a workflow. */
 export const jevDir = join(__dirname, '../../../checks/_jev');
@@ -12,8 +12,8 @@ export const defaultRulesDir = join(__dirname, '../../../checks/ds/rules');
 const WORKFLOW_CHECK = join(__dirname, '../../../bin/workflow-check');
 
 /** A workflow's rule directories, parents included, as bin/workflow-check --list resolves them from the layout. */
-export function workflowRuleDirs(workflow: string): string[] {
-  const r = spawnSync('python3', [WORKFLOW_CHECK, workflow, '--list'], { encoding: 'utf8' });
+export async function workflowRuleDirs(workflow: string): Promise<string[]> {
+  const r = await spawn(['python3', WORKFLOW_CHECK, workflow, '--list']);
   if (r.status !== 0) throw new Error(`workflow-check ${workflow} --list exit ${r.status}: ${(r.stderr || r.error?.message || '').trim()}`);
   const dirs = JSON.parse(r.stdout).ruleDirs;
   if (!Array.isArray(dirs)) throw new Error(`workflow-check ${workflow} --list printed no ruleDirs`);
@@ -40,9 +40,9 @@ const SNAPSHOT = join(__dirname, 'tree-snapshot.sh');
 
 /** A snapshot tree of the working tree as it stands now, to diff against a recorded args.runBaseline tree
  *  (two trees, so untracked files are diffed like any other). Null when git cannot snapshot (not a repo). */
-function nowTree(projectDir: string): { top: string; now: string } | null {
-  const snap = spawnSync('bash', [SNAPSHOT, projectDir], { encoding: 'utf8' });
-  const top = spawnSync('git', ['-C', projectDir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+async function nowTree(projectDir: string): Promise<{ top: string; now: string } | null> {
+  const snap = await spawn(['bash', SNAPSHOT, projectDir]);
+  const top = await spawn(['git', '-C', projectDir, 'rev-parse', '--show-toplevel']);
   if (snap.status !== 0 || top.status !== 0 || !snap.stdout.trim()) return null;
   return { top: top.stdout.trim(), now: snap.stdout.trim() };
 }
@@ -54,8 +54,8 @@ const HARNESS = /^\.work\/|^\.planning\/(?:ACTIVE_WORKFLOW\.md$|\.state\/)/;
 
 /** The repo top ('' outside git), the project's place in it (`git rev-parse --show-prefix`), and `keep`, which takes
  *  a repo-relative path and refuses the harness's own files and `plan`, the run's plan. */
-function harness(projectDir: string, plan?: string): { top: string; prefix: string; keep: (repoRel: string) => boolean } {
-  const r = spawnSync('git', ['-C', projectDir, 'rev-parse', '--show-toplevel', '--show-prefix'], { encoding: 'utf8' });
+async function harness(projectDir: string, plan?: string): Promise<{ top: string; prefix: string; keep: (repoRel: string) => boolean }> {
+  const r = await spawn(['git', '-C', projectDir, 'rev-parse', '--show-toplevel', '--show-prefix']);
   const [top = '', prefix = ''] = r.status === 0 ? r.stdout.split('\n').map(s => s.trim()) : [];
   let planRel = '';
   if (plan && top) {
@@ -68,21 +68,21 @@ function harness(projectDir: string, plan?: string): { top: string; prefix: stri
 
 // Changed and untracked files of a git working tree, as absolute paths, minus the harness's own files and `plan`.
 // `since` (a tree-ish) scopes it to what changed after that tree, not after HEAD.
-export function changedFiles(projectDir: string, since?: string, plan?: string): string[] {
-  const h = harness(projectDir, plan);
+export async function changedFiles(projectDir: string, since?: string, plan?: string): Promise<string[]> {
+  const h = await harness(projectDir, plan);
   if (since) {
-    const t = nowTree(projectDir);
+    const t = await nowTree(projectDir);
     if (!t) return [];
-    const r = spawnSync('git', ['-C', projectDir, '-c', 'core.quotepath=off', 'diff', '--name-only', '--diff-filter=d', since, t.now], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    const r = await spawn(['git', '-C', projectDir, '-c', 'core.quotepath=off', 'diff', '--name-only', '--diff-filter=d', since, t.now]);
     if (r.error) throw r.error;
     return (r.stdout || '').split('\n').filter(h.keep).map(f => join(projectDir, f));
   }
-  const diffRes = spawnSync('git', ['-C', projectDir, 'diff', '--name-only', 'HEAD'], { encoding: 'utf8' });
+  const diffRes = await spawn(['git', '-C', projectDir, 'diff', '--name-only', 'HEAD']);
   if (diffRes.error) throw diffRes.error;
   const diff = (diffRes.stdout || '').trim().split('\n').filter(h.keep);
 
   // ls-files --others prints paths relative to projectDir; keep() takes them repo-relative
-  const untrackedRes = spawnSync('git', ['-C', projectDir, 'ls-files', '--others', '--exclude-standard'], { encoding: 'utf8' });
+  const untrackedRes = await spawn(['git', '-C', projectDir, 'ls-files', '--others', '--exclude-standard']);
   if (untrackedRes.error) throw untrackedRes.error;
   const untracked = (untrackedRes.stdout || '').trim().split('\n').filter(f => f && h.keep(h.prefix + f));
 
@@ -93,13 +93,13 @@ export function changedFiles(projectDir: string, since?: string, plan?: string):
 // `git diff -U0 HEAD` (or, with `since`, `git diff -U0 <since> <tree of now>`); an untracked file is all of its lines. A pure deletion after line c is the point
 // [c + 0.5, c + 0.5], so it hits only a statement that spans both c and c + 1. The harness's own files and `plan` are
 // left out. Null when git cannot diff.
-export function changedRanges(projectDir: string, since?: string, plan?: string): Record<string, number[][]> | null {
-  const git = (...a: string[]) => spawnSync('git', ['-C', projectDir, '-c', 'core.quotepath=off', ...a], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-  const h = harness(projectDir, plan);
+export async function changedRanges(projectDir: string, since?: string, plan?: string): Promise<Record<string, number[][]> | null> {
+  const git = (...a: string[]) => spawn(['git', '-C', projectDir, '-c', 'core.quotepath=off', ...a]);
+  const h = await harness(projectDir, plan);
   // `since`: the recorded tree against a fresh snapshot of now, so a line already there when the run began is out of scope
-  const now = since ? nowTree(projectDir) : null;
+  const now = since ? await nowTree(projectDir) : null;
   if (since && !now) return null;
-  const diff = since ? git('diff', '--no-color', '--no-ext-diff', '-U0', since, now!.now) : git('diff', '--no-color', '--no-ext-diff', '-U0', 'HEAD');
+  const diff = since ? await git('diff', '--no-color', '--no-ext-diff', '-U0', since, now!.now) : await git('diff', '--no-color', '--no-ext-diff', '-U0', 'HEAD');
   if (!h.top || diff.status !== 0) return null;
   const root = h.top;
   const out: Record<string, number[][]> = {};
@@ -117,7 +117,7 @@ export function changedRanges(projectDir: string, since?: string, plan?: string)
     }
   }
   // under `since` the untracked files are already in the tree diff above
-  const untracked = since ? { stdout: '' } : git('ls-files', '--others', '--exclude-standard', '--full-name');
+  const untracked = since ? { stdout: '' } : await git('ls-files', '--others', '--exclude-standard', '--full-name');
   for (const f of untracked.stdout.split('\n').filter(h.keep)) {
     const abs = resolve(root, f);
     let n = 1;
@@ -129,17 +129,17 @@ export function changedRanges(projectDir: string, since?: string, plan?: string)
 
 // Named files scoped to what a baseline run changed: the intersection of `named` with the files changed
 // since `since`, and only the lines changed since it. Without `since`, the named files whole. Null when git cannot diff.
-export function scopeNamed(named: string[], projectDir: string, since?: string): { files: string[]; changed: Record<string, number[][]> | null } | null {
+export async function scopeNamed(named: string[], projectDir: string, since?: string): Promise<{ files: string[]; changed: Record<string, number[][]> | null } | null> {
   if (!since) return { files: named, changed: null };
-  const changed = changedRanges(projectDir, since);
+  const changed = await changedRanges(projectDir, since);
   if (!changed) return null;
-  const hit = new Set(changedFiles(projectDir, since).map(f => resolve(f)));
+  const hit = new Set((await changedFiles(projectDir, since)).map(f => resolve(f)));
   return { files: named.filter(f => hit.has(resolve(f))), changed };
 }
 
 // Every rule's {state, proposition, criteria, ...} from the rules directory's extractor; throws on failure.
 // `changed` (from changedRanges) scopes the rules that take it to the lines the round added or changed.
-export function collectEvidence(opts: { files: string[]; plan?: string; root?: string; rulesDir?: string; changed?: Record<string, number[][]> | null }): Record<string, any> {
+export async function collectEvidence(opts: { files: string[]; plan?: string; root?: string; rulesDir?: string; changed?: Record<string, number[][]> | null }): Promise<Record<string, any>> {
   const rulesDir = opts.rulesDir || defaultRulesDir;
   const argsList = ['--files', ...opts.files];
   if (opts.plan) {
@@ -156,14 +156,13 @@ export function collectEvidence(opts: { files: string[]; plan?: string; root?: s
     argsList.push('--rules-dir', rulesDir);
   }
 
-  // a large diff yields megabytes of evidence; the default buffer would fail it silently
   let changedDir = '';
   if (opts.changed) {
     changedDir = mkdtempSync(join(tmpdir(), 'rule-check-changed-'));
     writeFileSync(join(changedDir, 'changed.json'), JSON.stringify(opts.changed));
     argsList.push('--changed-lines', join(changedDir, 'changed.json'));
   }
-  const evidenceRes = spawnSync('python3', [evidenceScript, ...argsList], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const evidenceRes = await spawn(['python3', evidenceScript, ...argsList]);
   if (changedDir) rmSync(changedDir, { recursive: true, force: true });
   if (evidenceRes.status !== 0) {
     throw new Error(`evidence.py failed: ${evidenceRes.stderr}`);
@@ -312,12 +311,13 @@ export function statement(proposition: string): string {
 
 // Score every rule in rulesDir, or in each of rulesDirs (a register set on top of the writing set), or
 // only the named ones, on these files; verdicts sorted by p descending.
-export function checkRules(opts: {
+export async function checkRules(opts: {
   files: string[]; plan?: string; root?: string; rulesDir?: string; rulesDirs?: string[]; projectName: string; blockAt: number; only?: string[];
   changed?: Record<string, number[][]> | null; batch?: boolean; maxTimeSeconds?: number;
-}): { verdicts: Verdict[]; unavailable: Unavailable[] } {
+}): Promise<{ verdicts: Verdict[]; unavailable: Unavailable[] }> {
   const dirs = opts.rulesDirs?.length ? opts.rulesDirs : [opts.rulesDir || defaultRulesDir];
-  const evidenceData = Object.assign({}, ...dirs.map(rulesDir => collectEvidence({ ...opts, rulesDir })));
+  const evidenceData: Record<string, any> = {};
+  for (const rulesDir of dirs) Object.assign(evidenceData, await collectEvidence({ ...opts, rulesDir }));
   const verdicts: Verdict[] = [];
   const unavailable: Unavailable[] = [];
   const chosen = Object.entries(evidenceData).filter(([n]) => !opts.only || opts.only.includes(n));
@@ -362,7 +362,7 @@ function emit(result: { verdicts: Verdict[]; unavailable: Unavailable[]; scope?:
   console.log(line);
 }
 
-function main() {
+async function main() {
   let files: string[] = [];
   let projectDir = '';
   let projectOverride = '';
@@ -415,7 +415,7 @@ function main() {
   }
   let dirs: string[];
   try {
-    dirs = workflowRuleDirs(workflow);
+    dirs = await workflowRuleDirs(workflow);
   } catch (e: any) {
     console.error(e.message);
     process.exit(1);
@@ -447,20 +447,20 @@ function main() {
   const namedFiles = files.slice();
   if (since) {
     if (!projectDir) { console.error('rule-check: --since scopes --project-dir; name it'); process.exit(1); }
-    const ok = spawnSync('git', ['-C', projectDir, 'cat-file', '-e', `${since}^{tree}`]);
+    const ok = await spawn(['git', '-C', projectDir, 'cat-file', '-e', `${since}^{tree}`]);
     if (ok.status !== 0) { console.error(`rule-check: --since ${since} is not a tree in ${projectDir}'s repo`); process.exit(1); }
     process.env.WORK_RUN_BASELINE = since;
   }
   if (projectDir && since && namedFiles.length) {
     // --files with a baseline: the lines changed since it WITHIN the named files
-    const s = scopeNamed(namedFiles, projectDir, since);
+    const s = await scopeNamed(namedFiles, projectDir, since);
     if (!s) { console.error("Failed to list files from git:", projectDir); process.exit(1); }
     files = s.files;
     changed = s.changed;
   } else if (projectDir) {
     try {
-      files = files.concat(changedFiles(projectDir, since || undefined, plan || undefined));
-      changed = changedRanges(projectDir, since || undefined, plan || undefined);
+      files = files.concat(await changedFiles(projectDir, since || undefined, plan || undefined));
+      changed = await changedRanges(projectDir, since || undefined, plan || undefined);
     } catch (e) {
       console.error("Failed to list files from git:", e);
       process.exit(1);
@@ -481,15 +481,15 @@ function main() {
   } else if (projectDir) {
     projectName = basename(projectDir);
   } else {
-    const res = spawnSync('git', ['-C', dirname(files[0]), 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+    const res = await spawn(['git', '-C', dirname(files[0]), 'rev-parse', '--show-toplevel']);
     if (res.status === 0 && res.stdout && res.stdout.trim()) {
       projectName = basename(res.stdout.trim());
     }
   }
 
-  let result!: ReturnType<typeof checkRules>;
+  let result!: Awaited<ReturnType<typeof checkRules>>;
   try {
-    result = checkRules({ files, plan: plan || undefined, root: projectDir || undefined, rulesDirs, projectName, blockAt, changed, batch, maxTimeSeconds });
+    result = await checkRules({ files, plan: plan || undefined, root: projectDir || undefined, rulesDirs, projectName, blockAt, changed, batch, maxTimeSeconds });
   } catch (e: any) {
     console.error(e.message);
     process.exit(1);
@@ -507,4 +507,4 @@ function main() {
   }
 }
 
-if (import.meta.main) main();
+if (import.meta.main) await main();

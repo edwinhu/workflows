@@ -420,12 +420,32 @@ const verifierAgentType = args.verifierAgentType || null
 const READ_ONLY_AGENT_TYPE = 'Explore'
 const reviewAgentType = explicit => explicit || READ_ONLY_AGENT_TYPE
 const agentTypeOpt = t => (t ? { agentType: t } : {})
-// Optional refs: absolute paths the agent must Read in full. An absent or empty list contributes
-// NOTHING to the prompt — not a blank line, not a heading.
-const refLines = (refs, intro) =>
-  Array.isArray(refs) && refs.length ? ['', intro, ...refs.map(p => `- ${p}`)] : []
-const IMPL_REFS_INTRO = 'Domain rules governing this task. Read each of these files IN FULL before doing any work:'
-const JUDGE_REFS_INTRO = 'The rules this judgement is made against. Read each of these files IN FULL before judging:'
+// Optional refs: absolute paths of the rules a leg is held to. This file has no fs, so
+// work-dispatch.sh fills args.refDigests ({absPath: digest}) after the gate: a ref with a digest is
+// inlined under its path, one without keeps a read instruction. Either way a file is opened with ONE
+// Read call, because every paged read is a tool call before the first write. An absent or empty list
+// contributes NOTHING to the prompt — not a blank line, not a heading.
+const refDigests = isPlainObject(args.refDigests) ? args.refDigests : {}
+const digestOf = p => (typeof refDigests[p] === 'string' && refDigests[p].trim() ? refDigests[p].trim() : null)
+const ONE_READ = 'with ONE Read call (allow_large: true)'
+const refLines = (refs, { intro, subject, before }) => {
+  if (!Array.isArray(refs) || !refs.length) return []
+  const inlined = refs.filter(digestOf)
+  const unread = refs.filter(p => !digestOf(p))
+  return [
+    '',
+    intro,
+    ...(inlined.length
+      ? [`The extracts below are the binding text of these files. Open a file only when ${subject} turns on a detail its extract omits, and then ${ONE_READ}.`,
+          ...inlined.flatMap(p => ['', `--- ${p} ---`, digestOf(p)])]
+      : []),
+    ...(unread.length
+      ? [...(inlined.length ? [''] : []), `Read each of these files ${ONE_READ} before ${before}:`, ...unread.map(p => `- ${p}`)]
+      : []),
+  ]
+}
+const IMPL_REFS = { intro: 'Domain rules governing this task.', subject: 'the task', before: 'doing any work' }
+const JUDGE_REFS = { intro: 'The rules this judgement is made against.', subject: 'the judgement', before: 'judging' }
 // Per-leg model, highest first: (1) an explicit model in args, a non-empty string; (2)
 // args.routing.kindModels — the implementer takes its task's kind (default judgement), the verifier
 // and every probe take script, the lens takes review; (3) the defaults below. null or a missing key
@@ -955,7 +975,7 @@ const lensSpec = digest => {
     '',
     'You are the SINGLE READ-ONLY REVIEW LENS for this run. Nothing else reviews this deliverable, so a dimension you skip is a dimension nobody judged.',
     lens.prompt,
-    ...refLines(lens.refs, JUDGE_REFS_INTRO),
+    ...refLines(lens.refs, JUDGE_REFS),
     ...digestLines(digest),
     '',
     lens.sandbox
@@ -1060,7 +1080,7 @@ for (const wave of staged ? [] : IMPLEMENT_WAVES) {
       `Work: ${t.work}`,
       `Writable paths (hard boundary — touch nothing outside them): ${(t.writablePaths || []).join(', ') || 'as specified in the plan for this task'}`,
       `Acceptance: ${t.acceptance}`,
-      ...refLines(t.refs, IMPL_REFS_INTRO),
+      ...refLines(t.refs, IMPL_REFS),
       // M3: what last round's review said this task must fix. Before this the carried findings
       // reached only the review legs, so the one agent that could act on them was the one agent never
       // shown them. Absent taskFixes contributes nothing — not a blank line, not a heading.
@@ -1186,7 +1206,7 @@ const scoredLeg = async () => {
         '',
         `You are a COUNTING PROBE for scored check "${check.key}", item: ${item}. You are not a reviewer and you fix nothing.`,
         check.prompt,
-        ...refLines(check.refs, JUDGE_REFS_INTRO),
+        ...refLines(check.refs, JUDGE_REFS),
         '',
         'Rules:',
         '- Report RAW COUNTS ONLY. You are not scoring anything and you have not been shown the weights, the base or the arithmetic — those live in the gate. A number you estimate rather than count is not a measurement.',
