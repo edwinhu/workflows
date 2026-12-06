@@ -23,6 +23,8 @@ set -uo pipefail
 [[ $# -eq 4 ]] || { echo "usage: work-round.sh ARGS RESULT CWD HOST" >&2; exit 2; }
 ARGS=$(realpath -m -- "$1"); RESULT=$(realpath -m -- "$2"); CWD=$3; HOST=$4
 RUN=$(dirname "$RESULT")
+# farm.sh stamps every outcomes row it writes (the agents host, the lens) with this as runId.
+WORK_RUN_ID=$(basename -- "$RUN"); export WORK_RUN_ID
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SKILL=$(cd "$HERE/.." && pwd)
 FARM=${WORK_FARM:-$SKILL/../farm-out/scripts/farm.sh}

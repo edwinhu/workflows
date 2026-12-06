@@ -394,7 +394,8 @@ claim() {
 # a fabrication smell, the same signal the old SDK runner read off its stream.
 #
 # provider picks the wrapper for THIS row (rows of one --tasks run may differ). meta is the row's
-# outcome record minus what only the run can say; empty means record nothing (--workflow).
+# outcome record minus what only the run can say: each --tasks row's, or the --workflow host's; an
+# empty one records nothing. WORK_RUN_ID, when set, stamps the row line as runId.
 #
 # schema, when set, is a compact JSON Schema object: the child gets it as --json-schema, the CLI
 # validates the StructuredOutput call against it, and the validated value (the result event's
@@ -557,6 +558,12 @@ This run is stopped after $cap model requests or $wcap weighted tokens, whicheve
   fi
   local wd_usage=$(printf '%s' "$wd_out" | jq -c '.usage // {}' 2>/dev/null)
   [ -n "$wd_usage" ] || wd_usage='{}'
+  # Row-only telemetry: null when the watchdog did not report it (result is null for a child with no
+  # result event, e.g. one killed at a cap).
+  local wd_tools=$(printf '%s' "$wd_out" | jq -c '.tools | if type == "object" then . else null end' 2>/dev/null)
+  [ -n "$wd_tools" ] || wd_tools='null'
+  local wd_result=$(printf '%s' "$wd_out" | jq -c '.result | if type == "object" then . else null end' 2>/dev/null)
+  [ -n "$wd_result" ] || wd_result='null'
   
   # Flag only pattern occurrences added during this row (including worktrees created this row).
   # An `advisory:` line (.md or shell string/heredoc text) is shown in the row; any other output fails it.
@@ -863,12 +870,18 @@ PY
     local line
     if ! line=$(printf '%s' "$result" | jq -c --argjson m "$meta" --arg ts "$(now_iso)" --arg cwd "$CWD_ABS" \
         --argjson turns "$wd_turns" --arg effort "$effort" \
+        --argjson tools "$wd_tools" --argjson wdr "$wd_result" --arg runId "${WORK_RUN_ID:-}" \
         '. as $r | {type: "row", rowId: $m.rowId, ts: $ts, cwd: $cwd, label: $m.label, kind: $m.kind,
                     route: $m.route, promptSha256: $m.promptSha256, promptLength: $m.promptLength,
                     exit: $r.exit, ok: $r.ok, missing: $r.missing, orphaned: $r.orphaned, toolCalls: $r.toolCalls, models: $r.models,
                     capped: $r.capped, turns: $turns, tokensW: $r.tokensW,
-                    effort: (if ($effort|length) > 0 then $effort else null end)}
-                   + (if $r.failure then {failure: $r.failure} else {} end)') \
+                    effort: (if ($effort|length) > 0 then $effort else null end),
+                    usage: $r.usage, tools: $tools,
+                    numTurns: $wdr.numTurns, durationMs: $wdr.durationMs, durationApiMs: $wdr.durationApiMs,
+                    subtype: $wdr.subtype, terminalReason: $wdr.terminalReason,
+                    permissionDenials: $wdr.permissionDenials, modelTokens: $wdr.modelTokens}
+                   + (if $r.failure then {failure: $r.failure} else {} end)
+                   + (if ($runId|length) > 0 then {runId: $runId} else {} end)') \
        || ! append_outcome "$line"; then
       printf 'farm: could not record the outcome of row %s in %s\n' "$(printf '%s' "$meta" | jq -r '.rowId')" "$OUTCOMES" >&2
     # An undelivered artifact or a child that never finished is wrong by observation, not judgement,
@@ -892,15 +905,30 @@ PY
   printf '%s\n' "$result"
 }
 
+# A row's rowId is "$RUN_STAMP-$$-$RUN_RAND-<index>": filesystem-safe and unique per run and row.
+RUN_STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+RUN_RAND=$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n'); RUN_RAND=${RUN_RAND:-$RANDOM}
+# CDPATH empty: a relative --cwd matched through CDPATH makes cd print it, doubling the value.
+CWD_ABS=$(CDPATH='' cd -- "$CWD" && pwd) || CWD_ABS=$CWD
+
+# stdin: a JSON list of rows; stdout: "<promptSha256> <promptLength>" per row, over the RAW prompt.
+# Length counts UTF-16 units, as route.ts's Jev state does, so one row's two records agree.
+prompt_hashes() {
+  python3 -c '
+import hashlib, json, sys
+for r in json.loads(sys.stdin.buffer.read().decode("utf-8")):
+    p = r.get("prompt") if isinstance(r, dict) else None
+    if not isinstance(p, str):
+        p = "" if p is None else json.dumps(p, separators=(",", ":"))
+    print(hashlib.sha256(p.encode("utf-8", "surrogatepass")).hexdigest(),
+          len(p.encode("utf-16-le", "surrogatepass")) // 2)'
+}
+
 if [ -n "$TASKS" ]; then
   n=$(tasks_to jq 'length')
   # Three passes: validate every row, route every row, THEN run any. A refusal in row 9 must not
   # arrive after rows 0-8 are already spending, and a refused row never falls through to a default.
   declare -a ROW_W=() ROW_L=() ROW_P=() ROW_A=() ROW_M=() ROW_B=() ROW_S=() ROW_X=() ROW_E=() ROW_PROV=() ROW_META=() ROW_ID=()
-  RUN_STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-  RUN_RAND=$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n'); RUN_RAND=${RUN_RAND:-$RANDOM}
-  # CDPATH empty: a relative --cwd matched through CDPATH makes cd print it, doubling the value.
-  CWD_ABS=$(CDPATH='' cd -- "$CWD" && pwd) || CWD_ABS=$CWD
   lint_refused=0 lint_msgs=''
   for i in $(seq 0 $((n - 1))); do
     p=$(tasks_to jq -r ".[$i].prompt")
@@ -980,22 +1008,12 @@ if [ -n "$TASKS" ]; then
       *) refuse "task $i: \"effort\" must be one of low, medium, high, xhigh, max" ;;
     esac
     ROW_L[i]=$l ROW_P[i]=$p ROW_A[i]=$a ROW_M[i]=$m ROW_B[i]=$b ROW_S[i]=$sch ROW_X[i]=$x ROW_E[i]=$ef ROW_W[i]=$ROW_WF
-    # Filesystem-safe and unique: run start, our pid, a random word, the row index.
     ROW_ID[i]="${RUN_STAMP}-$$-${RUN_RAND}-${i}"
   done
   [ "$lint_refused" -eq 0 ] || { printf '%s' "$lint_msgs" >&2; refuse "farm: $lint_refused of $n row(s) refused by the brief style lint; no row was run"; }
 
-  # promptSha256/promptLength cover the RAW row prompt, parsed from the list rather than taken from $p
-  # (command substitution strips trailing newlines). Length counts UTF-16 units, as route.ts's
-  # Jev state does, so one row's two records agree.
-  mapfile -t ROW_HASH < <(tasks_to python3 -c '
-import hashlib, json, sys
-for r in json.loads(sys.stdin.buffer.read().decode("utf-8")):
-    p = r.get("prompt") if isinstance(r, dict) else None
-    if not isinstance(p, str):
-        p = "" if p is None else json.dumps(p, separators=(",", ":"))
-    print(hashlib.sha256(p.encode("utf-8", "surrogatepass")).hexdigest(),
-          len(p.encode("utf-16-le", "surrogatepass")) // 2)')
+  # Hashed from the list rather than from $p: command substitution strips trailing newlines.
+  mapfile -t ROW_HASH < <(tasks_to prompt_hashes)
   [ "${#ROW_HASH[@]}" -eq "$n" ] || refuse "--tasks $TASKS: could not hash the row prompts"
 
   rdir=$(mktemp -d -t farm-route.XXXXXX)
@@ -1135,6 +1153,11 @@ else
   # that caller creates the cron itself at launch (farm-out/SKILL.md).
   # No watcher in this session (no fresh beacon): a cron is then the only wake. --no-cron stays the
   # caller's call -- work-round.sh passes it because work-dispatch.sh owns that run's one cron.
+  # The run's own directory names it (the cron's prompt, the outcomes row's label) -- for a work
+  # dispatch that is the run id, which is what the session needs to find its way back. The script
+  # name is the fallback when --out sits loose.
+  run_label=$(basename -- "$(dirname -- "$OUT")")
+  case "$run_label" in ''|.|/) run_label=$(basename -- "$WORKFLOW" .js) ;; esac
   watcher=0
   bash "${BASH_SOURCE[0]%/*}/../../work/scripts/farm-alive.sh" --watcher || watcher=$?
   if [ "$watcher" = 1 ] && [ "$CALLER_IS_CHILD" != 1 ]; then
@@ -1151,10 +1174,6 @@ else
     else
       cron_expr="7 */$(( cron_minutes / 60 )) * * *"
     fi
-    # The run's own directory names it -- for a work dispatch that is the run id, which is what the
-    # session needs to find its way back. The script name is the fallback when --out sits loose.
-    cron_label=$(basename -- "$(dirname -- "$OUT")")
-    case "$cron_label" in ''|.|/) cron_label=$(basename -- "$WORKFLOW" .js) ;; esac
     # A NUDGE, not the goal: everything else is already in the run dir and the args.
     cat <<CRONMSG
 
@@ -1168,7 +1187,7 @@ Call it now, before your next action, with exactly:
   cron:      $cron_expr
   recurring: true
   durable:   false
-  prompt:    and? (farm $cron_label)
+  prompt:    and? (farm $run_label)
 
 Then say which job id it returned. If CronCreate is unavailable, say so
 in one line rather than proceeding as though the poll were armed.
@@ -1195,14 +1214,25 @@ CRONMSG
     } > "$wf_wrapper"
     wf_script=$wf_wrapper
   fi
-  out=$(run_one workflow "Call the Workflow tool with scriptPath $wf_script and no args. Do not write your own script and do not pass any args.
+  wf_prompt="Call the Workflow tool with scriptPath $wf_script and no args. Do not write your own script and do not pass any args.
 
 CRITICAL — Workflow returns IMMEDIATELY with a task id and then keeps running in the background. If you end your turn at that point the session exits and the entire run is destroyed. You MUST NOT end your turn until the workflow has actually returned. It may take 20-60 minutes.
 After calling Workflow, take the Task ID (<ID>) from its result and wait in the FOREGROUND with this single Bash call (timeout 590000, run_in_background false):
   end=\$((SECONDS+540)); until f=\$(echo \"\${TMPDIR:-/tmp}\"/claude-\"\$(id -u)\"/*/*/tasks/<ID>.output); [ -s \"\$f\" ] || [ \"\$SECONDS\" -ge \"\$end\" ]; do sleep 20; done; [ -s \"\$f\" ] && echo \"DONE \$f\" || echo \"RUNNING\"
 Repeat that exact foreground Bash call until it prints DONE (or a <task-notification> arrives). Start no background jobs, do not use Monitor or bare sleep, and never use pkill/pgrep. Never emit a final text message while the workflow is still running.
 
-When it finishes, do not write any file and do not summarize or transcribe the workflow output — the runner extracts it directly. Do not retry with invented arguments. End your turn with one line." "" "" "$BUDGET" "${FARM_MAX_TURNS:-250}" "$PROVIDER" "" "" "" "" "${EXPECT[@]:-}")
+When it finishes, do not write any file and do not summarize or transcribe the workflow output — the runner extracts it directly. Do not retry with invented arguments. End your turn with one line."
+  # The host is one row, recorded like a --tasks row: kind "workflow", the flag's provider.
+  wf_meta=""
+  if read -r wf_sha wf_len < <(jq -n --arg p "$wf_prompt" '[{prompt: $p}]' | prompt_hashes); then
+    wf_meta=$(jq -cn --arg rowId "${RUN_STAMP}-$$-${RUN_RAND}-0" --arg label "$run_label" --arg provider "$PROVIDER" \
+      --arg sha "$wf_sha" --argjson len "$wf_len" \
+      '{rowId: $rowId, label: $label, kind: "workflow",
+        route: {source: "flag", provider: $provider, model: null, candidate: null},
+        promptSha256: $sha, promptLength: $len}') || wf_meta=""
+  fi
+  [ -n "$wf_meta" ] || printf 'farm: could not hash the workflow host prompt; its outcome is not recorded\n' >&2
+  out=$(run_one workflow "$wf_prompt" "" "" "$BUDGET" "${FARM_MAX_TURNS:-250}" "$PROVIDER" "$wf_meta" "" "" "" "${EXPECT[@]:-}")
   [ -z "$wf_wrapper" ] || rm -f -- "$wf_wrapper"
   # Non-empty is not structured: a child that wrote its summary would pass the artifact
   # check and hand prose to the caller as the workflow's return value.

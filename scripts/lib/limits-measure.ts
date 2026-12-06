@@ -10,8 +10,13 @@
  * A row counts when its `ts` is at or after --since. A rowId's LAST row line and LAST verdict win.
  * Farm rows are `type:"row"` lines without `source:"work"`; only those carrying a numeric `turns`
  * are measured, older ones are counted as legacyRows. Percentiles are nearest-rank.
+ * `kind:"workflow"` rows are work-run hosts: their turns count the host's polling, not agent work,
+ * so they are only counted (workflowRows) and rolled into `runs`, never into the per-row statistics.
+ * cacheHitRate and apiShare are ratios of sums (cache reads over all input classes; API time over
+ * wall time), so a long row weighs more than a short one.
  * Work runs come from `source:"work"` rows, rowId `work:<runId>:r<round>:<taskId>`; a run's round
- * count is its highest round. Text output is the markdown body of the weekly audit's section.
+ * count is its highest round. `runs` joins those to the farm rows stamped with the same `runId`.
+ * Text output is the markdown body of the weekly audit's section.
  *
  * Exit 0; 2 on a bad argument or a missing outcomes file (stderr says which).
  */
@@ -38,22 +43,60 @@ export interface RouteGroup {
   tokensWPerCorrect: number | null
 }
 
+export interface RunGroup {
+  runId: string
+  rounds: number | null
+  rows: number
+  tokensW: number
+  cacheHitRate: number | null
+  apiShare: number | null
+}
+
 export interface LimitsReport {
   since: string
   farm: {
     rows: number
     legacyRows: number
+    workflowRows: number
     turns: Stats
     tokensW: Stats
     capped: { requests: number; tokens: number }
     cappedShare: number | null
+    cacheHitRate: number | null
+    apiShare: number | null
+    subtypes: Record<string, number>
   }
   byRoute: RouteGroup[]
   work: { runs: number; maxRounds: number; atMaxRounds: number; rounds: Stats }
+  runs: RunGroup[]
 }
 
 const isObj = (v: unknown): v is Record<string, any> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const num = (v: unknown): number => (isNum(v) ? v : 0)
+
+interface Ratios {
+  cacheRead: number
+  inputAll: number
+  apiMs: number
+  wallMs: number
+}
+
+const newRatios = (): Ratios => ({ cacheRead: 0, inputAll: 0, apiMs: 0, wallMs: 0 })
+
+function addRatios(t: Ratios, r: Record<string, any>): void {
+  if (isObj(r.usage)) {
+    const u = r.usage
+    t.cacheRead += num(u.cache_read_input_tokens)
+    t.inputAll += num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.cache_read_input_tokens)
+  }
+  if (isNum(r.durationMs) && isNum(r.durationApiMs) && r.durationMs > 0) {
+    t.apiMs += r.durationApiMs
+    t.wallMs += r.durationMs
+  }
+}
+
+const ratiosOf = (t: Ratios) => ({ cacheHitRate: t.inputAll ? t.cacheRead / t.inputAll : null, apiShare: t.wallMs ? t.apiMs / t.wallMs : null })
 
 function nearestRank(sorted: number[], p: number): number | null {
   if (!sorted.length) return null
@@ -95,8 +138,12 @@ export function measure(text: string, since: string, maxRounds = 6): LimitsRepor
   const tokens: number[] = []
   const capped = { requests: 0, tokens: 0 }
   let legacyRows = 0
+  let workflowRows = 0
+  const farmRatios = newRatios()
+  const subtypeCounts = new Map<string, number>()
   const groups = new Map<string, RouteGroup & { tokenSum: number; tokenRows: number; correct: number }>()
   const runRounds = new Map<string, number>()
+  const runFarm = new Map<string, { rows: number; tokensW: number; ratios: Ratios }>()
 
   for (const [id, r] of rows) {
     const ts = typeof r.ts === 'string' ? Date.parse(r.ts) : NaN
@@ -104,6 +151,17 @@ export function measure(text: string, since: string, maxRounds = 6): LimitsRepor
     if (r.source === 'work') {
       const m = /^work:(.+):r(\d+):(.+)$/.exec(id)
       if (m) runRounds.set(m[1], Math.max(runRounds.get(m[1]) ?? 0, Number(m[2])))
+      continue
+    }
+    if (typeof r.runId === 'string' && r.runId) {
+      let run = runFarm.get(r.runId)
+      if (!run) runFarm.set(r.runId, (run = { rows: 0, tokensW: 0, ratios: newRatios() }))
+      run.rows++
+      run.tokensW += num(r.tokensW)
+      addRatios(run.ratios, r)
+    }
+    if (r.kind === 'workflow') {
+      workflowRows++
       continue
     }
     if (!isNum(r.turns)) {
@@ -114,6 +172,9 @@ export function measure(text: string, since: string, maxRounds = 6): LimitsRepor
     if (isNum(r.tokensW)) tokens.push(r.tokensW)
     if (r.capped === 'requests') capped.requests++
     else if (r.capped === 'tokens') capped.tokens++
+    addRatios(farmRatios, r)
+    const subtype = typeof r.subtype === 'string' ? r.subtype : '(none)'
+    subtypeCounts.set(subtype, (subtypeCounts.get(subtype) ?? 0) + 1)
 
     const kind = typeof r.kind === 'string' && r.kind ? r.kind : '(none)'
     const model = modelOf(r)
@@ -144,33 +205,49 @@ export function measure(text: string, since: string, maxRounds = 6): LimitsRepor
     .sort((a, b) => (a.kind !== b.kind ? (a.kind < b.kind ? -1 : 1) : a.model !== b.model ? (a.model < b.model ? -1 : 1) : a.effort < b.effort ? -1 : a.effort > b.effort ? 1 : 0))
 
   const rounds = [...runRounds.values()]
+  const runs = [...new Set([...runRounds.keys(), ...runFarm.keys()])]
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    .map((runId): RunGroup => {
+      const farm = runFarm.get(runId)
+      return { runId, rounds: runRounds.get(runId) ?? null, rows: farm?.rows ?? 0, tokensW: farm?.tokensW ?? 0, ...ratiosOf(farm?.ratios ?? newRatios()) }
+    })
+  const subtypes = Object.fromEntries([...subtypeCounts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)))
   return {
     since,
     farm: {
       rows: turns.length,
       legacyRows,
+      workflowRows,
       turns: stats(turns),
       tokensW: stats(tokens),
       capped,
       cappedShare: turns.length ? (capped.requests + capped.tokens) / turns.length : null,
+      ...ratiosOf(farmRatios),
+      subtypes,
     },
     byRoute,
     work: { runs: rounds.length, maxRounds, atMaxRounds: rounds.filter(n => n >= maxRounds).length, rounds: stats(rounds) },
+    runs,
   }
 }
 
 const fmt = (v: number | null, digits = 0) => (v === null ? '-' : digits ? v.toFixed(digits) : Math.round(v).toLocaleString('en-US'))
 const pct = (k: number, n: number) => (n ? `${k}/${n} (${((100 * k) / n).toFixed(1)}%)` : `${k}/0`)
 const line = (s: Stats) => `n=${s.n} p50=${fmt(s.p50)} p90=${fmt(s.p90)} p99=${fmt(s.p99)} max=${fmt(s.max)}`
+const share = (v: number | null) => (v === null ? '-' : `${(100 * v).toFixed(1)}%`)
 
 export function renderMarkdown(r: LimitsReport, file: string): string {
   const f = r.farm
+  const subtypes = Object.entries(f.subtypes).map(([k, n]) => `${k} ${n}`).join(', ') || '-'
   const out = [
     `Since ${r.since}, from \`${file}\`. Measured only; no limit changes until docs/DESIGN-routing.md's rule says so.`,
     '',
     `- requests per row (FARM_MAX_TURNS=250): ${line(f.turns)}`,
     `- tokensW per row (cap 4,000,000 W): ${line(f.tokensW)}`,
     `- capped shares: requests ${pct(f.capped.requests, f.rows)}, tokens ${pct(f.capped.tokens, f.rows)}`,
+    `- cache hit rate: ${share(f.cacheHitRate)}`,
+    `- API time share: ${share(f.apiShare)}`,
+    `- result subtypes: ${subtypes}`,
     `- rows without \`turns\` (legacy, not measured): ${f.legacyRows}`,
     `- rounds per work run (maxRounds=${r.work.maxRounds}): runs=${r.work.runs} p50=${fmt(r.work.rounds.p50)} p90=${fmt(r.work.rounds.p90)} max=${fmt(r.work.rounds.max)}, at maxRounds ${pct(r.work.atMaxRounds, r.work.runs)}`,
     '',
@@ -181,6 +258,14 @@ export function renderMarkdown(r: LimitsReport, file: string): string {
     out.push('| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |')
     for (const g of r.byRoute)
       out.push(`| ${g.kind} | \`${g.model}\` | ${g.effort} | ${g.rows} | ${g.labelled} | ${g.wrong} | ${fmt(g.wrongRate, 2)} | ${fmt(g.meanTokensW)} | ${fmt(g.tokensWPerCorrect)} |`)
+  }
+  out.push('')
+  if (!r.runs.length) out.push('_No work runs with a runId._')
+  else {
+    out.push('| run | rounds | rows | tokensW | cache hit | API share |')
+    out.push('| --- | ---: | ---: | ---: | ---: | ---: |')
+    for (const run of r.runs)
+      out.push(`| \`${run.runId}\` | ${fmt(run.rounds)} | ${run.rows} | ${fmt(run.tokensW)} | ${share(run.cacheHitRate)} | ${share(run.apiShare)} |`)
   }
   return `${out.join('\n')}\n`
 }
