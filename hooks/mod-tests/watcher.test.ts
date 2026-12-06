@@ -61,11 +61,11 @@ function liveWorkTree(): Tree {
 
 type Seen = { submits: string[]; statuses: (string | undefined)[]; commands: string[]; timers: number; runs: string[][] }
 
-function world(on: any, tree: Tree, opts: { alive?: number[]; store?: Map<string, unknown>; mtimes?: Record<string, number> } = {}) {
+function world(on: any, tree: Tree, opts: { alive?: number[]; store?: Map<string, unknown>; mtimes?: Record<string, number>; env?: Record<string, string>; inner?: object; hc?: (id: string) => object } = {}) {
   const seen: Seen = { submits: [], statuses: [], commands: [], timers: 0, runs: [] }
   const store = opts.store ?? new Map<string, unknown>()
   const clock = mock.clock(on, { now: NOW })
-  mock.env(on, { TMPDIR: ROOT })
+  mock.env(on, { TMPDIR: ROOT, ...opts.env })
   on('session.start', () => ({ cwd: '/w' }))
   on('session.id', () => ({ value: SID }))
   on('command.register', ($: any, e: any) => { seen.commands.push(e.name); return { value: undefined } })
@@ -76,7 +76,7 @@ function world(on: any, tree: Tree, opts: { alive?: number[]; store?: Map<string
   on('store.delete', ($: any, e: any) => { store.delete(e.key); return { value: undefined } })
   on('store.keys', () => ({ value: [...store.keys()] }))
   // the engine's own AbovePrompt: nothing of its own, so a plugin's band is the whole band
-  on('ui.render', () => ({ type: 'engine', ref: 0 }))
+  on('ui.render', () => opts.inner ?? { type: 'engine', ref: 0 })
   on('fs.list', ($: any, e: any) => {
     const prefix = e.path.replace(/\/+$/, '') + '/'
     const names = Object.keys(tree).filter(p => p.startsWith(prefix)).map(p => p.slice(prefix.length))
@@ -90,6 +90,7 @@ function world(on: any, tree: Tree, opts: { alive?: number[]; store?: Map<string
     (e.path in tree ? { value: { kind: 'file', size: tree[e.path]!.length, mtimeMs: opts.mtimes?.[e.path] ?? NOW, isLink: false } } : { deny: `ENOENT ${e.path}` }))
   on('process.run', ($: any, e: any) => {
     seen.runs.push(e.argv)
+    if (e.argv[0] === 'hc') return { value: { exitCode: 0, stdout: JSON.stringify(opts.hc!(e.argv[2])), stderr: '' } }
     const asked = String(e.argv.at(-1)).split(',').map(Number)
     const live = asked.filter(p => (opts.alive ?? []).includes(p))
     return { value: { exitCode: live.length ? 0 : 1, stdout: live.map(p => `  ${p}\n`).join(''), stderr: '' } }
@@ -716,3 +717,67 @@ test('attended=1 farm runs (DONE and GONE) submit nothing, while an unattended D
 })
 
 
+
+// ---- the driving band: afk and hold state above the prompt (hooks/watch/band.ts)
+
+const HOLD = `${ROOT}/work-hold-${SID}.json`
+const holdJson = (over: object = {}) => JSON.stringify({
+  check: 'true', goal: 'ship the watcher band', startedAt: T0, lastEvaluatedAt: T0 + 40 * 60, ceilingMinutes: 600, maxRounds: 9, rounds: 0, ...over,
+})
+
+test('the driving band adds nothing with no hold and no afk', async ($, on) => {
+  const { clock } = world(on, creditsTree())
+  await start($)
+  await clock.settle()
+  const ui = await $.ui.mount(band())
+  expect(await ui.find({ type: 'Text', text: /hold:|AFK/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^Jev / }))?.text).toBe('Jev $19.77 · $3.40/day · ~6 days')
+  await ui.unmount()
+})
+
+test('the driving band shows an active hold, its objective and when it was checked', async ($, on) => {
+  const { clock } = world(on, { [HOLD]: holdJson() })
+  await start($)
+  await clock.settle()
+  const ui = await $.ui.mount(band())
+  const t = await ui.find({ type: 'Text', text: /^hold: / })
+  expect(t?.text).toBe('hold: ship the watcher band · checked 3m ago')
+  expect(JSON.stringify(t)).not.toContain('yellow')
+  await ui.unmount()
+})
+
+test('the driving band turns yellow once the hold has gone unevaluated', async ($, on) => {
+  const { clock } = world(on, { [HOLD]: holdJson({ lastEvaluatedAt: T0 + 10 * 60 }) })
+  await start($)
+  await clock.settle()
+  const ui = await $.ui.mount(band())
+  const s = await ui.find({ type: 'Text', text: /^hold: / })
+  expect(s?.text).toBe('hold: ship the watcher band · checked 33m ago')
+  expect(JSON.stringify(s)).toContain('yellow')
+  await ui.unmount()
+})
+
+test('the driving band names the driving terminal when afk', async ($, on) => {
+  const until = new Date(NOW + 3_600_000)
+  const p = (n: number) => String(n).padStart(2, '0')
+  const stamp = `${until.getFullYear()}-${p(until.getMonth() + 1)}-${p(until.getDate())}T${p(until.getHours())}:${p(until.getMinutes())}`
+  const { clock } = world(on, {}, {
+    env: { HC_TERMINAL_ID: 't9' },
+    hc: id => (id === 't9' ? { parent: 't4k', labels: {} } : { labels: { 'afk-until': stamp } }),
+  })
+  await start($)
+  await clock.settle()
+  const ui = await $.ui.mount(band())
+  expect((await ui.find({ type: 'Text', text: /^AFK until / }))?.text).toBe(`AFK until ${stamp.slice(11)} (label on t4k)`)
+  await ui.unmount()
+})
+
+test('the driving band stacks on an inner AbovePrompt band', async ($, on) => {
+  const { clock } = world(on, { ...creditsTree(), [HOLD]: holdJson() })
+  await start($)
+  await clock.settle()
+  const ui = await $.ui.mount(band())
+  expect(await ui.find({ type: 'Text', text: /^hold: / })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^Jev / }))?.text).toBe('Jev $19.77 · $3.40/day · ~6 days')
+  await ui.unmount()
+})

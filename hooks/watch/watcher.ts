@@ -23,6 +23,7 @@ import {
 } from './runs.ts'
 import { buildViews, psArgv, psPids, type Caches, type SnapshotIO } from './snapshot.ts'
 import { setForecastCache } from '../jev/forecast-mod.ts'
+import { objectiveOf, registerDrivingBand, setDriving, type Driving } from './band.ts'
 
 // The Jev forecast band's sampling tick (hooks/jev/forecast-mod.ts): ten minutes, and the script's
 // own hourly gate decides whether that reaches the network.
@@ -113,12 +114,69 @@ async function prune($: EngineInterface, nowMs: number) {
   }
 }
 
+const HC_ID = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/
+const FILE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+const UNTIL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/
+const MAX_WALK = 8
+
+/** The terminal whose live afk-until label drives this session (hooks/afk-answer.ts armedTerminal, through hc). */
+async function driverOf($: EngineInterface, nowMs: number): Promise<{ stamp: string; terminal: string } | null> {
+  const seen = new Set<string>()
+  let id: unknown = await $.env.get('HC_TERMINAL_ID')
+  while (typeof id === 'string' && HC_ID.test(id) && !seen.has(id) && seen.size < MAX_WALK) {
+    seen.add(id)
+    const r = await $.process.run(['hc', 'get', id, '--json'], { timeoutMs: 5000 })
+    if (r.exitCode !== 0) return null
+    const rec = JSON.parse(r.stdout) as { labels?: Record<string, unknown>; parent?: unknown }
+    const until = rec.labels?.['afk-until']
+    if (typeof until === 'string' && UNTIL.test(until)) {
+      const [y, mo, d, h, mi] = until.split(/[-T:]/).map(Number)
+      if (new Date(y!, mo! - 1, d!, h!, mi!).getTime() > nowMs && FILE_ID.test(id)) return { stamp: until, terminal: id }
+    }
+    id = rec.parent
+  }
+  return null
+}
+
+/** The driving band's facts for this tick: the afk driver, and the session's hold. */
+async function drivingFacts($: EngineInterface, nowMs: number): Promise<Driving | null> {
+  const out: Driving = {}
+  try {
+    const drv = await driverOf($, nowMs)
+    if (drv) {
+      const log = await readText($, `${await tmpRoot($)}/afk-drive-${drv.terminal}.ndjson`)
+      out.afk = { ...drv, answered: log ? log.split('\n').filter(l => l.trim() !== '').length : undefined }
+    }
+  } catch { /* not under hc, or hc failed: no afk part */ }
+  const sid = await $.session.id()
+  if (sid) {
+    for (const root of [...new Set([await tmpRoot($), '/tmp'])]) {
+      const raw = await readText($, `${root}/work-hold-${sid}.json`)
+      if (raw === undefined) continue
+      try {
+        if (!holdLive(raw, nowMs)) break
+        const s = JSON.parse(raw) as { goal?: string; check?: string; run?: string; startedAt: number; lastEvaluatedAt?: number }
+        let round: number | undefined
+        if (s.run) {
+          const n = (JSON.parse((await readText($, `${s.run}/args.json`)) ?? '{}') as { rounds?: unknown }).rounds
+          if (typeof n === 'number' && Number.isFinite(n)) round = n
+        }
+        out.hold = { objective: objectiveOf(s), checkedAtSec: s.lastEvaluatedAt ?? s.startedAt, round }
+      } catch { /* unreadable hold: no hold part */ }
+      break
+    }
+  }
+  return out.afk || out.hold ? out : null
+}
+
 async function tick($: EngineInterface) {
   if (ticking) return
   ticking = true
   try {
     const { views, nowMs } = await snapshot($)
     await wake($, views, nowMs)
+    setDriving(await drivingFacts($, nowMs))
+    try { $.ui.invalidate('ui.render') } catch { /* headless */ }
     // Last, so a tick that throws leaves the beacon to go stale. write() creates the directory, so
     // the beacon is there before this session's first run files itself.
     const sid = await $.session.id()
@@ -140,6 +198,7 @@ async function forecastTick($: EngineInterface): Promise<void> {
 }
 
 export function registerWatcher(on: On) {
+  registerDrivingBand(on)
   on('session.start', async ($, e, next) => {
     if (!e.isInteractive || (await $.env.get('FARM_OUT_CHILD')) === '1') return next(e)
     // The promise is returned so a test clock can settle on it; the engine does not wait on it.
