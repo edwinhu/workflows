@@ -3,7 +3,7 @@
  * PreToolUse on AskUserQuestion|ExitPlanMode, and PermissionRequest: the afk driver, child side.
  *
  * A session is driven when its hc terminal, or an ancestor up to MAX_WALK terminals up, carries an
- * `afk-until` label later than now. Driven, it answers from hooks/lib/afk-policy.ts: a pickable
+ * "afk-until" label later than now. Driven, it answers from hooks/lib/afk-policy.ts: a pickable
  * question or an approvable plan is allowed with driver attribution, everything else is denied as
  * queued, and a permission prompt is always denied as queued. Each decision is one line in
  * ${TMPDIR:-/tmp}/afk-drive-<armed terminal>.ndjson for `afk-drive report`.
@@ -30,7 +30,7 @@ const NOTE_MAX = 2_000
 type Payload = { hook_event_name?: unknown; tool_name?: unknown; tool_input?: unknown; cwd?: unknown }
 type Decision = { kind: 'question' | 'plan' | 'permission'; verdict: 'picked' | 'queued'; label?: string; cause?: string; question: string }
 
-/** `afk-until` as local epoch ms; a stamp that does not name a real local minute throws. */
+/** "afk-until" as local epoch ms; a stamp that does not name a real local minute throws. */
 function untilMs(stamp: string): number {
   const m = UNTIL.exec(stamp)
   if (!m) throw new Error(`afk-until is not YYYY-MM-DDTHH:MM: ${stamp}`)
@@ -50,7 +50,7 @@ function hcGet(id: string): Record<string, unknown> {
   return rec as Record<string, unknown>
 }
 
-/** The terminal whose live `afk-until` drives this session, or null when nothing does. */
+/** The terminal whose live "afk-until" drives this session, or null when nothing does. */
 function armedTerminal(self: string, nowMs: number): string | null {
   const seen = new Set<string>()
   let id: unknown = self

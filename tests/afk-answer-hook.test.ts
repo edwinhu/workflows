@@ -51,21 +51,22 @@ function makeFakeHc(dir: string, opts: FakeHcOptions = {}) {
     implPath,
     `import { appendFileSync, readFileSync } from 'node:fs'
 const args = process.argv.slice(2)
+const done = (code) => process.exit(code)
 appendFileSync(${JSON.stringify(callsLog)}, JSON.stringify(args) + '\\n')
 const cfg = JSON.parse(readFileSync(${JSON.stringify(statePath)}, 'utf8'))
-if (cfg.mode === 'exit1') process.exit(1)
+if (cfg.mode === 'exit1') done(1)
 if (cfg.mode === 'garbage') {
   process.stdout.write('not-valid-json{{{')
-  process.exit(0)
+  done(0)
 }
 if (args[0] === 'get') {
   const target = args.slice(1).find(a => !a.startsWith('-'))
   const rec = target ? cfg.terminals[target] : null
-  if (!rec) process.exit(1)
+  if (!rec) done(1)
   process.stdout.write(JSON.stringify(rec) + '\\n')
-  process.exit(0)
+  done(0)
 }
-process.exit(1)
+done(1)
 `,
   )
 

@@ -39,29 +39,30 @@ function makeFakeHc(dir: string, cfg: FakeHcConfig = {}) {
     implPath,
     `import { appendFileSync, readFileSync } from 'node:fs'
 const args = process.argv.slice(2)
+const done = (code) => process.exit(code)
 appendFileSync(${JSON.stringify(callsLog)}, JSON.stringify(args) + '\\n')
 const cfg = JSON.parse(readFileSync(${JSON.stringify(statePath)}, 'utf8'))
 const sub = args[0]
 if (sub === 'label') {
-  process.exit(0)
+  done(0)
 }
 if (sub === 'ls') {
   process.stdout.write(JSON.stringify(cfg.ls ?? { terminals: [] }) + '\\n')
-  process.exit(0)
+  done(0)
 }
 if (sub === 'get') {
   const target = args.slice(1).find(a => !a.startsWith('-'))
   const rec = target ? cfg.get?.[target] : null
-  if (!rec) process.exit(1)
+  if (!rec) done(1)
   process.stdout.write(JSON.stringify(rec) + '\\n')
-  process.exit(0)
+  done(0)
 }
 if (sub === 'read') {
   const target = args.slice(1).find(a => !a.startsWith('-'))
   process.stdout.write((target && cfg.readOutput?.[target]) || '')
-  process.exit(0)
+  done(0)
 }
-process.exit(0)
+done(0)
 `,
   )
 

@@ -102,7 +102,7 @@ export function decideQuestions(questions: unknown): QuestionsVerdict {
   return { verdict: 'queued', reason, causes }
 }
 
-/** The YAML frontmatter's `afk-risk` value, or why it has none. */
+/** The YAML frontmatter's "afk-risk" value, or why it has none. */
 function afkRisk(planText: string): { value: string } | { cause: string } {
   const fm = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(planText)
   if (!fm) return { cause: 'the plan has no YAML frontmatter' }
