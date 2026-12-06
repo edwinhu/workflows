@@ -225,9 +225,19 @@ if [ -n "$WORKFLOW" ]; then
 elif [ -n "$ARGSFILE" ] || [ -n "$OUT" ]; then
   refuse "--args and --out apply only to --workflow"
 fi
-[ -z "$TASKS" ] || [ -f "$TASKS" ] || refuse "--tasks $TASKS: no such file"
-[ -z "$TASKS" ] || jq -e 'type == "array"' "$TASKS" >/dev/null 2>&1 \
-  || refuse "--tasks $TASKS must hold a JSON array of tasks"
+# --tasks may be a pipe (/dev/stdin, <(...)), which reads only once: the list is read here into
+# TASKS_JSON and every later read goes through tasks_to, on a pipe, so a read-only TMPDIR still works.
+# A here-string would not do: bash spills a large one to a temp file.
+TASKS_JSON=
+tasks_to() { printf '%s\n' "$TASKS_JSON" | "$@"; }
+if [ -n "$TASKS" ]; then
+  { [ -r "$TASKS" ] && [ ! -d "$TASKS" ]; } || refuse "--tasks $TASKS: no such file"
+  # The detached relaunch re-reads --tasks from its argv, and by then a pipe is drained.
+  [ "$DETACH" = 0 ] || [ -f "$TASKS" ] || refuse "--tasks $TASKS: --detach needs a task file, not a pipe"
+  TASKS_JSON=$(cat -- "$TASKS") || refuse "--tasks $TASKS: could not read it"
+  tasks_to jq -e 'type == "array"' >/dev/null 2>&1 \
+    || refuse "--tasks $TASKS must hold a JSON array of tasks"
+fi
 
 # Whether our CALLER is a farm child (no session to wake), read before the export below.
 CALLER_IS_CHILD=${FARM_OUT_CHILD:-}
@@ -314,9 +324,9 @@ fi
 estimate=0
 num_tasks=0
 if [ -n "$TASKS" ]; then
-  num_tasks=$(jq 'length' "$TASKS" 2>/dev/null || echo 0)
+  num_tasks=$(tasks_to jq 'length' 2>/dev/null || echo 0)
   for i in $(seq 0 $((num_tasks - 1))); do
-    task_budget=$(jq -r ".[$i].budget // \"${BUDGET:-$FARM_TASK_BUDGET}\"" "$TASKS")
+    task_budget=$(tasks_to jq -r ".[$i].budget // \"${BUDGET:-$FARM_TASK_BUDGET}\"")
     task_estimate=$FARM_TASK_ESTIMATE
     [ "$task_estimate" -le "$task_budget" ] || task_estimate=$task_budget
     estimate=$((estimate + task_estimate))
@@ -871,7 +881,7 @@ PY
 }
 
 if [ -n "$TASKS" ]; then
-  n=$(jq 'length' "$TASKS")
+  n=$(tasks_to jq 'length')
   # Three passes: validate every row, route every row, THEN run any. A refusal in row 9 must not
   # arrive after rows 0-8 are already spending, and a refused row never falls through to a default.
   declare -a ROW_W=() ROW_L=() ROW_P=() ROW_A=() ROW_M=() ROW_B=() ROW_S=() ROW_X=() ROW_E=() ROW_PROV=() ROW_META=() ROW_ID=()
@@ -881,12 +891,12 @@ if [ -n "$TASKS" ]; then
   CWD_ABS=$(CDPATH='' cd -- "$CWD" && pwd) || CWD_ABS=$CWD
   lint_refused=0 lint_msgs=''
   for i in $(seq 0 $((n - 1))); do
-    p=$(jq -r ".[$i].prompt" "$TASKS")
+    p=$(tasks_to jq -r ".[$i].prompt")
     [ "$p" != "null" ] || refuse "--tasks $TASKS: task $i has no string \"prompt\""
-    l=$(jq -r ".[$i].label // \"task-$i\"" "$TASKS")
-    a=$(jq -r ".[$i].agent // \"\"" "$TASKS"); [ "$a" = "null" ] && a=""
-    m=$(jq -r ".[$i].model // \"\"" "$TASKS"); [ "$m" = "null" ] && m=""
-    b=$(jq -r ".[$i].budget // \"${BUDGET:-$FARM_TASK_BUDGET}\"" "$TASKS"); [ "$b" = "null" ] && b="${BUDGET:-$FARM_TASK_BUDGET}"
+    l=$(tasks_to jq -r ".[$i].label // \"task-$i\"")
+    a=$(tasks_to jq -r ".[$i].agent // \"\""); [ "$a" = "null" ] && a=""
+    m=$(tasks_to jq -r ".[$i].model // \"\""); [ "$m" = "null" ] && m=""
+    b=$(tasks_to jq -r ".[$i].budget // \"${BUDGET:-$FARM_TASK_BUDGET}\""); [ "$b" = "null" ] && b="${BUDGET:-$FARM_TASK_BUDGET}"
     # enc() cannot save a newline: it would split the record, and a forged DONE line inside a
     # label is indistinguishable from a real verdict to every reader of this stream.
     #
@@ -911,12 +921,12 @@ if [ -n "$TASKS" ]; then
     # here, with the rest of validation, so a refusal spends nothing. Row field "userStyle" (the
     # user's verbatim words) is the only override. Matcher: scripts/lib/brief-style-lint.ts.
     command -v bun >/dev/null || refuse "bun not on PATH: the brief style lint needs it"
-    if ! lint_out=$(bun "$PLUGIN_ROOT/scripts/lib/brief-style-lint.ts" --row "$(jq -c ".[$i]" "$TASKS")" 2>&1); then
+    if ! lint_out=$(bun "$PLUGIN_ROOT/scripts/lib/brief-style-lint.ts" --row "$(tasks_to jq -c ".[$i]")" 2>&1); then
       lint_refused=$((lint_refused + 1)); lint_msgs+="farm: task $i ($l) refused by the brief style lint: $lint_out"$'\n'
     elif [ -n "$lint_out" ]; then
       printf 'farm: task %s (%s): %s\n' "$i" "$l" "$lint_out" >&2
     fi
-    w=$(jq -r ".[$i].workflow // \"\"" "$TASKS"); [ "$w" = "null" ] && w=""
+    w=$(tasks_to jq -r ".[$i].workflow // \"\""); [ "$w" = "null" ] && w=""
     case "$w" in
       *[$'\n\r\t']*|*[$'\001'-$'\010']*)
         refuse "task $i workflow contains a control character; not allowed in the event stream" ;;
@@ -924,13 +934,13 @@ if [ -n "$TASKS" ]; then
     row_workflow "$i" "$l" "$a" "$w"
     # "schema": a JSON Schema object, inline JSON text, or a path (relative paths against --cwd, like
     # expect). Resolved here so an unreadable one refuses the batch before any row spends.
-    st=$(jq -r ".[$i].schema | type" "$TASKS")
+    st=$(tasks_to jq -r ".[$i].schema | type")
     sch=""
     case "$st" in
       null) ;;
-      object) sch=$(jq -c ".[$i].schema" "$TASKS") ;;
+      object) sch=$(tasks_to jq -c ".[$i].schema") ;;
       string)
-        sv=$(jq -r ".[$i].schema" "$TASKS")
+        sv=$(tasks_to jq -r ".[$i].schema")
         if [[ $sv == "{"* ]]; then
           sch=$(printf '%s' "$sv" | jq -ce 'select(type == "object")' 2>/dev/null) \
             || refuse "task $i: \"schema\" is not a JSON object"
@@ -942,17 +952,17 @@ if [ -n "$TASKS" ]; then
       *) refuse "task $i: \"schema\" must be an object, inline JSON or a file path, not a $st" ;;
     esac
     if [ -n "$sch" ]; then
-      ne=$(jq ".[$i].expect // [] | if type == \"array\" then length else 1 end" "$TASKS")
+      ne=$(tasks_to jq ".[$i].expect // [] | if type == \"array\" then length else 1 end")
       [ "$ne" -le 1 ] || refuse "task $i: a \"schema\" row writes its structured value to ONE expect path, not $ne"
     fi
     # "sandbox": true or absent. Anything else is refused rather than read as one or the other.
-    x=$(jq -r ".[$i].sandbox | if . == null then \"\" elif type == \"boolean\" then tostring else \"bad\" end" "$TASKS")
+    x=$(tasks_to jq -r ".[$i].sandbox | if . == null then \"\" elif type == \"boolean\" then tostring else \"bad\" end")
     [ "$x" != bad ] || refuse "task $i: \"sandbox\" must be true or false"
     if [ "$x" = true ]; then
       command -v bwrap >/dev/null && command -v nsenter >/dev/null \
         || refuse "task $i: \"sandbox\" needs bwrap and nsenter on PATH; refusing to run it unsandboxed"
     fi
-    ef=$(jq -r ".[$i].effort | if . == null then \"\" elif type == \"string\" then . else \"bad\" end" "$TASKS")
+    ef=$(tasks_to jq -r ".[$i].effort | if . == null then \"\" elif type == \"string\" then . else \"bad\" end")
     case "$ef" in
       ""|low|medium|high|xhigh|max) ;;
       *) refuse "task $i: \"effort\" must be one of low, medium, high, xhigh, max" ;;
@@ -963,17 +973,17 @@ if [ -n "$TASKS" ]; then
   done
   [ "$lint_refused" -eq 0 ] || { printf '%s' "$lint_msgs" >&2; refuse "farm: $lint_refused of $n row(s) refused by the brief style lint; no row was run"; }
 
-  # promptSha256/promptLength cover the RAW row prompt, read from the file rather than from $p
+  # promptSha256/promptLength cover the RAW row prompt, parsed from the list rather than taken from $p
   # (command substitution strips trailing newlines). Length counts UTF-16 units, as route.ts's
   # Jev state does, so one row's two records agree.
-  mapfile -t ROW_HASH < <(python3 -c '
+  mapfile -t ROW_HASH < <(tasks_to python3 -c '
 import hashlib, json, sys
-for r in json.load(open(sys.argv[1], encoding="utf-8")):
+for r in json.loads(sys.stdin.buffer.read().decode("utf-8")):
     p = r.get("prompt") if isinstance(r, dict) else None
     if not isinstance(p, str):
         p = "" if p is None else json.dumps(p, separators=(",", ":"))
     print(hashlib.sha256(p.encode("utf-8", "surrogatepass")).hexdigest(),
-          len(p.encode("utf-16-le", "surrogatepass")) // 2)' "$TASKS")
+          len(p.encode("utf-16-le", "surrogatepass")) // 2)')
   [ "${#ROW_HASH[@]}" -eq "$n" ] || refuse "--tasks $TASKS: could not hash the row prompts"
 
   rdir=$(mktemp -d -t farm-route.XXXXXX)
@@ -986,7 +996,7 @@ for r in json.load(open(sys.argv[1], encoding="utf-8")):
     # element -- never through a shell string.
     declare -a RPID=()
     for i in $(seq 0 $((n - 1))); do
-      bun "$ROUTE_TS" --row "$(jq -c ".[$i]" "$TASKS")" >"$rdir/$i.json" 2>"$rdir/$i.err" &
+      bun "$ROUTE_TS" --row "$(tasks_to jq -c ".[$i]")" >"$rdir/$i.json" 2>"$rdir/$i.err" &
       RPID[i]=$!
     done
     refused=0 broken=0
@@ -1012,11 +1022,11 @@ for r in json.load(open(sys.argv[1], encoding="utf-8")):
   else
     # Legacy --provider: that wrapper for every row and the row's own model, exactly as before.
     for i in $(seq 0 $((n - 1))); do
-      jq -c --argjson i "$i" --arg p "$PROVIDER" --arg m "${ROW_M[i]}" \
+      tasks_to jq -c --argjson i "$i" --arg p "$PROVIDER" --arg m "${ROW_M[i]}" \
         '.[$i] | {provider: $p, model: (if $m == "" then null else $m end),
                   kind: ((if type == "object" then .kind else null end) | if type == "string" then . else null end),
                   candidate: null, source: "flag",
-                  shadow: {unavailable: "--provider flag: route.ts was not consulted"}}' "$TASKS" >"$rdir/$i.json"
+                  shadow: {unavailable: "--provider flag: route.ts was not consulted"}}' >"$rdir/$i.json"
     done
   fi
 
@@ -1089,7 +1099,7 @@ for r in json.load(open(sys.argv[1], encoding="utf-8")):
   for i in $(seq 0 $((n - 1))); do
     # The rowId is what --verdict takes; this line is where the caller learns it.
     printf 'farm: ROW %s %s\n' "${ROW_L[i]}" "${ROW_ID[i]}" >&2
-    mapfile -t e < <(jq -r ".[$i].expect // [] | if type==\"array\" then .[] else . end" "$TASKS")
+    mapfile -t e < <(tasks_to jq -r ".[$i].expect // [] | if type==\"array\" then .[] else . end")
     FARM_ROW_WORKFLOW="${ROW_W[i]}" run_one "${ROW_L[i]}" "${ROW_P[i]}" "${ROW_A[i]}" "${ROW_M[i]}" "${ROW_B[i]}" "${FARM_MAX_TURNS:-250}" \
       "${ROW_PROV[i]}" "${ROW_META[i]}" "${ROW_S[i]}" "${ROW_X[i]}" "${ROW_E[i]}" "${e[@]:-}" > "$dir/$i.json" &
   done

@@ -135,6 +135,7 @@ S=~/.claude/skills/workflows/skills/farm-out/scripts
 # Build the task file with jq, never by hand-quoting a heredoc; call Bash with run_in_background.
 jq -n '[{prompt:"…", expect:"/repo/out.md", label:"count", kind:"script", agent:"ds"}]' > /tmp/t.json
 bash $S/farm.sh --tasks /tmp/t.json --cwd /repo
+# --tasks takes a file, /dev/stdin or <(...); --detach needs a file.
 
 # Rows run in PARALLEL. Per row: prompt (required), workflow (required unless the persona
 # implies it: a workflow name, or "none" said out loud), kind (or provider/model), effort
