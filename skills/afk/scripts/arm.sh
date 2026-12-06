@@ -91,11 +91,26 @@ fi
 [ -f "$STATE" ] || refuse 4 "$OUT
 afk: work-hold.sh exited 0 but wrote no state. Not armed."
 
+# Arm the afk driver (bin/afk-drive) on this session's hc terminal until the same stamp. Best effort:
+# its failure never fails arming. Under AFK_NOW the stamp is not the real time, so no hc label is set
+# (that also keeps a clock-faking test from labelling the live terminal it runs in).
+arm_driver() {
+  [ -z "${AFK_NOW-}" ] || return 0
+  local out
+  if ! out="$(sh "$HERE/../../../bin/afk-drive" arm --until "$until_stamp" 2>&1)"; then
+    out="$out
+afk driver: not armed; hc children are not driven (the hold is armed)"
+  fi
+  printf '%s\n' "$out"
+}
+
 if [ -n "$BEHIND" ]; then
   echo "afk hold queued behind the armed $AHEAD; it takes over when that one releases (ceiling $until_at, $ROUNDS rounds)"
   bash "$HOLD" --status
+  arm_driver
   echo "afk until $until_stamp"
   exit 0
 fi
 echo "afk hold armed until $until_at ($ROUNDS rounds); release: work-hold.sh --disarm"
+arm_driver
 echo "afk until $until_stamp"

@@ -33,6 +33,28 @@
             "command": "bun ${CLAUDE_PLUGIN_ROOT}/hooks/find-slide-page-inject.ts"
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion|ExitPlanMode",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun ${CLAUDE_PLUGIN_ROOT}/hooks/afk-answer.ts",
+            "timeout": 90
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun ${CLAUDE_PLUGIN_ROOT}/hooks/afk-answer.ts",
+            "timeout": 90
+          }
+        ]
       }
     ],
     "PostToolUse": [

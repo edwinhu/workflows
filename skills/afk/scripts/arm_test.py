@@ -20,10 +20,33 @@ def afk_until_line(stdout: str) -> str | None:
     return m.group(1) if m else None
 
 
-def arm(tmp_path, *args, now="14:00", strict=False, sid_env=None):
-    env = {**os.environ, "TMPDIR": str(tmp_path), "HOME": str(tmp_path / "home"), "AFK_NOW": now}
-    env.pop("CLAUDE_CODE_SESSION_ID", None)
-    env.pop("AFK_STRICT", None)
+def fake_hc(tmp_path, exit_code=0):
+    """An `hc` first on PATH that logs its argv and exits `exit_code`; the real hc is never reached."""
+    bin_dir = tmp_path / "fake-bin"
+    bin_dir.mkdir(exist_ok=True)
+    hc = bin_dir / "hc"
+    hc.write_text("#!/usr/bin/env python3\nimport json, sys\n"
+                  f"open({str(tmp_path / 'hc-calls.log')!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                  f"sys.exit({exit_code})\n")
+    hc.chmod(0o755)
+    return bin_dir
+
+
+def hc_calls(tmp_path):
+    log = tmp_path / "hc-calls.log"
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def arm(tmp_path, *args, now="14:00", strict=False, sid_env=None, terminal=None, hc_exit=0):
+    """now=None runs on the real clock; terminal sets HC_TERMINAL_ID, which is otherwise unset."""
+    env = {**os.environ, "TMPDIR": str(tmp_path), "HOME": str(tmp_path / "home"),
+           "PATH": f"{fake_hc(tmp_path, hc_exit)}{os.pathsep}{os.environ['PATH']}"}
+    for k in ("CLAUDE_CODE_SESSION_ID", "AFK_STRICT", "AFK_NOW", "HC_TERMINAL_ID"):
+        env.pop(k, None)
+    if now is not None:
+        env["AFK_NOW"] = now
+    if terminal is not None:
+        env["HC_TERMINAL_ID"] = terminal
     if strict:
         env["AFK_STRICT"] = "1"
     return subprocess.run(["bash", str(ARM), *args], capture_output=True, text=True, env=env)
@@ -162,3 +185,53 @@ def test_afk_until_stamp_on_every_path(tmp_path):
     # Early refusal (bad session id)
     p = arm(tmp_path, "", now="23:00")
     assert afk_until_line(p.stdout) == expected_stamp("23:00", 600)
+
+
+# ---- the afk driver: arm.sh labels this session's hc terminal afk-until=<the printed stamp> ----
+
+def test_arm_labels_this_terminal_with_the_printed_stamp(tmp_path):
+    p = arm(tmp_path, "s1", now=None, terminal="t1")
+    assert p.returncode == 0
+    stamp = afk_until_line(p.stdout)
+    at = datetime.strptime(stamp, "%Y-%m-%dT%H:%M")
+    assert datetime.now() < at <= datetime.now() + timedelta(hours=24)
+    assert hc_calls(tmp_path) == [["label", "t1", f"afk-until={stamp}"]]
+    assert f"afk driver armed on t1 until {stamp}" in p.stdout
+    assert state(tmp_path, "s1")["origin"] == "afk"
+
+
+def test_queued_behind_arm_also_labels_the_terminal(tmp_path):
+    foreign = {"check": "", "goal": "other goal", "startedAt": 4_000_000_000, "ceilingMinutes": 120,
+               "maxRounds": 4, "rounds": 0}
+    (tmp_path / "work-hold-s1.json").write_text(json.dumps(foreign))
+    p = arm(tmp_path, "s1", "night work", now=None, terminal="t1")
+    assert p.returncode == 0
+    assert p.stdout.startswith("afk hold queued behind the armed other goal")
+    assert hc_calls(tmp_path) == [["label", "t1", f"afk-until={afk_until_line(p.stdout)}"]]
+
+
+def test_driver_failure_never_fails_arming(tmp_path):
+    p = arm(tmp_path, "s1", now=None, terminal="t1", strict=True, hc_exit=1)
+    assert p.returncode == 0
+    assert p.stdout.splitlines()[0].startswith("afk hold armed until ")
+    assert "afk driver: not armed; hc children are not driven (the hold is armed)" in p.stdout
+    assert afk_until_line(p.stdout) is not None
+    assert state(tmp_path, "s1")["origin"] == "afk"
+    assert [c[0] for c in hc_calls(tmp_path)] == ["label"]
+
+
+def test_not_under_hc_arms_the_hold_and_says_children_are_not_driven(tmp_path):
+    p = arm(tmp_path, "s1", now=None)
+    assert p.returncode == 0
+    assert "not under hc; children are not driven" in p.stdout
+    assert hc_calls(tmp_path) == []
+    assert state(tmp_path, "s1")["origin"] == "afk"
+
+
+def test_fake_clock_and_refusals_set_no_label(tmp_path):
+    # AFK_NOW makes the stamp a fake time; a suite run inside a live hc terminal must not label it.
+    p = arm(tmp_path, "s1", now="23:00", terminal="t1")
+    assert "afk hold armed until 09:00" in p.stdout
+    p = arm(tmp_path, "", now=None, terminal="t1")
+    assert "Not armed." in p.stdout
+    assert hc_calls(tmp_path) == []
