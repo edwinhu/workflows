@@ -2,9 +2,11 @@
  * Contract tests for bin/weekly-audit.
  *
  * Stubs `claude` on PATH with a constant bash script controlled by env vars:
- *   STUB_MODE=clean|findings|fail
- *   STUB_FAIL_MATCH=<substring>  (when STUB_MODE=fail, fail only matching invocations)
+ *   STUB_MODE=clean|findings|fail|budget
+ *   STUB_FAIL_MATCH=<substring>  (when STUB_MODE=fail|budget, fail only matching invocations)
+ *   STUB_P_CAPTURE=<path>        (append args of every `claude -p ...` invocation to this file)
  *   STUB_EVAL_MODE=fail|clean    (controls `claude plugin eval ...`)
+ *   STUB_EVAL_FAIL_CASE=<name>   (fail only the `claude plugin eval` invocation whose `--case` is <name>)
  *   STUB_EVAL_JSON_FILE=<path>   (when STUB_EVAL_MODE=clean, copy this file to `--json <path>`)
  *
  * JSON contract for `claude -p ... --output-format json --json-schema ...`:
@@ -38,6 +40,21 @@ const CLAUDE_STUB = [
   '      cp ".claude-plugin/plugin.json" "${STUB_EVAL_CAPTURE}.plugin.json"',
   '    fi',
   '  fi',
+  '  if [ -n "${STUB_EVAL_FAIL_CASE:-}" ]; then',
+  '    eval_case=""',
+  '    prev=""',
+  '    for arg in "$@"; do',
+  '      if [ "$prev" = "--case" ]; then',
+  '        eval_case="$arg"',
+  "        break",
+  "      fi",
+  '      prev="$arg"',
+  "    done",
+  '    if [ "$eval_case" = "$STUB_EVAL_FAIL_CASE" ]; then',
+  '      echo "stub: eval case $eval_case failed" >&2',
+  "      exit 1",
+  "    fi",
+  "  fi",
   '  if [ "${STUB_EVAL_MODE:-fail}" = "fail" ]; then',
   '    echo "stub: eval runner failed" >&2',
   "    exit 1",
@@ -54,11 +71,22 @@ const CLAUDE_STUB = [
   "  fi",
   "  exit 0",
   "fi",
+  'if [ "${1:-}" = "-p" ] && [ -n "${STUB_P_CAPTURE:-}" ]; then',
+  '  printf \'%s\\n\' "$*" >>"$STUB_P_CAPTURE"',
+  "fi",
   'mode="${STUB_MODE:-clean}"',
   'if [ "$mode" = "fail" ]; then',
   '  match="${STUB_FAIL_MATCH:-}"',
   '  if [ -z "$match" ] || printf \'%s\\n\' "$*" | grep -Fq "$match"; then',
   '    echo "stub: claude piece failed" >&2',
+  "    exit 1",
+  "  fi",
+  '  mode="clean"',
+  'elif [ "$mode" = "budget" ]; then',
+  '  match="${STUB_FAIL_MATCH:-}"',
+  '  if [ -z "$match" ] || printf \'%s\\n\' "$*" | grep -Fq "$match"; then',
+  '    echo "claude.ai connectors are disabled" >&2',
+  '    printf \'%s\\n\' \'{"is_error":true,"subtype":"error_max_budget_usd","total_cost_usd":1.62,"result":""}\'',
   "    exit 1",
   "  fi",
   '  mode="clean"',
@@ -426,5 +454,374 @@ describe("bin/weekly-audit", () => {
     expect(report).toContain("missing");
     expect(report).toContain("<!-- finding: eval\tevals/d\teval-regression -->");
     expect(report).not.toContain("<!-- finding: eval\tevals/c\t");
+  });
+});
+
+function localToday(): string {
+  const d = new Date();
+  const y = String(d.getFullYear());
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function makeFakeRepoWithSkill(caseNames: string[] = ["smoke"]) {
+  const { fakeRepo, originalManifest } = makeFakeEvalRepo(caseNames);
+  mkdirSync(join(fakeRepo, "skills", "example"), { recursive: true });
+  writeFileSync(join(fakeRepo, "skills", "example", "SKILL.md"), "# example\n");
+  const gitAdd = Bun.spawnSync(["git", "add", "skills/example/SKILL.md"], {
+    cwd: fakeRepo,
+    timeout: 10_000,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(gitAdd.exitCode).toBe(0);
+  const gitCommit = Bun.spawnSync(
+    ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "add skill"],
+    {
+      cwd: fakeRepo,
+      timeout: 10_000,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  expect(gitCommit.exitCode).toBe(0);
+  return { fakeRepo, originalManifest };
+}
+
+function runFollowUp(
+  args: string[],
+  env: Record<string, string>,
+  opts?: { bashX?: boolean; setupStateDir?: (stateDir: string) => void },
+) {
+  const fakeHome = mkTmp("weekly-audit-home-");
+  const snapRoot = mkTmp("weekly-audit-snap-");
+  const stateDir = mkTmp("weekly-audit-state-");
+  opts?.setupStateDir?.(stateDir);
+  const cmd = opts?.bashX ? ["bash", "-x", BIN, ...args] : [BIN, ...args];
+  const mergedEnv: Record<string, string | undefined> = {
+    ...process.env,
+    HOME: fakeHome,
+    WEEKLY_AUDIT_STATE: stateDir,
+    WEEKLY_AUDIT_SNAP: snapRoot,
+    PATH: `${STUB_BIN}:${process.env.PATH ?? ""}`,
+    WEEKLY_AUDIT_MODEL: undefined,
+    WEEKLY_AUDIT_JUDGE: undefined,
+    ...env,
+  };
+  const r = Bun.spawnSync(cmd, {
+    cwd: REPO,
+    timeout: SPAWN_TIMEOUT_MS,
+    env: mergedEnv,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const stdout = new TextDecoder().decode(r.stdout);
+  const stderr = new TextDecoder().decode(r.stderr);
+  const lines = stdout.trimEnd().split("\n").filter((l) => l.length > 0);
+  return { exitCode: r.exitCode, stdout, stderr, lines, fakeHome, stateDir };
+}
+
+describe("weekly-audit follow-ups", () => {
+  test("1. --only-eval skips prompt-audit and harness-audit without calling claude -p and exits 0 on clean eval", () => {
+    const { fakeRepo } = makeFakeEvalRepo(["smoke"]);
+    const evalJsonFile = join(mkTmp("weekly-audit-eval-json-"), "run.json");
+    writeEvalJson(evalJsonFile, [{ name: "smoke", score: 1.0 }], 0.42);
+    const pCapture = join(mkTmp("weekly-audit-p-"), "p.args");
+
+    const res = runFollowUp(["--only-eval"], {
+      WEEKLY_AUDIT_REPO: fakeRepo,
+      STUB_MODE: "clean",
+      STUB_EVAL_MODE: "clean",
+      STUB_EVAL_JSON_FILE: evalJsonFile,
+      STUB_P_CAPTURE: pCapture,
+    });
+
+    expect(res.exitCode).toBe(0);
+    expect(!existsSync(pCapture) || readFileSync(pCapture, "utf8").trim() === "").toBe(true);
+    expect(res.lines).toContain("prompt-audit: skipped");
+    expect(res.lines).toContain("harness-audit: skipped");
+
+    const reportPath = join(res.stateDir, `${localToday()}-audit.md`);
+    expect(existsSync(reportPath)).toBe(true);
+    const report = readFileSync(reportPath, "utf8");
+    expect(report).toContain("| prompt-audit | skipped | — | — | — | $0.00 |");
+    expect(report).toContain("| harness-audit | skipped | — | — | — | $0.00 |");
+    expect(report).toContain("### prompt-audit\n\n_Skipped (--only-eval)._");
+    expect(report).toContain("### harness-audit\n\n_Skipped (--only-eval)._");
+  });
+
+  test("2. --only-eval --skip-eval exits 2 naming both flags and makes no claude call", () => {
+    const pCapture = join(mkTmp("weekly-audit-p-"), "p.args");
+    const evalCapturePrefix = join(mkTmp("weekly-audit-capture-"), "eval");
+
+    const res = runFollowUp(["--only-eval", "--skip-eval"], {
+      STUB_P_CAPTURE: pCapture,
+      STUB_EVAL_CAPTURE: evalCapturePrefix,
+    });
+
+    expect(res.exitCode).toBe(2);
+    const errLine = res.stderr.split("\n")[0] ?? "";
+    expect(errLine).not.toContain("unknown option");
+    expect(errLine).toContain("--only-eval");
+    expect(errLine).toContain("--skip-eval");
+    expect(!existsSync(pCapture) || readFileSync(pCapture, "utf8").trim() === "").toBe(true);
+    expect(existsSync(`${evalCapturePrefix}.args`)).toBe(false);
+  });
+
+  test("3. --write-baseline writes byte-identical case JSONs, MANIFEST.txt, honors prior settings, and prints baseline line", () => {
+    const { fakeRepo } = makeFakeEvalRepo(["alpha", "beta"]);
+    const priorSuite = {
+      ablation: "with-without",
+      modelOverride: "claude-sonnet-5-5",
+      judgeModel: "claude-haiku-5-5",
+    };
+    const evalJsonFile = join(mkTmp("weekly-audit-eval-json-"), "run.json");
+    writeEvalJson(
+      evalJsonFile,
+      [
+        { name: "alpha", score: 1.0 },
+        { name: "beta", score: 1.0 },
+      ],
+      0.42,
+      priorSuite,
+    );
+    const capturePrefix = join(mkTmp("weekly-audit-capture-"), "eval");
+
+    const res = runFollowUp(
+      ["--write-baseline"],
+      {
+        WEEKLY_AUDIT_REPO: fakeRepo,
+        WEEKLY_AUDIT_EVAL_RUNS: "2",
+        STUB_MODE: "clean",
+        STUB_EVAL_MODE: "clean",
+        STUB_EVAL_JSON_FILE: evalJsonFile,
+        STUB_EVAL_CAPTURE: capturePrefix,
+      },
+      {
+        setupStateDir(stateDir) {
+          const priorDir = join(stateDir, "2026-01-01-eval-baseline");
+          mkdirSync(priorDir, { recursive: true });
+          writeEvalJson(
+            join(priorDir, "pilot.json"),
+            [
+              { name: "alpha", score: 1.0 },
+              { name: "beta", score: 1.0 },
+            ],
+            0.42,
+            priorSuite,
+          );
+        },
+      },
+    );
+
+    expect(res.exitCode).toBe(0);
+    const today = localToday();
+    const baseDir = join(res.stateDir, `${today}-eval-baseline`);
+    const expectedBytes = readFileSync(evalJsonFile);
+
+    for (const caseName of ["alpha", "beta"]) {
+      const outPath = join(baseDir, `${caseName}.json`);
+      expect(existsSync(outPath)).toBe(true);
+      expect(Buffer.compare(readFileSync(outPath), expectedBytes)).toBe(0);
+    }
+
+    const capturedArgs = readFileSync(`${capturePrefix}.args`, "utf8");
+    expect(capturedArgs).toContain("--ablation with-without");
+    expect(capturedArgs).toContain("--model claude-sonnet-5-5");
+    expect(capturedArgs).toContain("--judge-model claude-haiku-5-5");
+    expect(capturedArgs).toContain("--runs 2");
+
+    const manifestPath = join(baseDir, "MANIFEST.txt");
+    expect(existsSync(manifestPath)).toBe(true);
+    const manifest = readFileSync(manifestPath, "utf8");
+    expect(manifest).toMatch(/^commit: [0-9a-f]{7,}$/m);
+    expect(manifest).toMatch(/^runs: 2$/m);
+    expect(manifest).toContain("alpha: ablation=with-without model=claude-sonnet-5-5 judge=claude-haiku-5-5");
+    expect(manifest).toContain("beta: ablation=with-without model=claude-sonnet-5-5 judge=claude-haiku-5-5");
+
+    const reportIdx = res.lines.findIndex((l) => l === `report: ${join(res.stateDir, `${today}-audit.md`)}`);
+    const baselineIdx = res.lines.findIndex((l) => l === `baseline: ${baseDir}`);
+    expect(reportIdx).toBeGreaterThanOrEqual(0);
+    expect(baselineIdx).toBeGreaterThan(reportIdx);
+  });
+
+  test("4. --write-baseline omits failed case JSON and records omitted line in MANIFEST.txt", () => {
+    const { fakeRepo } = makeFakeEvalRepo(["alpha", "beta"]);
+    const priorSuite = {
+      ablation: "with-without",
+      modelOverride: "claude-sonnet-5-5",
+      judgeModel: "claude-haiku-5-5",
+    };
+    const evalJsonFile = join(mkTmp("weekly-audit-eval-json-"), "run.json");
+    writeEvalJson(
+      evalJsonFile,
+      [
+        { name: "alpha", score: 1.0 },
+        { name: "beta", score: 1.0 },
+      ],
+      0.42,
+      priorSuite,
+    );
+
+    const res = runFollowUp(
+      ["--write-baseline"],
+      {
+        WEEKLY_AUDIT_REPO: fakeRepo,
+        WEEKLY_AUDIT_EVAL_RUNS: "2",
+        STUB_MODE: "clean",
+        STUB_EVAL_MODE: "clean",
+        STUB_EVAL_JSON_FILE: evalJsonFile,
+        STUB_EVAL_FAIL_CASE: "beta",
+      },
+      {
+        setupStateDir(stateDir) {
+          const priorDir = join(stateDir, "2026-01-01-eval-baseline");
+          mkdirSync(priorDir, { recursive: true });
+          writeEvalJson(
+            join(priorDir, "pilot.json"),
+            [
+              { name: "alpha", score: 1.0 },
+              { name: "beta", score: 1.0 },
+            ],
+            0.42,
+            priorSuite,
+          );
+        },
+      },
+    );
+
+    expect(res.exitCode).toBe(2);
+    const baseDir = join(res.stateDir, `${localToday()}-eval-baseline`);
+    expect(existsSync(join(baseDir, "alpha.json"))).toBe(true);
+    expect(existsSync(join(baseDir, "beta.json"))).toBe(false);
+
+    const manifestPath = join(baseDir, "MANIFEST.txt");
+    expect(existsSync(manifestPath)).toBe(true);
+    const manifest = readFileSync(manifestPath, "utf8");
+    expect(manifest).toMatch(/^omitted: beta \(.+\)$/m);
+  });
+
+  test("5. --write-baseline exits 2, leaves dir untouched, and spends no eval when today's baseline dir exists", () => {
+    const { fakeRepo } = makeFakeEvalRepo(["alpha"]);
+    const capturePrefix = join(mkTmp("weekly-audit-capture-"), "eval");
+    const today = localToday();
+    let existingDir = "";
+
+    const res = runFollowUp(
+      ["--write-baseline"],
+      {
+        WEEKLY_AUDIT_REPO: fakeRepo,
+        STUB_MODE: "clean",
+        STUB_EVAL_MODE: "clean",
+        STUB_EVAL_CAPTURE: capturePrefix,
+      },
+      {
+        setupStateDir(stateDir) {
+          existingDir = join(stateDir, `${today}-eval-baseline`);
+          mkdirSync(existingDir, { recursive: true });
+          writeFileSync(join(existingDir, "sentinel.txt"), "do-not-touch\n");
+        },
+      },
+    );
+
+    expect(res.exitCode).toBe(2);
+    expect(res.stderr).toContain(`${today}-eval-baseline`);
+    expect(readFileSync(join(existingDir, "sentinel.txt"), "utf8")).toBe("do-not-touch\n");
+    expect(existsSync(join(existingDir, "alpha.json"))).toBe(false);
+    expect(existsSync(join(existingDir, "MANIFEST.txt"))).toBe(false);
+    expect(existsSync(`${capturePrefix}.args`)).toBe(false);
+  });
+
+  test("6. --write-baseline --skip-eval exits 2 naming both flags and spends no eval", () => {
+    const pCapture = join(mkTmp("weekly-audit-p-"), "p.args");
+    const capturePrefix = join(mkTmp("weekly-audit-capture-"), "eval");
+
+    const res = runFollowUp(["--write-baseline", "--skip-eval"], {
+      STUB_P_CAPTURE: pCapture,
+      STUB_EVAL_CAPTURE: capturePrefix,
+    });
+
+    expect(res.exitCode).toBe(2);
+    const errLine = res.stderr.split("\n")[0] ?? "";
+    expect(errLine).not.toContain("unknown option");
+    expect(errLine).toContain("--write-baseline");
+    expect(errLine).toContain("--skip-eval");
+    expect(existsSync(`${capturePrefix}.args`)).toBe(false);
+    expect(!existsSync(pCapture) || readFileSync(pCapture, "utf8").trim() === "").toBe(true);
+  });
+
+  test("7. running under bash -x keeps trace lines out of could-not-run reasons on stdout and in report", () => {
+    const { fakeRepo } = makeFakeRepoWithSkill(["smoke"]);
+
+    const res = runFollowUp(
+      [],
+      {
+        WEEKLY_AUDIT_REPO: fakeRepo,
+        STUB_MODE: "fail",
+        STUB_FAIL_MATCH: "prompt-audit",
+        STUB_EVAL_MODE: "fail",
+      },
+      { bashX: true },
+    );
+
+    expect(res.exitCode).toBe(2);
+    const promptLine = res.lines.find((l) => l.startsWith("prompt-audit: could not run ("));
+    const evalLine = res.lines.find((l) => l.startsWith("eval: could not run ("));
+    expect(promptLine).toBeDefined();
+    expect(evalLine).toBeDefined();
+
+    const promptReason = promptLine!.slice("prompt-audit: could not run (".length, -1);
+    const evalReason = evalLine!.slice("eval: could not run (".length, -1);
+    expect(promptReason.startsWith("+ ")).toBe(false);
+    expect(promptReason).toContain("stub: claude piece failed");
+    expect(evalReason.startsWith("+ ")).toBe(false);
+    expect(evalReason).toContain("stub: eval runner failed");
+
+    const reportPath = join(res.stateDir, `${localToday()}-audit.md`);
+    expect(existsSync(reportPath)).toBe(true);
+    const report = readFileSync(reportPath, "utf8");
+    const couldNotRunSection = report.split("## Could not run")[1] ?? "";
+    expect(couldNotRunSection).toContain("stub: claude piece failed");
+    expect(couldNotRunSection).toContain("stub: eval runner failed");
+    for (const line of couldNotRunSection.split("\n")) {
+      expect(line.startsWith("+ ")).toBe(false);
+      const bulletMatch = line.match(/^- \*\*[^*]+\*\*: (.*)$/);
+      if (bulletMatch) {
+        expect(bulletMatch[1].startsWith("+ ")).toBe(false);
+      }
+    }
+  });
+
+  test("8. STUB_MODE=budget surfaces error_max_budget_usd (not connectors warning) for prompt-audit and harness-audit", () => {
+    const { fakeRepo } = makeFakeRepoWithSkill(["smoke"]);
+
+    const promptRes = runFollowUp(["--skip-eval"], {
+      WEEKLY_AUDIT_REPO: fakeRepo,
+      STUB_MODE: "budget",
+      STUB_FAIL_MATCH: "prompt-audit",
+    });
+    expect(promptRes.exitCode).toBe(2);
+    const promptLine = promptRes.lines.find((l) => l.startsWith("prompt-audit: could not run ("));
+    expect(promptLine).toBeDefined();
+    expect(promptLine).toContain("error_max_budget_usd");
+    expect(promptLine).not.toContain("connectors");
+    const promptReport = readFileSync(join(promptRes.stateDir, `${localToday()}-audit.md`), "utf8");
+    expect(promptReport).toContain("error_max_budget_usd");
+    expect(promptReport).not.toContain("connectors");
+
+    const harnessRes = runFollowUp(["--skip-eval"], {
+      WEEKLY_AUDIT_REPO: fakeRepo,
+      STUB_MODE: "budget",
+      STUB_FAIL_MATCH: "harness-audit",
+    });
+    expect(harnessRes.exitCode).toBe(2);
+    const harnessLine = harnessRes.lines.find((l) => l.startsWith("harness-audit: could not run ("));
+    expect(harnessLine).toBeDefined();
+    expect(harnessLine).toContain("error_max_budget_usd");
+    expect(harnessLine).not.toContain("connectors");
+    const harnessReport = readFileSync(join(harnessRes.stateDir, `${localToday()}-audit.md`), "utf8");
+    expect(harnessReport).toContain("error_max_budget_usd");
+    expect(harnessReport).not.toContain("connectors");
   });
 });
