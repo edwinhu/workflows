@@ -208,7 +208,7 @@ const T = /\.(md|json|ts|js|mjs|py|sh|ya?ml|toml|txt)$/i
 const X = /(^|\/)(tests?|__tests__|fixtures)\/|[._-](test|spec)\.[A-Za-z]+$|\.fixture$/
 const t = process.env.LINT_TARGET!
 let n = 0
-for (const [f, l] of addedLines(t) as Map<string, Set<number> | null>) {
+for (const [f, l] of (await addedLines(t)) as Map<string, Set<number> | null>) {
   if (!T.test(f) || X.test(relative(t, f)) || !existsSync(f)) continue
   n += l ? l.size : readFileSync(f, "utf8").split("\n").length
 }

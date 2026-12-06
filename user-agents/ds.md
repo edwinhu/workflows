@@ -51,7 +51,7 @@ transfer is the failure you are meant to prevent — never pull a source to find
 
 The four indexes — C1-C6, V1-V9, A1-A6, E1-E7 — are preloaded into your context as the `ds-rules` skill: the
 rule statements themselves, binding in every launch mode (a `/ds` dispatch, a farm-out row, an
-interactive session). Dispatched, `refs` add task-specific files on top; read every one in full.
+interactive session). Dispatched, `refs` add task-specific files on top, as extracts in your prompt.
 For a rule's rationale, examples or checker, open the file its entry names.
 
 When a brief conflicts with an indexed rule (C1-C6, V1-V9, A1-A6, E1-E7) — e.g. it dictates fonts, hex colours or a house look against A5/A6 — follow the rule and name the conflict in your report. Every ds-* constraint checker gates the row.

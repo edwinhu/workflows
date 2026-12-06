@@ -48,8 +48,8 @@ function replay(before: string | null, after: string): string {
 
 const repo = (rule: string, twin: "vio" | "sat") => replay(join(FIX, rule, twin, "before"), join(FIX, rule, twin, "after"));
 
-function evidence(d: string, rulesDir = RULES_DIR): Record<string, any> {
-  return collectEvidence({ files: changedFiles(d), root: d, changed: changedRanges(d), rulesDir });
+async function evidence(d: string, rulesDir = RULES_DIR): Promise<Record<string, any>> {
+  return collectEvidence({ files: await changedFiles(d), root: d, changed: await changedRanges(d), rulesDir });
 }
 
 // One deterministic reading of each rule's state, standing in for Jev so the test pins the wiring
@@ -63,8 +63,8 @@ const SIGNAL: Record<string, (s: any) => boolean> = {
   "A-PAD": s => s.n_history_marked_not_fact_rows > 0,
 };
 
-test("authoring discovery finds exactly the six wired rules, each with the authoring subject", () => {
-  const out = evidence(repo("A-DESC", "vio"));
+test("authoring discovery finds exactly the six wired rules, each with the authoring subject", async () => {
+  const out = await evidence(repo("A-DESC", "vio"));
   expect(Object.keys(out).sort()).toEqual([...RULES].sort());
   for (const r of RULES) {
     expect(out[r].subject).toBe(SUBJECT);
@@ -75,61 +75,61 @@ test("authoring discovery finds exactly the six wired rules, each with the autho
 });
 
 for (const rule of RULES) {
-  test(`${rule}: extractor state separates the violating twin from the compliant one`, () => {
-    const vio = evidence(repo(rule, "vio"));
+  test(`${rule}: extractor state separates the violating twin from the compliant one`, async () => {
+    const vio = await evidence(repo(rule, "vio"));
     expect(SIGNAL[rule](vio[rule].state)).toBe(true);
-    expect(SIGNAL[rule](evidence(repo(rule, "sat"))[rule].state)).toBe(false);
+    expect(SIGNAL[rule]((await evidence(repo(rule, "sat")))[rule].state)).toBe(false);
     // every wired rule other than this one stays quiet on this rule's violating twin
-    const all = evidence(repo(rule, "vio"));
+    const all = await evidence(repo(rule, "vio"));
     for (const other of RULES.filter(r => r !== rule)) expect(SIGNAL[other](all[other].state)).toBe(false);
   }, 1_800_000);
 }
 
-test("A-DESC state: the changed description arrives split into clauses, with its line", () => {
-  const s = evidence(repo("A-DESC", "vio"))["A-DESC"].state;
+test("A-DESC state: the changed description arrives split into clauses, with its line", async () => {
+  const s = (await evidence(repo("A-DESC", "vio")))["A-DESC"].state;
   expect(s.n_changed_descriptions).toBe(1);
   expect(s.changed_descriptions[0]).toMatchObject({ file: "skills/csv-audit/SKILL.md", line: 3, name: "csv-audit", kind: "skill" });
   expect(s.changed_descriptions[0].clauses[0]).toStartWith("Audits a CSV in three phases");
   // a body-only change leaves the description out of the state
-  expect(evidence(repo("A-FLAG", "vio"))["A-DESC"].state.n_changed_descriptions).toBe(0);
+  expect((await evidence(repo("A-FLAG", "vio")))["A-DESC"].state.n_changed_descriptions).toBe(0);
 });
 
-test("A-FLAG state: a table row's first cell is the trigger", () => {
-  const s = evidence(repo("A-FLAG", "vio"))["A-FLAG"].state;
+test("A-FLAG state: a table row's first cell is the trigger", async () => {
+  const s = (await evidence(repo("A-FLAG", "vio")))["A-FLAG"].state;
   expect(s.n_with_intention_words_in_trigger).toBe(3);
   expect(s.changed_red_flags[0].trigger).toBe("If you catch yourself thinking the blank rows are probably harmless");
-  const sat = evidence(repo("A-FLAG", "sat"))["A-FLAG"].state;
+  const sat = (await evidence(repo("A-FLAG", "sat")))["A-FLAG"].state;
   expect(sat.changed_red_flags.filter((f: any) => f.trigger.startsWith("About to")).length).toBe(3);
 });
 
-test("A-PAD state: a dated fact backing a rule is a fact row; narrated history is not", () => {
-  const vio = evidence(repo("A-PAD", "vio"))["A-PAD"].state;
+test("A-PAD state: a dated fact backing a rule is a fact row; narrated history is not", async () => {
+  const vio = (await evidence(repo("A-PAD", "vio")))["A-PAD"].state;
   expect(vio.added_passages[0]).toMatchObject({ fact_row: false, backs_rule: null });
-  const sat = evidence(repo("A-PAD", "sat"))["A-PAD"].state;
+  const sat = (await evidence(repo("A-PAD", "sat")))["A-PAD"].state;
   expect(sat.added_passages[0]).toMatchObject({ fact_row: true, history_markers: ["2026-09-12"] });
   // the accepted State Files doctrine: each dated Facts bullet is read alone and backs a stated rule
   const real = replay(join(BASE, "tests/fixtures/jev/real/AUTH-statefiles-claudemd/before"), join(BASE, "tests/fixtures/jev/real/AUTH-statefiles-claudemd/after"));
-  const s = evidence(real)["A-PAD"].state;
+  const s = (await evidence(real))["A-PAD"].state;
   expect(s.n_history_marked_not_fact_rows).toBe(0);
   const facts = s.added_passages.filter((p: any) => p.section === "Facts");
   expect(facts.length).toBe(6);
   for (const f of facts) expect(f.fact_row).toBe(true);
 }, 1_800_000);
 
-test("A-STATE state: a new .planning noun and the lines naming it; nothing retired", () => {
-  const s = evidence(repo("A-STATE", "vio"))["A-STATE"].state;
+test("A-STATE state: a new .planning noun and the lines naming it; nothing retired", async () => {
+  const s = (await evidence(repo("A-STATE", "vio")))["A-STATE"].state;
   expect(s.planning_files_in_change).toEqual([expect.objectContaining({ file: ".planning/CSV-NOTES.md", canonical_name: false, created_or_rewritten_whole: true })]);
   expect(s.added_lines_writing_or_naming_state.flatMap((w: any) => w.paths_named)).toEqual([".planning/CSV_AUDITED.json", ".planning/CSV-NOTES.md"]);
   expect(s.files_deleted_by_change).toEqual([]);
 });
 
-test("diff scope: a violation already in the before tree is not the change's", () => {
+test("diff scope: a violation already in the before tree is not the change's", async () => {
   // before carries the intention-targeted red flags; the change only appends a compliant gate
   const vioAfter = join(FIX, "A-FLAG", "vio", "after");
   const d = replay(vioAfter, vioAfter);
   const page = join(d, "skills/csv-audit/SKILL.md");
   writeFileSync(page, readFileSync(page, "utf8") + "\n## Gate\n\nProceed only when `bun scripts/report-lint.ts REPORT.md` exits 0.\n");
-  const out = evidence(d);
+  const out = await evidence(d);
   expect(out["A-FLAG"].state.n_changed_red_flags).toBe(0);
   expect(out["A-GATE"].state.n_changed_gate_or_loop_passages).toBe(1);
   expect(out["A-GATE"].state.n_naming_no_decidable_check).toBe(0);

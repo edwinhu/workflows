@@ -62,7 +62,7 @@ describe('the exported surface', () => {
     // A plan that plan-lint really does report on. An empty plan yields NO findings, which is how
     // an earlier draft ended up comparing `ours` against `undefined` behind an `if` and certifying
     // nothing: the exact defect R3 and this file's own mutation check exist to catch.
-    const planFindings = planLint({
+    const planFindings = await planLint({
       tasks: [{ id: 'T1', name: 't', work: 'do', writablePaths: ['src/'], acceptance: 'it works',
                 redCommand: 'bash a.sh', dependsOn: [], refs: [] }],
       mechanicalChecks: [], reviewLenses: [], successCriteria: [],

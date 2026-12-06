@@ -204,21 +204,15 @@ export function loadConstraints(options: LoadConstraintsOptions): ConstraintLoad
 }
 
 const stripCode = (s: string) => s.replace(/^```[\s\S]*?^```\s*$/gm, "");
+const stripBody = (md: string) =>
+  stripCode(md.replace(/^---\n[\s\S]*?\n---\n/, "")).replace(/^<\/?[A-Z-]+>\s*$/gm, "");
 
 /**
- * The normative part of one rule file: from its `## Rule` / `## The Iron Law` section (else the
- * text under its H1), the first prose paragraph, every bold-led or must/never paragraph, every list
- * and table, and a lead-in ending in ':' before one. Code, rationale and examples stay in the file.
+ * The normative paragraphs of one section: the first prose paragraph, every bold-led or must/never
+ * paragraph, every list and table, and a lead-in ending in ':' before one. Headings are dropped.
  */
-export function extractRule(md: string): string {
-  const body = stripCode(md.replace(/^---\n[\s\S]*?\n---\n/, "")).replace(/^<\/?[A-Z-]+>\s*$/gm, "");
-  const lines = body.split("\n");
-  let start = lines.findIndex((l) => /^## (Rule\b|The Iron Law)/.test(l));
-  if (start === -1) start = lines.findIndex((l) => /^# /.test(l));
-  if (start === -1) throw new Error("no `## Rule` section and no H1 to lead from");
-  let end = lines.findIndex((l, i) => i > start && /^## /.test(l));
-  if (end === -1) end = lines.length;
-  const paras = lines.slice(start + 1, end).join("\n").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+function normativeParas(section: string): string[] {
+  const paras = section.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   const kept: string[] = [];
   let prose = false;
   for (const [i, p] of paras.entries()) {
@@ -229,7 +223,61 @@ export function extractRule(md: string): string {
     if (/^(-|\d+\.) /.test(p)) { kept.push(p); continue; }
     if (!prose && !p.startsWith("-")) { kept.push(p); prose = true; }
   }
-  return kept.join("\n\n");
+  return kept;
+}
+
+/**
+ * The normative part of one rule file: from its `## Rule` / `## The Iron Law` section (else the
+ * text under its H1), the paragraphs normativeParas keeps. Code, rationale and examples stay in the file.
+ */
+export function extractRule(md: string): string {
+  const lines = stripBody(md).split("\n");
+  let start = lines.findIndex((l) => /^## (Rule\b|The Iron Law)/.test(l));
+  if (start === -1) start = lines.findIndex((l) => /^# /.test(l));
+  if (start === -1) throw new Error("no `## Rule` section and no H1 to lead from");
+  let end = lines.findIndex((l, i) => i > start && /^## /.test(l));
+  if (end === -1) end = lines.length;
+  return normativeParas(lines.slice(start + 1, end).join("\n")).join("\n\n");
+}
+
+/**
+ * The digest of one reference file: its H1, every `##` heading, and under each the paragraphs
+ * normativeParas keeps from that section. HTML comments and code go. "" when nothing survives.
+ */
+export function refDigest(md: string): string {
+  const lines = stripBody(md).replace(/<!--[\s\S]*?-->/g, "").split("\n");
+  const out: string[] = [];
+  const firstH2 = lines.findIndex((l) => /^## /.test(l));
+  let heading = lines.slice(0, firstH2 === -1 ? lines.length : firstH2).find((l) => /^# /.test(l)) ?? "";
+  let section: string[] = [];
+  const flush = () => {
+    const kept = normativeParas(section.join("\n"));
+    if (heading || kept.length) out.push([heading, ...kept].filter(Boolean).join("\n\n"));
+  };
+  for (const line of lines) {
+    if (!/^## /.test(line)) { section.push(line); continue; }
+    flush();
+    heading = line;
+    section = [];
+  }
+  flush();
+  return out.join("\n\n").trim();
+}
+
+/** `--ref-digests`: {path: refDigest} for each absolute path that reads and digests to something. */
+export function refDigests(paths: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of paths) {
+    if (!isAbsolute(p)) continue;
+    try {
+      const d = refDigest(readFileSync(p, "utf8"));
+      if (d) out[p] = d;
+    } catch {
+      // Unreadable (absent until an earlier task writes it, a directory, no permission): omitted,
+      // and the prompt falls back to a read instruction for that ref.
+    }
+  }
+  return out;
 }
 
 export type DigestEntry = { id: string; title: string; summary: string; file: string };
@@ -305,10 +353,17 @@ if (!argv.length || argv[0] === "-h" || argv[0] === "--help") {
       "    bun scripts/load-constraints.ts workshop-revise",
       "    bun scripts/load-constraints.ts ds --digest",
       "",
+      "    bun scripts/load-constraints.ts --ref-digests /abs/ref.md ...",
+      "",
       "Modes: --index (default) lists matching rules with paths; --full prints their bodies;",
-      "--digest prints, per id the scope's skills/<scope>/rules/ aggregates index, its rule statement.",
+      "--digest prints, per id the scope's skills/<scope>/rules/ aggregates index, its rule statement;",
+      "--ref-digests prints one JSON object {absPath: digest} of reference files, omitting any it cannot read or digest.",
     ].join("\n"),
   );
+  process.exit(0);
+}
+if (argv[0] === "--ref-digests") {
+  process.stdout.write(JSON.stringify(refDigests(argv.slice(1))) + "\n");
   process.exit(0);
 }
 

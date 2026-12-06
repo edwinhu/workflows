@@ -1444,12 +1444,64 @@ test('an absent lens prompt falls back to the built-in four-dimension default', 
   expect(custom.prompts.get('lens')).not.toContain('METHODOLOGY')
 })
 
-test('the lens refs are named with a read-in-full instruction, and absent refs add nothing', async () => {
-  const withRefs = await run({ ...baseArgs, tasks: one, lens: { prompt: 'p', refs: ['/abs/rules.md'] } }, replies())
-  expect(withRefs.prompts.get('lens')).toContain('/abs/rules.md')
-  expect(withRefs.prompts.get('lens')).toMatch(/IN FULL/)
-  const without = await run({ ...baseArgs, tasks: one, lens: { prompt: 'p' } }, replies())
-  expect(without.prompts.get('lens')).not.toMatch(/IN FULL before judging/)
+test('ref-digest: inlined digests appear with allow_large and no IN FULL across implementer, lens, and scored prompts', async () => {
+  const ref = '/abs/rules.md'
+  const { prompts } = await run(
+    {
+      ...baseArgs,
+      refDigests: { [ref]: 'DIGEST-TEXT-ZZ' },
+      tasks: [task({ refs: [ref] })],
+      lens: { prompt: 'p', refs: [ref] },
+      scoredChecks: [scoredCheck({ refs: [ref] })],
+    },
+    scoredReplies(),
+  )
+  for (const label of ['implement:T1', 'lens', 'scored:slides:L1']) {
+    const p = prompts.get(label) || ''
+    expect(p, `${label} missing ref path`).toContain(ref)
+    expect(p, `${label} missing inline digest`).toContain('DIGEST-TEXT-ZZ')
+    expect(p, `${label} missing allow_large`).toContain('allow_large')
+    expect(p, `${label} must not say IN FULL`).not.toMatch(/IN FULL/)
+  }
+})
+
+test('ref-digest: a ref absent from refDigests gets a one-call allow_large read instruction with no IN FULL', async () => {
+  const ref = '/abs/undigested.md'
+  const { prompts } = await run(
+    {
+      ...baseArgs,
+      refDigests: {},
+      tasks: [task({ refs: [ref] })],
+      lens: { prompt: 'p', refs: [ref] },
+      scoredChecks: [scoredCheck({ refs: [ref] })],
+    },
+    scoredReplies(),
+  )
+  for (const label of ['implement:T1', 'lens', 'scored:slides:L1']) {
+    const p = prompts.get(label) || ''
+    expect(p, `${label} missing ref path`).toContain(ref)
+    expect(p, `${label} missing allow_large`).toContain('allow_large')
+    expect(p, `${label} must not say IN FULL`).not.toMatch(/IN FULL/)
+  }
+})
+
+test('ref-digest: absent refs add nothing to implementer, lens, or scored prompts', async () => {
+  const { prompts } = await run(
+    {
+      ...baseArgs,
+      refDigests: { '/abs/unused.md': 'DIGEST-TEXT-ZZ' },
+      tasks: [task()],
+      lens: { prompt: 'p' },
+      scoredChecks: [scoredCheck()],
+    },
+    scoredReplies(),
+  )
+  for (const label of ['implement:T1', 'lens', 'scored:slides:L1']) {
+    const p = prompts.get(label) || ''
+    expect(p, `${label} should not contain allow_large when refs absent`).not.toContain('allow_large')
+    expect(p, `${label} should not contain unused digest`).not.toContain('DIGEST-TEXT-ZZ')
+    expect(p, `${label} should not contain IN FULL`).not.toMatch(/IN FULL/)
+  }
 })
 
 // ---------------------------------------------------------------- (2) the lens runs AFTER the checks

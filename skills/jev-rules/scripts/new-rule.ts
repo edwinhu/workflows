@@ -135,16 +135,16 @@ const DIR = existsSync(join(ROOT, '${o.rulesDir}', \`\${ID}.py\`)) ? '${o.rulesD
 const temps: string[] = [];
 afterAll(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
 
-function stateOf(twin: 'vio' | 'sat') {
-  const input = caseInput('${o.layout}', join(ROOT, 'tests/fixtures/jev/${o.set}', ID, twin), temps);
-  const ev = collectEvidence({ ...input, rulesDir: join(ROOT, DIR) });
+async function stateOf(twin: 'vio' | 'sat') {
+  const input = await caseInput('${o.layout}', join(ROOT, 'tests/fixtures/jev/${o.set}', ID, twin), temps);
+  const ev = await collectEvidence({ ...input, rulesDir: join(ROOT, DIR) });
   expect(ev[ID]).toBeDefined();
   return JSON.stringify(ev[ID].state);
 }
 
-test(\`\${ID}: the extractor separates the violating twin from the compliant twin\`, () => {
-  const vio = stateOf('vio');
-  const sat = stateOf('sat');
+test(\`\${ID}: the extractor separates the violating twin from the compliant twin\`, async () => {
+  const vio = await stateOf('vio');
+  const sat = await stateOf('sat');
   expect(vio.length).toBeLessThan(60000);
   expect(sat.length).toBeLessThan(60000);
   expect(vio).not.toBe(sat);

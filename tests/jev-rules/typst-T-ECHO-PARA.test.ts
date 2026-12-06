@@ -12,23 +12,23 @@ const DIR = existsSync(join(ROOT, 'checks/workshop/rules', `${ID}.py`)) ? 'check
 const temps: string[] = [];
 afterAll(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
 
-function stateOf(twin: 'vio' | 'sat') {
-  const input = caseInput('files', join(ROOT, 'tests/fixtures/jev/typst', ID, twin), temps);
-  const ev = collectEvidence({ ...input, rulesDir: join(ROOT, DIR) });
+async function stateOf(twin: 'vio' | 'sat') {
+  const input = await caseInput('files', join(ROOT, 'tests/fixtures/jev/typst', ID, twin), temps);
+  const ev = await collectEvidence({ ...input, rulesDir: join(ROOT, DIR) });
   expect(ev[ID]).toBeDefined();
   return JSON.stringify(ev[ID].state);
 }
 
-test(`${ID}: the extractor separates the violating twin from the compliant twin`, () => {
-  const vio = stateOf('vio');
-  const sat = stateOf('sat');
+test(`${ID}: the extractor separates the violating twin from the compliant twin`, async () => {
+  const vio = await stateOf('vio');
+  const sat = await stateOf('sat');
   expect(vio.length).toBeLessThan(60000);
   expect(sat.length).toBeLessThan(60000);
   expect(vio).not.toBe(sat);
 });
 
-test(`${ID}: both twins list the one low-overlap pair; only the first line differs`, () => {
-  const [v, s] = (['vio', 'sat'] as const).map(t => JSON.parse(stateOf(t)).slides_subtitle_and_first_body_line);
+test(`${ID}: both twins list the one low-overlap pair; only the first line differs`, async () => {
+  const [v, s] = await Promise.all((['vio', 'sat'] as const).map(async t => JSON.parse(await stateOf(t)).slides_subtitle_and_first_body_line));
   expect(v).toHaveLength(1);
   expect(s).toHaveLength(1);
   expect(v[0].subtitle).toBe(s[0].subtitle);

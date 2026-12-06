@@ -183,10 +183,10 @@ function evidenceScoped(d: string, ranges: Record<string, number[][]>): Record<s
 }
 
 for (const rule of RULES) {
-  test(`${rule}: a round's own ranges leave every dev rule's evidence unchanged`, () => {
+  test(`${rule}: a round's own ranges leave every dev rule's evidence unchanged`, async () => {
     for (const twin of ["vio", "sat"] as const) {
       const d = repo(rule, twin);
-      const ranges = changedRanges(d)!;
+      const ranges = (await changedRanges(d))!;
       expect(Object.keys(ranges).length).toBeGreaterThan(0);
       expect(evidenceScoped(d, ranges)).toEqual(evidence(d));
     }

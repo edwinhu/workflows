@@ -206,8 +206,8 @@ judge that structurally cannot modify the tree beats a prompt asking it not to.
 
 Add `${CLAUDE_PLUGIN_ROOT}/skills/dev/references/testing-web.md` or
 `${CLAUDE_PLUGIN_ROOT}/skills/dev/references/testing-desktop.md` to a task's `refs` when that
-task's real test drives a browser or a native app. `authorityExtra` names them; `refs` is what makes
-an implementer read one in full.
+task's real test drives a browser or a native app. `authorityExtra` names them; `refs` is what puts
+one's extract in the implementer's prompt.
 
 Handle the result per `work`'s Phase 4 — including that a `red-not-red`, `red-unproven` or
 `green-not-green` verdict lands in `tasksThatFlagged` and is fixed as a task, not as a lens.

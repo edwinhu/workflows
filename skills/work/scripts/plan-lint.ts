@@ -20,6 +20,8 @@
  * linted directly — that is also what the rule corpus was validated against.
  */
 
+import { spawn } from './lib/spawn.ts'
+
 type Task = {
   id: string
   name: string
@@ -596,7 +598,7 @@ const agentResolves = (name: string, projectDir?: string): boolean => {
   ].some(c => existsSync(c))
 }
 
-const lint = (p: Plan, agentExists: (name: string) => boolean = n => agentResolves(n, p.projectDir)): Finding[] => {
+const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agentResolves(n, p.projectDir)): Promise<Finding[]> => {
   const f: Finding[] = []
   const add = (
     rule: string,
@@ -1045,7 +1047,7 @@ const lint = (p: Plan, agentExists: (name: string) => boolean = n => agentResolv
     const owned = (path: string, check: string, col: string) =>
       p.tasks.some(t => coveredBy(path, t.writablePaths) && new RegExp(`\\b${check}\\b`).test(t.work) &&
         new RegExp(`\\b${col.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(t.work))
-    const r = dataOutputGaps(p)
+    const r = await dataOutputGaps(p)
     if ('error' in r)
       add(r.unchecked ? 'data-outputs-unchecked' : 'data-outputs-unparseable', 'major', '## Data Outputs',
         r.unchecked ? `nothing checked the declared artifacts: ${r.error}`
@@ -1071,7 +1073,7 @@ const lint = (p: Plan, agentExists: (name: string) => boolean = n => agentResolv
   // plan could name a workflow and run none of its checks. It reads the layout and that script: like
   // R23, an exception to "no repo access", because the membership it checks lives in the tree.
   const wf = workflowOf(p.planText)
-  const layout = wf !== 'work' ? workflowLayout(wf) : null
+  const layout = wf !== 'work' ? await workflowLayout(wf) : null
   if (layout) {
     const lay = layout
     if ('error' in lay)
@@ -1095,7 +1097,7 @@ const lint = (p: Plan, agentExists: (name: string) => boolean = n => agentResolv
   // here, since no task may edit the plan; the round's agents would run before it reported. Like R24
   // it reads the tree. Skipped when the layout did not resolve: `workflow-unknown` already refuses.
   if (layout && !('error' in layout) && p.planText) {
-    const r = planOnlyCheck(wf, p.planText, p.projectDir, p.planFile)
+    const r = await planOnlyCheck(wf, p.planText, p.projectDir, p.planFile)
     if ('failing' in r)
       for (const c of r.failing)
         add('plan-only-check-fails', 'major', `plan-only check ${c.name}`,
@@ -1133,7 +1135,7 @@ const lint = (p: Plan, agentExists: (name: string) => boolean = n => agentResolv
         'args.goalCheck',
         'goalCheck is declared but empty; omit the field for a judge-only hold rather than arming on nothing',
       )
-    else for (const x of holdLintCriticals(gc)) add(x.rule, 'critical', 'args.goalCheck', x.message, gc)
+    else for (const x of await holdLintCriticals(gc)) add(x.rule, 'critical', 'args.goalCheck', x.message, gc)
   }
 
   // R27 — `goalSettledBy` releases the hold with no judge, and a token naming nothing never settles,
@@ -1193,10 +1195,9 @@ const workflowOf = (md?: string): string => {
 }
 
 /** What `bin/workflow-check <wf> --list` resolves from the layout, or why it could not. */
-const workflowLayout = (wf: string): { constraints: string[]; rules: string[] } | { error: string } => {
-  const { spawnSync } = require('node:child_process')
-  const r = spawnSync('python3', [require('node:path').join(PLUGIN_ROOT, 'bin', 'workflow-check'), wf, '--list'],
-    { encoding: 'utf8', timeout: 60_000 })
+const workflowLayout = async (wf: string): Promise<{ constraints: string[]; rules: string[] } | { error: string }> => {
+  const r = await spawn(['python3', require('node:path').join(PLUGIN_ROOT, 'bin', 'workflow-check'), wf, '--list'],
+    { timeoutMs: 60_000 })
   try {
     const j = JSON.parse(r.stdout)
     if (r.status === 0 && Array.isArray(j.constraints) && Array.isArray(j.rules)) return j
@@ -1213,8 +1214,7 @@ type PlanOnly = { clean: true } | { failing: { name: string; evidence: string }[
  * its finding lines; anything else that is not exit 0 (a crash, a timeout, python3 missing) is
  * `unrun` and names the fault, so the rule fails closed.
  */
-const planOnlyCheck = (wf: string, planText: string, projectDir?: string, planFile?: string): PlanOnly => {
-  const { spawnSync } = require('node:child_process')
+const planOnlyCheck = async (wf: string, planText: string, projectDir?: string, planFile?: string): Promise<PlanOnly> => {
   const fs = require('node:fs')
   const path = require('node:path')
   let dir: string | undefined
@@ -1229,8 +1229,8 @@ const planOnlyCheck = (wf: string, planText: string, projectDir?: string, planFi
   try {
     const plan = dir ? path.join(dir, 'plan.md') : planFile
     const project = projectDir || (dir ?? path.dirname(planFile))
-    const r = spawnSync('python3', [path.join(PLUGIN_ROOT, 'bin', 'workflow-check'), wf, '--plan-only', '--plan', plan, '--project-dir', project],
-      { encoding: 'utf8', timeout: 120_000 })
+    const r = await spawn(['python3', path.join(PLUGIN_ROOT, 'bin', 'workflow-check'), wf, '--plan-only', '--plan', plan, '--project-dir', project],
+      { timeoutMs: 120_000 })
     if (r.status === 0) return { clean: true }
     // The report: a count line, then one `<constraint> exit <rc>:` block per failing constraint. A
     // constraint prints the plan's path absolute or relative to the project dir; either way it is
@@ -1254,8 +1254,8 @@ const planOnlyCheck = (wf: string, planText: string, projectDir?: string, planFi
           return { name: b.name, evidence: clip((found.length ? found : b.lines).join(' | ')) }
         }),
       }
-    const fault = r.error
-      ? (r.error as any).code === 'ETIMEDOUT' ? 'timed out after 120 s' : r.error.message
+    const fault = r.error ? r.error.message
+      : r.timedOut ? 'timed out after 120 s'
       : r.status === 1 ? 'exit 1 with no failing constraint in its report' : r.status === null ? `killed by ${r.signal}` : `exit ${r.status}`
     const crashed = blocks.filter(b => b.rc !== 1).map(b => `${b.name}: ${b.lines.join(' ')}`)
     const evidence = clip(crashed.join(' | ') || (r.stderr ?? '').trim().split('\n').pop() || '')
@@ -1360,19 +1360,18 @@ type DataOutputGaps =
  * `ds-dq.py --declarations` over the plan text — the ds runner itself, so the Key Columns grammar
  * has one parser. Out of process for the same reason as hold-lint, and fails closed the same way.
  */
-const dataOutputGaps = (p: Plan): DataOutputGaps => {
-  const { spawnSync } = require('node:child_process')
+const dataOutputGaps = async (p: Plan): Promise<DataOutputGaps> => {
   const dq = require('node:path').join(PLUGIN_ROOT, 'checks', 'ds', 'constraints', 'ds-dq.py')
   const dsCmd = p.mechanicalChecks.find(m => /--project-dir\s/.test(m.cmd))?.cmd
   const root = p.projectDir ?? dsCmd?.match(/--project-dir\s+(\S+)/)?.[1] ?? process.cwd()
-  const r = spawnSync('uv', ['run', '--quiet', '--no-project', '--with', 'polars', 'python3', dq, '--declarations', '--plan', '-', '--project-dir', root],
-    { input: p.planText, encoding: 'utf8', timeout: 120_000 })
+  const r = await spawn(['uv', 'run', '--quiet', '--no-project', '--with', 'polars', 'python3', dq, '--declarations', '--plan', '-', '--project-dir', root],
+    { input: p.planText, timeoutMs: 120_000 })
   try {
     const j = JSON.parse(r.stdout)
     if (j._error) return { error: j._error.detail }
     if (Array.isArray(j.outputs)) return j
   } catch {}
-  return { unchecked: true, error: `ds-dq --declarations did not run (${r.error?.message ?? `exit ${r.status}`}): ${(r.stderr ?? '').trim().slice(-200)}` }
+  return { unchecked: true, error: `ds-dq --declarations did not run (${r.error?.message ?? (r.timedOut ? 'timed out after 120 s' : `exit ${r.status}`)}): ${r.stderr.trim().slice(-200)}` }
 }
 
 /**
@@ -1385,15 +1384,14 @@ const dataOutputGaps = (p: Plan): DataOutputGaps => {
  * FAILS CLOSED: a lint that cannot run is reported as a critical rather than passed over, because the
  * alternative is a dispatch that arms a hold on an unlinted string and says nothing.
  */
-const holdLintCriticals = (check: string): { rule: string; message: string }[] => {
-  const { spawnSync } = require('node:child_process')
+const holdLintCriticals = async (check: string): Promise<{ rule: string; message: string }[]> => {
   const lint = require('node:path').join(import.meta.dir, '..', '..', 'work', 'scripts', 'hold-lint.ts')
-  const r = spawnSync('bun', [lint, check], { encoding: 'utf8', timeout: 60_000 })
+  const r = await spawn(['bun', lint, check], { timeoutMs: 60_000 })
   if (r.error || r.status === null || r.status > 1)
     return [{
       rule: 'goalcheck-unlintable',
       message:
-        `hold-lint.ts could not lint this goalCheck (${r.error?.message ?? `exit ${r.status}`}), so nothing ` +
+        `hold-lint.ts could not lint this goalCheck (${r.error?.message ?? (r.timedOut ? 'timed out after 60 s' : r.status === null ? `killed by ${r.signal}` : `exit ${r.status}`)}), so nothing ` +
         'has checked the string the dispatch will arm a hold on',
     }]
   const out: { rule: string; message: string }[] = []
@@ -1441,15 +1439,14 @@ const runContext = (_argsPath: string, j: any): Partial<Plan> => {
  * The block's args with `lens`/`authorityExtra` presets expanded by the same expand-presets.py
  * work-dispatch.sh runs, so a preset lens is graded on the text that will be dispatched.
  */
-const expandPresets = (args: object): any => {
-  const { spawnSync } = require('node:child_process')
-  const r = spawnSync('python3', [require('node:path').join(import.meta.dir, 'expand-presets.py'), '--plugin-root', PLUGIN_ROOT],
-    { input: JSON.stringify(args), encoding: 'utf8', timeout: 30_000 })
+const expandPresets = async (args: object): Promise<any> => {
+  const r = await spawn(['python3', require('node:path').join(import.meta.dir, 'expand-presets.py'), '--plugin-root', PLUGIN_ROOT],
+    { input: JSON.stringify(args), timeoutMs: 30_000 })
   if (r.status !== 0) throw new Error((r.stderr || '').trim() || `expand-presets.py exited ${r.status ?? r.signal}`)
   return JSON.parse(r.stdout)
 }
 
-const parsePlanMarkdown = (md: string): Plan => {
+const parsePlanMarkdown = async (md: string): Promise<Plan> => {
   const m = /<!--\s*work:dispatch\s*([\s\S]*?)-->/.exec(md)
   if (!m) return parseMarkdown(md)
   let block: any
@@ -1461,7 +1458,7 @@ const parsePlanMarkdown = (md: string): Plan => {
   if (!block || typeof block.args !== 'object' || block.args === null || Array.isArray(block.args))
     throw new Error('work:dispatch block needs an args object')
   return {
-    ...parseArgs(expandPresets(block.args)),
+    ...parseArgs(await expandPresets(block.args)),
     runSizingText: sectionText(md, /Run sizing/i),
     planText: md,
     tableArity: parseMarkdown(md).tableArity,
@@ -1470,7 +1467,7 @@ const parsePlanMarkdown = (md: string): Plan => {
 
 // ---------------------------------------------------------------- main
 
-const main = () => {
+const main = async () => {
   const args = process.argv.slice(2)
   const asJson = args.includes('--json')
   // --graph prints the shape and nothing else, and always exits 0: it is information, not a gate.
@@ -1487,7 +1484,7 @@ const main = () => {
     if (path === '-' || path.endsWith('.json')) {
       const j = JSON.parse(raw)
       plan = { ...parseArgs(j), ...runContext(path, j) }
-    } else plan = { ...parsePlanMarkdown(raw), planFile: require('node:path').resolve(path) }
+    } else plan = { ...(await parsePlanMarkdown(raw)), planFile: require('node:path').resolve(path) }
   } catch (e) {
     console.error(`plan-lint: cannot read or parse ${path}: ${(e as Error).message}`)
     process.exit(2)
@@ -1505,7 +1502,7 @@ const main = () => {
     process.exit(2)
   }
 
-  const findings = lint(plan)
+  const findings = await lint(plan)
   if (asJson) {
     console.log(
       JSON.stringify({ path, tasks: plan.tasks.length, graph: taskGraph(plan.tasks), findings }, null, 2),

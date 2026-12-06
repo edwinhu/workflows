@@ -66,11 +66,11 @@ function walk(dir: string): string[] {
 
 /** absolute file -> added line numbers (null = every line). With a valid WORK_RUN_BASELINE (the tree work-checks.sh
  *  exports) "added" means added since that tree, so WIP already present at dispatch is not the run's; else over HEAD. */
-export function addedLines(target: string): Map<string, Set<number> | null> {
+export async function addedLines(target: string): Promise<Map<string, Set<number> | null>> {
   target = realpathSync(target)
   const base = process.env.WORK_RUN_BASELINE
   if (base && /^[0-9a-f]{40,64}$/.test(base)) {
-    const ranges = changedRanges(target, base)
+    const ranges = await changedRanges(target, base)
     if (ranges) {
       const out = new Map<string, Set<number> | null>()
       const prefix = resolve(target) + '/'
@@ -156,10 +156,10 @@ export function gateLaw(target: string): Finding[] {
   return out
 }
 
-export function lint(target: string): Finding[] {
+export async function lint(target: string): Promise<Finding[]> {
   target = realpathSync(target)
   const findings: Finding[] = [...gateLaw(target)]
-  for (const [file, lines] of addedLines(target)) {
+  for (const [file, lines] of await addedLines(target)) {
     if (!TEXT_EXT.test(file) || TEST_PATH.test(relative(target, file)) || !existsSync(file)) continue
     const text = readFileSync(file, 'utf8').split('\n')
     text.forEach((t, i) => {
@@ -179,7 +179,7 @@ if (import.meta.main) {
     process.exit(2)
   }
   try {
-    const findings = lint(realpathSync(target))
+    const findings = await lint(realpathSync(target))
     if (argv.includes('--json')) console.log(JSON.stringify({ findings }))
     else for (const f of findings) console.log(`${f.file}:${f.line}  ${f.rule}\n    ${f.text}`)
     console.error(`authoring-lint: ${findings.length} finding(s) over the added lines under ${target}`)

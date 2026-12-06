@@ -342,7 +342,7 @@ async function statesOf(args: string[]) {
   return states;
 }
 
-test('changedRanges: -U0 hunks of tracked files, a deletion as a half-line point, untracked = all lines', () => {
+test('changedRanges: -U0 hunks of tracked files, a deletion as a half-line point, untracked = all lines', async () => {
   const { d, git } = repo('rule-check-ranges-');
   try {
     fs.writeFileSync(join(d, 'a.py'), Array.from({ length: 10 }, (_, i) => `l${i + 1}`).join('\n') + '\n');
@@ -355,7 +355,7 @@ test('changedRanges: -U0 hunks of tracked files, a deletion as a half-line point
     now.splice(9, 1);                 // old line 9 deleted: new lines 9 and 10 are l8 and l10
     fs.writeFileSync(join(d, 'a.py'), now.join('\n') + '\n');
     fs.writeFileSync(join(d, 'new.py'), 'a = 1\nb = 2\nc = 3\n');
-    const r = changedRanges(d)!;
+    const r = (await changedRanges(d))!;
     const real = fs.realpathSync(d);
     expect(r[join(real, 'a.py')]).toEqual([[5, 5], [8, 8], [9.5, 9.5]]);
     expect(r[join(real, 'new.py')]).toEqual([[1, 4]]);
@@ -365,10 +365,10 @@ test('changedRanges: -U0 hunks of tracked files, a deletion as a half-line point
   }
 });
 
-test('changedRanges is null outside a git repo', () => {
+test('changedRanges is null outside a git repo', async () => {
   const d = mkTmp('rule-check-norepo-');
   try {
-    expect(changedRanges(d)).toBeNull();
+    expect(await changedRanges(d)).toBeNull();
   } finally {
     fs.rmSync(d, { recursive: true, force: true });
   }
@@ -903,7 +903,7 @@ test('A1: no check anywhere in the package tree still fires, filed against the t
   expect(res.exitCode).toBe(2);
 });
 
-test('[harness-paths] untracked .work/ and harness .planning/ files are dropped from changedFiles and changedRanges while authored .planning/ nouns stay visible', () => {
+test('[harness-paths] untracked .work/ and harness .planning/ files are dropped from changedFiles and changedRanges while authored .planning/ nouns stay visible', async () => {
   const { d, git } = repo('rule-check-harness-paths-');
   try {
     fs.mkdirSync(join(d, 'src'), { recursive: true });
@@ -921,14 +921,14 @@ test('[harness-paths] untracked .work/ and harness .planning/ files are dropped 
     fs.writeFileSync(join(d, 'src/new.py'), 'y = 2\n');
 
     for (const base of [undefined, since]) {
-      const files = changedFiles(d, base);
+      const files = await changedFiles(d, base);
       expect(files.some(p => p.endsWith('src/new.py'))).toBe(true);
       expect(files.some(p => p.includes('.work/r/digest.md'))).toBe(false);
       expect(files.some(p => p.includes('.planning/ACTIVE_WORKFLOW.md'))).toBe(false);
       expect(files.some(p => p.includes('.planning/.state/review.json'))).toBe(false);
       expect(files.some(p => p.endsWith('.planning/CSV-NOTES.md'))).toBe(true);
 
-      const ranges = changedRanges(d, base);
+      const ranges = await changedRanges(d, base);
       expect(ranges).not.toBeNull();
       const keys = Object.keys(ranges!);
       expect(keys.some(p => p.endsWith('src/new.py'))).toBe(true);

@@ -275,8 +275,8 @@ way — `ds-reviewer` is read-only by tools allowlist — because Explore's prom
 preloaded skill or CLAUDE.md reaches it; the lens carries the four aggregates (the index) in its own `refs` and the rule bodies its checklist grades in the same `refs`. The lens returns schema-validated JSON through StructuredOutput, and the runner writes lens.json. The lens has no Bash, so it cannot re-run anything: a claim that needs a run is reported as unverified, never graded from the code.
 
 Add `${CLAUDE_PLUGIN_ROOT}/skills/ds/references/competing-hypothesis.md` to a task's `refs` when
-that task is a diagnosis rather than a build. `authorityExtra` names it; `refs` is what makes an
-implementer read it in full.
+that task is a diagnosis rather than a build. `authorityExtra` names it; `refs` is what puts its
+extract in the implementer's prompt.
 
 The runner's own contract suite, `${CLAUDE_PLUGIN_ROOT}/skills/ds/scripts/ds_dq_test.py`, is the
 `ds-dq-tests` leg of the one `mechanicalChecks` entry.
@@ -298,6 +298,6 @@ evidence for that conversation, not human acceptance.
 | `DQ4`/`DQ6` reported `N/A` | read the `N/A` as the runner having checked them | an `N/A` on a present output is not a third kind of pass (an absent one is FAIL) — the runner computes neither and an `N/A` never sets its non-zero exit; Jev's DQ4 and DQ6 verdicts decide them |
 | Per-document LLM coding or extraction | fan out agents to read each document, or merge unverified extraction outputs | launch a `batch-router`-picked batch job on pre-cut excerpts (1-request sync test first), emit provenance per `LARGE_RUN`, and gate any merge on `verify_provenance.py verify` exit 0 |
 | A judgement that depends on the constraint index | dispatch a built-in agent (`Explore`, `Plan`, `general-purpose`) | their prompts are predefined, no preloaded skill reaches them and they skip the CLAUDE.md hierarchy, so the constraints are graded from memory — dispatch a custom agent whose body you control, like `ds-reviewer` |
-| Handing a doer the constraint aggregates | name the four paths in the task prompt's prose, or copy the aggregates into a skill | prose is discretionary and a copy is a second source of truth `tests/constraints-no-duplication.test.ts` fails on — put the four canonical paths in the task's `refs`, which `work` defines as reads the doer owes in full |
+| Handing a doer the constraint aggregates | name the four paths in the task prompt's prose, or copy the aggregates into a skill | prose is discretionary and a copy is a second source of truth `tests/constraints-no-duplication.test.ts` fails on — put the four canonical paths in the task's `refs`, which `work` inlines as binding extracts in the doer's prompt |
 | Project state | write a `SPEC.md`, `STATE.md` or `LEARNINGS.md` | competing state makes progress ambiguous — the approved plan is the authority and `work` hashes it |
 | Something `work` does not obviously do | write a `ds/workflow.js` | ask which `work` parameter is missing — `mechanicalChecks` is what makes the DQ runner the gate |

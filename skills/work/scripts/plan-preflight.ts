@@ -26,6 +26,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { parseArgs, parseMarkdown, commandsIn, type Plan } from './plan-lint.ts'
+import { spawn } from './lib/spawn.ts'
 
 type Probe = {
   kind: 'redCommand' | 'mechanical' | 'acceptance'
@@ -47,41 +48,10 @@ type Defect = {
 const DANGEROUS =
   /\b(systemctl|launchctl|reboot|shutdown|rm\s+-rf|git\s+(push|commit|reset\s+--hard)|sendmail|swaks|mail\s+-s)\b|:1143\b|--port\s+1143/
 
-/** How long after the probe exits to keep waiting for its pipes to close. */
-const PIPE_GRACE_MS = 3000
-
-/** Async, because a synchronous spawn blocks the worker's event loop, and under bun 1.4 a missed
- * child exit then left the worker spinning beside a zombie until the suite's wall cap. */
+/** `bash -c cmd`, awaited, never a sync spawn. `timeoutSec` 0 means no timeout. */
 const run = async (cmd: string, cwd: string, timeoutSec: number): Promise<{ status: number | null; ms: number; output: string }> => {
-  const t0 = Date.now()
-  let proc: ReturnType<typeof Bun.spawn<'ignore', 'pipe', 'pipe'>>
-  try {
-    proc = Bun.spawn(['bash', '-c', cmd], { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
-  } catch {
-    return { status: null, ms: Date.now() - t0, output: '' }
-  }
-  // SIGKILL: a probe that traps SIGTERM would otherwise outlive its timeout. 0 means no timeout.
-  const timer = timeoutSec > 0 ? setTimeout(() => proc.kill('SIGKILL'), timeoutSec * 1000) : undefined
-  // A grandchild that inherited a pipe keeps it open after the probe exits, so EOF is awaited only
-  // for a short grace once `exited` resolves.
-  const out: string[] = []
-  const err: string[] = []
-  const drain = async (s: ReadableStream<Uint8Array>, into: string[]) => {
-    const dec = new TextDecoder()
-    for await (const chunk of s) into.push(dec.decode(chunk, { stream: true }))
-    into.push(dec.decode())
-  }
-  const readers = Promise.all([drain(proc.stdout, out), drain(proc.stderr, err)]).catch(() => {})
-  try {
-    const code = await proc.exited
-    let grace: ReturnType<typeof setTimeout> | undefined
-    await Promise.race([readers, new Promise(r => (grace = setTimeout(r, PIPE_GRACE_MS)))])
-    clearTimeout(grace)
-    const output = [out.join(''), err.join('')].filter(Boolean).join('\n')
-    return { status: proc.signalCode ? null : code, ms: Date.now() - t0, output }
-  } finally {
-    clearTimeout(timer)
-  }
+  const r = await spawn(['bash', '-c', cmd], { cwd, timeoutMs: timeoutSec * 1000 })
+  return { status: r.status, ms: r.ms, output: [r.stdout, r.stderr].filter(Boolean).join('\n') }
 }
 
 /** leg_counts.py emits two COULD-NOT-CHECK forms: a leg that printed no count line (cannot run) and

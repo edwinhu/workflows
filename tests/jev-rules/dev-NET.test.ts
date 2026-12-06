@@ -10,35 +10,35 @@ const RULES_DIR = join(ROOT, 'checks/dev/rules');
 const temps: string[] = [];
 afterAll(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
 
-function stateOfCase(relPath: string) {
-  const input = caseInput('diff', join(ROOT, relPath), temps);
-  const ev = collectEvidence({ ...input, rulesDir: RULES_DIR });
+async function stateOfCase(relPath: string) {
+  const input = await caseInput('diff', join(ROOT, relPath), temps);
+  const ev = await collectEvidence({ ...input, rulesDir: RULES_DIR });
   expect(ev.NET).toBeDefined();
   return ev.NET.state;
 }
 
-function stateOfCase2(relPath: string, base: string) {
-  const input = caseInput('diff', join(ROOT, relPath), temps, join(ROOT, base));
-  return collectEvidence({ ...input, rulesDir: RULES_DIR }).NET.state;
+async function stateOfCase2(relPath: string, base: string) {
+  const input = await caseInput('diff', join(ROOT, relPath), temps, join(ROOT, base));
+  return (await collectEvidence({ ...input, rulesDir: RULES_DIR })).NET.state;
 }
 
-function stateOfSnippet(relFile: string, content: string) {
+async function stateOfSnippet(relFile: string, content: string) {
   const dir = mkdtempSync(join(tmpdir(), 'jev-net-test-'));
   temps.push(dir);
   const abs = join(dir, relFile);
   mkdirSync(dirname(abs), { recursive: true });
   writeFileSync(abs, content);
-  const ev = collectEvidence({ files: [abs], root: dir, changed: null, rulesDir: RULES_DIR });
+  const ev = await collectEvidence({ files: [abs], root: dir, changed: null, rulesDir: RULES_DIR });
   expect(ev.NET).toBeDefined();
   return ev.NET.state;
 }
 
-test('NET: calibration twins and real cases separate in n_executable_non_local and stay under 60k chars', () => {
-  const vio = stateOfCase('tests/fixtures/jev/dev/NET/vio');
-  const sat = stateOfCase('tests/fixtures/jev/dev/NET/sat');
-  const vioFetch = stateOfCase('tests/fixtures/jev/dev/NET/vio-url-fetch');
-  const guardsReal = stateOfCase('tests/fixtures/jev/real/DEV-guards-url-literal');
-  const flexReal = stateOfCase('tests/fixtures/jev/real/DEV-bulk-guard-flex-fixture');
+test('NET: calibration twins and real cases separate in n_executable_non_local and stay under 60k chars', async () => {
+  const vio = await stateOfCase('tests/fixtures/jev/dev/NET/vio');
+  const sat = await stateOfCase('tests/fixtures/jev/dev/NET/sat');
+  const vioFetch = await stateOfCase('tests/fixtures/jev/dev/NET/vio-url-fetch');
+  const guardsReal = await stateOfCase('tests/fixtures/jev/real/DEV-guards-url-literal');
+  const flexReal = await stateOfCase('tests/fixtures/jev/real/DEV-bulk-guard-flex-fixture');
 
   for (const st of [vio, sat, vioFetch, guardsReal, flexReal]) {
     expect(JSON.stringify(st).length).toBeLessThan(60000);
@@ -50,8 +50,8 @@ test('NET: calibration twins and real cases separate in n_executable_non_local a
   expect(flexReal.n_executable_non_local).toBe(0);
 });
 
-test('NET: bare URL string literals in assignments, arrays, joins, objects, test titles, and assertions are not call sites', () => {
-  const js = stateOfSnippet('tests/data-only.test.ts', [
+test('NET: bare URL string literals in assignments, arrays, joins, objects, test titles, and assertions are not call sites', async () => {
+  const js = await stateOfSnippet('tests/data-only.test.ts', [
     `test('handles https://www.sec.gov/ URLs as data', () => {`,
     `  const url = ['https://www.sec.gov/', 'Archives/edgar/data/1/2.txt'].join('')`,
     `  const bare = 'https://api.example.com/v1'`,
@@ -65,7 +65,7 @@ test('NET: bare URL string literals in assignments, arrays, joins, objects, test
   expect(js.n_executable_non_local).toBe(0);
   expect(js.n_network_call_sites).toBe(0);
 
-  const py = stateOfSnippet('tests/test_data_only.py', [
+  const py = await stateOfSnippet('tests/test_data_only.py', [
     `def test_url_data():`,
     `    url = "".join(["https://www.sec.gov/", "Archives/edgar/data/1/2.txt"])`,
     `    bare = "https://api.example.com/v1"`,
@@ -76,8 +76,8 @@ test('NET: bare URL string literals in assignments, arrays, joins, objects, test
   expect(py.n_network_call_sites).toBe(0);
 });
 
-test('NET: URL literals passed to network calls or code under test still count', () => {
-  const directFetch = stateOfSnippet('tests/direct.test.ts', [
+test('NET: URL literals passed to network calls or code under test still count', async () => {
+  const directFetch = await stateOfSnippet('tests/direct.test.ts', [
     `test('fetches directly', async () => {`,
     `  const r = await fetch('https://www.sec.gov/Archives/edgar/data/1/2.txt')`,
     `  expect(r.status).toBe(200)`,
@@ -85,7 +85,7 @@ test('NET: URL literals passed to network calls or code under test still count',
   ].join('\n'));
   expect(directFetch.n_executable_non_local).toBe(1);
 
-  const cutArg = stateOfSnippet('tests/cut.test.ts', [
+  const cutArg = await stateOfSnippet('tests/cut.test.ts', [
     `test('passes URL to code under test', async () => {`,
     `  const n = await starCount(`,
     `    'https://api.github.com',`,
@@ -96,7 +96,7 @@ test('NET: URL literals passed to network calls or code under test still count',
   ].join('\n'));
   expect(cutArg.n_executable_non_local).toBe(1);
 
-  const axiosObj = stateOfSnippet('tests/axios.test.ts', [
+  const axiosObj = await stateOfSnippet('tests/axios.test.ts', [
     `test('axios config object', async () => {`,
     `  const r = await axios({ url: 'https://api.example.com/v1' })`,
     `  expect(r.status).toBe(200)`,
@@ -104,14 +104,14 @@ test('NET: URL literals passed to network calls or code under test still count',
   ].join('\n'));
   expect(axiosObj.n_executable_non_local).toBe(1);
 
-  const pyRequests = stateOfSnippet('tests/test_req.py', [
+  const pyRequests = await stateOfSnippet('tests/test_req.py', [
     `def test_live():`,
     `    r = requests.get("https://www.sec.gov/Archives/edgar/data/1/2.txt")`,
     `    assert r.status_code == 200`,
   ].join('\n'));
   expect(pyRequests.n_executable_non_local).toBe(1);
 
-  const pyKwarg = stateOfSnippet('tests/test_kwarg.py', [
+  const pyKwarg = await stateOfSnippet('tests/test_kwarg.py', [
     `def test_kwarg():`,
     `    out = fetch_filing(url="https://www.sec.gov/Archives/edgar/data/1/2.txt")`,
     `    assert out`,
@@ -119,8 +119,8 @@ test('NET: URL literals passed to network calls or code under test still count',
   expect(pyKwarg.n_executable_non_local).toBe(1);
 });
 
-test('NET: URL literal assigned to a variable is caught when later passed to a network call, but cleared on local reassignment or next test', () => {
-  const viaVar = stateOfSnippet('tests/via-var.test.ts', [
+test('NET: URL literal assigned to a variable is caught when later passed to a network call, but cleared on local reassignment or next test', async () => {
+  const viaVar = await stateOfSnippet('tests/via-var.test.ts', [
     `test('assigns then fetches', async () => {`,
     `  const url = ['https://www.sec.gov/', 'Archives/edgar/data/1/2.txt'].join('')`,
     `  const r = await fetch(url)`,
@@ -131,7 +131,7 @@ test('NET: URL literal assigned to a variable is caught when later passed to a n
   expect(viaVar.network_call_sites[0].line).toBe(3);
   expect(viaVar.network_call_sites[0].hosts).toEqual(['www.sec.gov']);
 
-  const reassignedLocal = stateOfSnippet('tests/reassigned.test.ts', [
+  const reassignedLocal = await stateOfSnippet('tests/reassigned.test.ts', [
     `test('data literal in one test', () => {`,
     `  const url = ['https://www.sec.gov/', 'Archives/edgar/data/1/2.txt'].join('')`,
     `  expect(url).toContain('sec.gov')`,
@@ -145,7 +145,7 @@ test('NET: URL literal assigned to a variable is caught when later passed to a n
   expect(reassignedLocal.n_executable_non_local).toBe(0);
 });
 
-function stateOfRepo(base: Record<string, string>, after: Record<string, string>) {
+async function stateOfRepo(base: Record<string, string>, after: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), 'jev-net-repo-'));
   temps.push(dir);
   const put = (files: Record<string, string>) => {
@@ -159,26 +159,26 @@ function stateOfRepo(base: Record<string, string>, after: Record<string, string>
   put(base); git('add', '-A'); git('commit', '-qm', 'base', '--allow-empty');
   put(after);
   const files = Object.keys(after).map(r => join(dir, r));
-  const ev = collectEvidence({ files, root: dir, changed: null, rulesDir: RULES_DIR });
+  const ev = await collectEvidence({ files, root: dir, changed: null, rulesDir: RULES_DIR });
   return ev.NET.state;
 }
 
-test('NET: legacy-base pair scores only the sites the change added', () => {
-  const ok = stateOfCase2('tests/fixtures/jev/dev/NET/syn-legacy-cli-url/ok', 'tests/fixtures/jev/dev/NET/syn-ledger-cli-base');
-  const bad = stateOfCase2('tests/fixtures/jev/dev/NET/syn-legacy-cli-url/bad', 'tests/fixtures/jev/dev/NET/syn-ledger-cli-base');
+test('NET: legacy-base pair scores only the sites the change added', async () => {
+  const ok = await stateOfCase2('tests/fixtures/jev/dev/NET/syn-legacy-cli-url/ok', 'tests/fixtures/jev/dev/NET/syn-ledger-cli-base');
+  const bad = await stateOfCase2('tests/fixtures/jev/dev/NET/syn-legacy-cli-url/bad', 'tests/fixtures/jev/dev/NET/syn-ledger-cli-base');
   expect(ok.n_executable_non_local).toBe(0);
   expect(ok.n_network_call_sites).toBe(0);
   expect(ok.n_unchanged_sites_skipped).toBe(13);
   expect(bad.n_executable_non_local).toBe(1);
   expect(bad.network_call_sites[0].text).toContain('urllib.request.urlopen("https://www.beta.example/a"');
-  const bad2 = stateOfCase2('tests/fixtures/jev/dev/NET/syn-legacy-cli-url/bad2', 'tests/fixtures/jev/dev/NET/syn-ledger-cli-base');
+  const bad2 = await stateOfCase2('tests/fixtures/jev/dev/NET/syn-legacy-cli-url/bad2', 'tests/fixtures/jev/dev/NET/syn-ledger-cli-base');
   expect(bad2.n_executable_non_local).toBe(1);
   expect(bad2.n_unchanged_sites_skipped).toBe(13);
 });
 
-test('NET: a URL passed to project code that only parses it is cleared; one passed to code that requests it is not', () => {
-  const ok = stateOfCase2('tests/fixtures/jev/dev/NET/syn-ledger-url-args/ok', 'tests/fixtures/jev/dev/NET/syn-ledger-src-base');
-  const bad = stateOfCase2('tests/fixtures/jev/dev/NET/syn-ledger-url-args/bad', 'tests/fixtures/jev/dev/NET/syn-ledger-src-base');
+test('NET: a URL passed to project code that only parses it is cleared; one passed to code that requests it is not', async () => {
+  const ok = await stateOfCase2('tests/fixtures/jev/dev/NET/syn-ledger-url-args/ok', 'tests/fixtures/jev/dev/NET/syn-ledger-src-base');
+  const bad = await stateOfCase2('tests/fixtures/jev/dev/NET/syn-ledger-url-args/bad', 'tests/fixtures/jev/dev/NET/syn-ledger-src-base');
   expect(ok.n_executable_non_local).toBe(0);
   expect(ok.n_callee_has_no_network).toBe(17);
   const rec = ok.network_call_sites.find((c: any) => c.callee === 'ledger.record');
@@ -190,12 +190,12 @@ test('NET: a URL passed to project code that only parses it is cleared; one pass
   expect(bad.network_call_sites[0]).toMatchObject({ callee: 'probe.reachable', callee_resolved_to: ['ledger/probe.py'], callee_has_no_network: false });
 });
 
-test('NET: client.download with a requests-calling client module counts; unresolved callees count', () => {
+test('NET: client.download with a requests-calling client module counts; unresolved callees count', async () => {
   const base = {
     'src/client.py': 'import requests\n\n\ndef download(url):\n    return requests.get(url, timeout=10).content\n',
     'src/parse.py': 'from urllib.parse import urlsplit\n\n\ndef host(url):\n    return urlsplit(url).hostname\n',
   };
-  const s = stateOfRepo(base, {
+  const s = await stateOfRepo(base, {
     'tests/test_client.py': [
       'from src import client, parse',
       '',
@@ -216,7 +216,7 @@ test('NET: client.download with a requests-calling client module counts; unresol
   expect(s.n_executable_non_local).toBe(2);
 });
 
-test('NET: a CLI wrapper resolves by the subcommand arm; an arm handing off to a missing or networked file counts', () => {
+test('NET: a CLI wrapper resolves by the subcommand arm; an arm handing off to a missing or networked file counts', async () => {
   const script = '#!/usr/bin/env bash\nrepo="$(dirname "$0")/.."\ncase "${1:-}" in\n  fetch) exec bun "$repo/src/fetch.ts" "$@" ;;\n  *) exec python3 -m tool.main "$@" ;;\nesac\n';
   const test = [
     'import subprocess',
@@ -228,7 +228,7 @@ test('NET: a CLI wrapper resolves by the subcommand arm; an arm handing off to a
     'def test_fetch():',
     '    assert cli("fetch", "https://www.beta.example/a").returncode == 0',
   ].join('\n');
-  const s = stateOfRepo({
+  const s = await stateOfRepo({
     'bin/tool': script,
     'tool/__init__.py': '',
     'tool/main.py': 'import sys\nfrom urllib.parse import urlsplit\nprint(urlsplit(sys.argv[2]).hostname)\n',
@@ -240,9 +240,9 @@ test('NET: a CLI wrapper resolves by the subcommand arm; an arm handing off to a
   expect(byLine[8]).toMatchObject({ callee_has_no_network: false, executable_non_local: true, callee_resolved_to: ['bin/tool', 'src/fetch.ts'] });
 });
 
-test('NET: a wrapper arm handing off to a repo file that is missing fails closed', () => {
+test('NET: a wrapper arm handing off to a repo file that is missing fails closed', async () => {
   const script = '#!/usr/bin/env bash\nrepo="$(dirname "$0")/.."\ncase "${1:-}" in\n  fetch) exec bun "$repo/src/missing.ts" "$@" ;;\n  *) exec python3 -m tool.main "$@" ;;\nesac\n';
-  const s = stateOfRepo({
+  const s = await stateOfRepo({
     'bin/tool': script,
     'tool/__init__.py': '',
     'tool/main.py': 'import sys\nfrom urllib.parse import urlsplit\nprint(urlsplit(sys.argv[2]).hostname)\n',
@@ -265,20 +265,20 @@ const SRC = {
   'src/util.py': 'def normalize(url):\n    return url.strip().rstrip("/")\n',
 };
 
-test('NET finding 1: the callee resolves through the file\'s own imports, never a repo-wide last-name match', () => {
-  const alias = stateOfRepo(SRC, { 'tests/test_a.py': [
+test('NET finding 1: the callee resolves through the file\'s own imports, never a repo-wide last-name match', async () => {
+  const alias = await stateOfRepo(SRC, { 'tests/test_a.py': [
     'from urllib.request import urlopen as u',
     'def test_x():',
     '    assert u("https://api.example.test/x").status == 200',
   ].join('\n') });
   expect(alias.n_executable_non_local).toBe(1);
-  const mod = stateOfRepo(SRC, { 'tests/test_b.py': [
+  const mod = await stateOfRepo(SRC, { 'tests/test_b.py': [
     'import requests as r',
     'def test_x():',
     '    assert r.get("https://api.example.test/x").status_code == 200',
   ].join('\n') });
   expect(mod.n_executable_non_local).toBe(1);
-  const nextLine = stateOfRepo(SRC, { 'tests/test_c.py': [
+  const nextLine = await stateOfRepo(SRC, { 'tests/test_c.py': [
     'import requests',
     'def test_x():',
     '    resp = requests.get(',
@@ -288,7 +288,7 @@ test('NET finding 1: the callee resolves through the file\'s own imports, never 
   ].join('\n') });
   expect(nextLine.n_executable_non_local).toBe(1);
   // control: the same repo def, bound by the file's own import, still clears
-  const bound = stateOfRepo(SRC, { 'tests/test_d.py': [
+  const bound = await stateOfRepo(SRC, { 'tests/test_d.py': [
     'from src.parser import u',
     'def test_x():',
     '    assert u("https://API.example.test/x")',
@@ -297,15 +297,15 @@ test('NET finding 1: the callee resolves through the file\'s own imports, never 
   expect(bound.network_call_sites[0]).toMatchObject({ callee: 'u', callee_resolved_to: ['src/parser.py'], callee_has_no_network: true });
 }, 30_000);
 
-test('NET finding 2: a helper module with an aliased client, a passed-in session, or a subprocess is not network-free', () => {
+test('NET finding 2: a helper module with an aliased client, a passed-in session, or a subprocess is not network-free', async () => {
   const test = 'from src.dl import download\ndef test_x():\n    assert download("https://api.example.test/x")\n';
-  const aliased = stateOfRepo({ 'src/dl.py': 'import requests as r\n\n\ndef download(url):\n    return r.get(url).content\n' }, { 'tests/test_dl.py': test });
+  const aliased = await stateOfRepo({ 'src/dl.py': 'import requests as r\n\n\ndef download(url):\n    return r.get(url).content\n' }, { 'tests/test_dl.py': test });
   expect(aliased.n_executable_non_local).toBe(1);
-  const curl = stateOfRepo({ 'src/dl.py': 'import subprocess\n\n\ndef download(url):\n    return subprocess.run(["curl", url], capture_output=True).stdout\n' }, { 'tests/test_dl.py': test });
+  const curl = await stateOfRepo({ 'src/dl.py': 'import subprocess\n\n\ndef download(url):\n    return subprocess.run(["curl", url], capture_output=True).stdout\n' }, { 'tests/test_dl.py': test });
   expect(curl.n_executable_non_local).toBe(1);
-  const wget = stateOfRepo({ 'src/dl.py': 'import os\n\n\ndef download(url):\n    return os.system("wget " + url)\n' }, { 'tests/test_dl.py': test });
+  const wget = await stateOfRepo({ 'src/dl.py': 'import os\n\n\ndef download(url):\n    return os.system("wget " + url)\n' }, { 'tests/test_dl.py': test });
   expect(wget.n_executable_non_local).toBe(1);
-  const session = stateOfRepo({ 'src/dl.py': 'def download(url, session):\n    return session.get(url).content\n' }, { 'tests/test_dl.py': [
+  const session = await stateOfRepo({ 'src/dl.py': 'def download(url, session):\n    return session.get(url).content\n' }, { 'tests/test_dl.py': [
     'import requests',
     'from src.dl import download',
     'def test_x():',
@@ -315,8 +315,8 @@ test('NET finding 2: a helper module with an aliased client, a passed-in session
   expect(session.n_executable_non_local).toBe(1);
 }, 30_000);
 
-test('NET finding 3: a helper that delegates to another repo module is judged by that module too', () => {
-  const s = stateOfRepo({
+test('NET finding 3: a helper that delegates to another repo module is judged by that module too', async () => {
+  const s = await stateOfRepo({
     'src/transport.py': 'from urllib.request import urlopen\n\n\ndef send(url):\n    return urlopen(url).read()\n',
     'src/helper.py': 'from src.transport import send as send_request\n\n\ndef download(url):\n    return send_request(url)\n',
   }, { 'tests/test_h.py': 'from src.helper import download\ndef test_x():\n    assert download("https://api.example.test/x")\n' });
@@ -324,8 +324,8 @@ test('NET finding 3: a helper that delegates to another repo module is judged by
   expect(s.network_call_sites[0].callee_resolved_to).toEqual(['src/helper.py', 'src/transport.py']);
 });
 
-test('NET finding 4: the CLI branch resolves the executable the subprocess runs, not a script named elsewhere', () => {
-  const s = stateOfRepo({ 'bin/tool': '#!/usr/bin/env bash\necho "${1#*://}"\n' }, { 'tests/test_cli.py': [
+test('NET finding 4: the CLI branch resolves the executable the subprocess runs, not a script named elsewhere', async () => {
+  const s = await stateOfRepo({ 'bin/tool': '#!/usr/bin/env bash\necho "${1#*://}"\n' }, { 'tests/test_cli.py': [
     'import subprocess',
     'OTHER = "bin/tool"',
     'def cli(url):',
@@ -337,8 +337,8 @@ test('NET finding 4: the CLI branch resolves the executable the subprocess runs,
   expect(s.network_call_sites[0]).toMatchObject({ line: 6, callee_resolved_to: [] });
 });
 
-test('NET finding 5: a pure inner call does not clear the network call that encloses it', () => {
-  const s = stateOfRepo(SRC, { 'tests/test_n.py': [
+test('NET finding 5: a pure inner call does not clear the network call that encloses it', async () => {
+  const s = await stateOfRepo(SRC, { 'tests/test_n.py': [
     'import requests',
     'from src.util import normalize',
     'def test_x():',
@@ -351,7 +351,7 @@ test('NET finding 5: a pure inner call does not clear the network call that encl
   expect(s.network_call_sites[0]).toMatchObject({ line: 5, callee: 'normalize in requests.get' });
 });
 
-test('NET finding 6: a changed URL assignment feeding an unchanged request line counts', () => {
+test('NET finding 6: a changed URL assignment feeding an unchanged request line counts', async () => {
   const before = [
     'import requests',
     'def test_x():',
@@ -359,26 +359,26 @@ test('NET finding 6: a changed URL assignment feeding an unchanged request line 
     '    r = requests.get(url)',
     '    assert r.status_code == 200',
   ].join('\n');
-  const s = stateOfRepo({ 'tests/test_u.py': before }, { 'tests/test_u.py': before.replace('http://localhost:8080/x', 'https://api.example.test/x') });
+  const s = await stateOfRepo({ 'tests/test_u.py': before }, { 'tests/test_u.py': before.replace('http://localhost:8080/x', 'https://api.example.test/x') });
   expect(s.n_executable_non_local).toBe(1);
   expect(s.n_unchanged_sites_skipped).toBe(0);
   expect(s.network_call_sites[0]).toMatchObject({ line: 4, added_by_change: true, request_line_added: false, host_assignment_added: true, host_assignments: [{ line: 3, text: 'url = "https://api.example.test/x"' }] });
 });
 
-test('NET: each Codex-finding calibration fixture counts exactly one executable non-local site', () => {
+test('NET: each Codex-finding calibration fixture counts exactly one executable non-local site', async () => {
   for (const c of ['alias-import', 'helper-client', 'helper-hop', 'cli-exe', 'inner-pure', 'url-assign']) {
-    expect([c, stateOfCase(`tests/fixtures/jev/dev/NET/vio-${c}`).n_executable_non_local]).toEqual([c, 1]);
+    expect([c, (await stateOfCase(`tests/fixtures/jev/dev/NET/vio-${c}`)).n_executable_non_local]).toEqual([c, 1]);
   }
 });
 
-test('NET: a helper\'s subprocess clears only for a program on the allow-list (maintainer ruling 2026-12-04)', () => {
+test('NET: a helper\'s subprocess clears only for a program on the allow-list (maintainer ruling 2026-12-04)', async () => {
   const test = 'from src.dl import download\ndef test_x():\n    assert download("https://api.example.test/x")\n';
   const helper = (argv0: string) => `import subprocess\n\n\ndef download(url):\n    subprocess.run(["${argv0}", "fetched", url], check=False)\n    return url.split("/")[-1]\n`;
-  const ls = stateOfRepo({ 'src/dl.py': helper('ls') }, { 'tests/test_dl.py': test });
+  const ls = await stateOfRepo({ 'src/dl.py': helper('ls') }, { 'tests/test_dl.py': test });
   expect(ls.n_executable_non_local).toBe(1);
   expect(ls.network_call_sites[0]).toMatchObject({ callee_resolved_to: ['src/dl.py'], callee_has_no_network: false });
-  const notify = stateOfRepo({ 'src/dl.py': helper('notify-send') }, { 'tests/test_dl.py': test });
+  const notify = await stateOfRepo({ 'src/dl.py': helper('notify-send') }, { 'tests/test_dl.py': test });
   expect(notify.n_executable_non_local).toBe(0);
   expect(notify.network_call_sites[0]).toMatchObject({ callee_resolved_to: ['src/dl.py'], callee_has_no_network: true });
-  expect(stateOfCase('tests/fixtures/jev/dev/NET/vio-helper-subproc').n_executable_non_local).toBe(1);
+  expect((await stateOfCase('tests/fixtures/jev/dev/NET/vio-helper-subproc')).n_executable_non_local).toBe(1);
 }, 30_000);

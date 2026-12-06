@@ -44,16 +44,16 @@ function repo(): string {
   return d
 }
 
-test('diff scope: a committed climb is not reported; an added one is, with its line', () => {
+test('diff scope: a committed climb is not reported; an added one is, with its line', async () => {
   const d = repo()
-  expect(lint(join(d, 'skills', 'a'))).toEqual([])
+  expect(await lint(join(d, 'skills', 'a'))).toEqual([])
   writeFileSync(join(d, 'skills', 'a', 'SKILL.md'), `---\nname: a\ndescription: d\n---\n\nLegacy: ${CLIMB}\nNew: ${CLIMB}\n`)
   writeFileSync(join(d, 'skills', 'a', 'notes.md'), `| Excuse | Reality |\n`)
-  const f = lint(join(d, 'skills', 'a'))
+  const f = await lint(join(d, 'skills', 'a'))
   expect(f.map(x => `${x.file}:${x.line} ${x.rule.slice(0, 2)}`).sort()).toEqual(['SKILL.md:7 L1', 'notes.md:1 L2'])
 })
 
-test('WORK_RUN_BASELINE scopes the lint to the run: WIP present at dispatch is out, the run\'s own line is in; unset keeps HEAD scope', () => {
+test('WORK_RUN_BASELINE scopes the lint to the run: WIP present at dispatch is out, the run\'s own line is in; unset keeps HEAD scope', async () => {
   const d = repo()
   const sk = join(d, 'skills', 'a')
   const md = (...extra: string[]) => `---\nname: a\ndescription: d\n---\n\nLegacy: ${CLIMB}\n${extra.join('\n')}\n`
@@ -64,20 +64,20 @@ test('WORK_RUN_BASELINE scopes the lint to the run: WIP present at dispatch is o
   const prev = process.env.WORK_RUN_BASELINE
   try {
     process.env.WORK_RUN_BASELINE = base
-    expect(lint(sk)).toEqual([])
+    expect(await lint(sk)).toEqual([])
     writeFileSync(join(sk, 'SKILL.md'), md(`WIP: ${CLIMB}`, `Run: ${CLIMB}`))
-    expect(lint(sk).map(x => `${x.file}:${x.line}`)).toEqual(['SKILL.md:8'])
+    expect((await lint(sk)).map(x => `${x.file}:${x.line}`)).toEqual(['SKILL.md:8'])
     delete process.env.WORK_RUN_BASELINE
-    expect(lint(sk).map(x => `${x.file}:${x.line}`)).toEqual(['SKILL.md:7', 'SKILL.md:8'])
+    expect((await lint(sk)).map(x => `${x.file}:${x.line}`)).toEqual(['SKILL.md:7', 'SKILL.md:8'])
     process.env.WORK_RUN_BASELINE = 'not-a-tree'
-    expect(lint(sk).map(x => `${x.file}:${x.line}`)).toEqual(['SKILL.md:7', 'SKILL.md:8'])
+    expect((await lint(sk)).map(x => `${x.file}:${x.line}`)).toEqual(['SKILL.md:7', 'SKILL.md:8'])
   } finally {
     if (prev === undefined) delete process.env.WORK_RUN_BASELINE
     else process.env.WORK_RUN_BASELINE = prev
   }
 })
 
-test('a symlinked target is linted like its real path, with and without WORK_RUN_BASELINE', () => {
+test('a symlinked target is linted like its real path, with and without WORK_RUN_BASELINE', async () => {
   const d = repo()
   const sk = join(d, 'skills', 'a')
   const link = join(mkdtempSync(join(tmpdir(), 'authoring-lint-link-')), 'a')
@@ -89,11 +89,11 @@ test('a symlinked target is linted like its real path, with and without WORK_RUN
   const prev = process.env.WORK_RUN_BASELINE
   try {
     process.env.WORK_RUN_BASELINE = base
-    expect(lint(link).map(x => `${x.file}:${x.line}`)).toEqual(['SKILL.md:7'])
+    expect((await lint(link)).map(x => `${x.file}:${x.line}`)).toEqual(['SKILL.md:7'])
     const cli = spawnSync('bun', [LINT, '--target', link], { timeout: 120_000, encoding: 'utf8', env: process.env })
     expect(cli.status).toBe(1)
     delete process.env.WORK_RUN_BASELINE
-    expect(lint(link).map(x => `${x.file}:${x.line}`)).toEqual(['SKILL.md:7'])
+    expect((await lint(link)).map(x => `${x.file}:${x.line}`)).toEqual(['SKILL.md:7'])
   } finally {
     if (prev === undefined) delete process.env.WORK_RUN_BASELINE
     else process.env.WORK_RUN_BASELINE = prev
