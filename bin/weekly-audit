@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # weekly-audit — read-only weekly plugin health audit.
 # Runs prompt-audit, harness-audit, and (unless --skip-eval) plugin eval.
+# Also reports a free, read-only limits measurement over the last 7 days of $FARM_OUTCOMES
+# (scripts/lib/limits-measure.ts); it adds no finding and never changes the exit code.
 # Writes a markdown report under $HOME/.local/state/workflows/weekly-review/<YYYY-MM-DD>-audit.md.
 #
 # Exit codes:
@@ -258,6 +260,8 @@ find_newest_eval_baseline() {
   done | LC_ALL=C sort | tail -n 1
 }
 
+# Baseline map: case name -> {score, suite}. The suite block (ablation, modelOverride, judgeModel) is
+# the settings that baseline file was run under; the last-sorting file naming a case wins.
 build_eval_baseline_map() {
   local base_dir=$1
   local out_map=$2
@@ -270,9 +274,10 @@ build_eval_baseline_map() {
     [ -f "$f" ] || continue
     if jq -e 'type == "object" and (.cases | type == "array")' "$f" >/dev/null 2>&1; then
       jq -n --slurpfile acc "$out_map" --slurpfile cur "$f" '
-        reduce ($cur[0].cases[]) as $c ($acc[0];
+        ($cur[0].suite | if type == "object" then . else null end) as $suite
+        | reduce ($cur[0].cases[]) as $c ($acc[0];
           if ($c.name != null) and (($c.aggregates.score // null) | type == "number") then
-            .[($c.name | tostring)] = $c.aggregates.score
+            .[($c.name | tostring)] = {score: $c.aggregates.score, suite: $suite}
           else
             .
           end
@@ -288,39 +293,58 @@ build_eval_baseline_map() {
   )
 }
 
+# Prints: has_base <TAB> has_suite <TAB> ablation <TAB> modelOverride <TAB> judgeModel
+eval_case_settings() {
+  local base_map=$1
+  local name=$2
+  jq -r --arg n "$name" '
+    .[$n] as $b
+    | if $b == null then ["0", "0", "", "", ""]
+      elif ($b.suite | type) != "object" then ["1", "0", "", "", ""]
+      else ["1", "1", (($b.suite.ablation // "") | tostring), (($b.suite.modelOverride // "") | tostring), (($b.suite.judgeModel // "") | tostring)]
+      end
+    | @tsv
+  ' "$base_map"
+}
+
 render_eval_baseline_table() {
   local base_name=$1
   local base_map=$2
-  local run_json=$3
+  local results=$3
   printf '\n#### vs baseline %s\n\n' "$base_name"
-  jq -r -n --slurpfile base "$base_map" --slurpfile run "$run_json" '
+  jq -r -n --slurpfile base "$base_map" --slurpfile res "$results" '
     def esc: tostring | gsub("\r?\n"; " ") | gsub("\t"; " ") | gsub("\\|"; "\\|");
+    def r4: (. * 10000 | round) / 10000;
     def fmt_delta:
-      ((. * 10000 | round) / 10000) as $d
+      r4 as $d
       | if $d > 0 then "+" + ($d | tostring)
         elif $d < 0 then ($d | tostring)
         else "0"
         end;
     ($base[0]) as $bmap
-    | (reduce (($run[0].cases // [])[]) as $c ({};
-         if $c.name != null then .[($c.name | tostring)] = ($c.aggregates.score // 0) else . end
-       )) as $rmap
+    | (reduce ($res[0][]) as $r ({}; .[$r.name] = $r)) as $rmap
     | (($bmap | keys) + ($rmap | keys) | unique) as $names
     | if ($names | length) == 0 then
         "_No cases._"
       else
-        "| case | baseline | this run | change |\n| --- | ---: | ---: | ---: |\n"
+        "| case | baseline | this run (mean) | runs below | change |\n| --- | ---: | ---: | ---: | --- |\n"
         + (
           $names | map(
             . as $k
             | ($bmap | has($k)) as $in_b
             | ($rmap | has($k)) as $in_r
             | if $in_b and $in_r then
-                "| `" + ($k | esc) + "` | " + ($bmap[$k] | tostring) + " | " + ($rmap[$k] | tostring) + " | " + (($rmap[$k] - $bmap[$k]) | fmt_delta) + " |"
+                $rmap[$k] as $r
+                | $bmap[$k].score as $b
+                | ([$r.runs[] | select(. < $b)] | length) as $below
+                | "| `" + ($k | esc) + "` | " + ($b | tostring) + " | " + ($r.mean | r4 | tostring) + " | "
+                  + ($below | tostring) + "/" + ($r.runs | length | tostring) + " runs below | "
+                  + (if $r.comparable then (($r.mean - $b) | fmt_delta) else ("not comparable: " + ($r.reason | esc)) end)
+                  + " |"
               elif $in_r then
-                "| `" + ($k | esc) + "` | — | " + ($rmap[$k] | tostring) + " | new |"
+                "| `" + ($k | esc) + "` | — | " + ($rmap[$k].mean | r4 | tostring) + " | — | new |"
               else
-                "| `" + ($k | esc) + "` | " + ($bmap[$k] | tostring) + " | — | missing |"
+                "| `" + ($k | esc) + "` | " + ($bmap[$k].score | tostring) + " | — | — | missing |"
               end
           ) | join("\n")
         )
@@ -428,7 +452,9 @@ printf '[]\n' >"$eval_findings"
 eval_cost="0"
 eval_status="ok"
 eval_reason=""
-eval_json="$WORK/eval.json"
+eval_partial_reason=""
+eval_results="$WORK/eval-results.json"
+printf '[]\n' >"$eval_results"
 eval_baseline_name=""
 eval_baseline_map="$WORK/eval-baseline-map.json"
 printf '{}\n' >"$eval_baseline_map"
@@ -465,22 +491,87 @@ else
       mv "$SNAP/.claude-plugin/plugin.json.tmp" "$SNAP/.claude-plugin/plugin.json"
     fi
 
+    claude_path=""
+    CLAUDE_REAL=""
     if [ ! -d "$SNAP/evals" ]; then
       eval_status="could-not-run"
       eval_reason="no evals/ suite"
     elif ! eval_bun=$(resolve_eval_bun); then
       eval_status="could-not-run"
       eval_reason="no bun outside /home on PATH"
+    elif ! claude_path=$(command -v "$CLAUDE_BIN" 2>/dev/null) || [ -z "$claude_path" ]; then
+      eval_status="could-not-run"
+      eval_reason="claude binary not found: $CLAUDE_BIN"
     else
-      claude_path=$(command -v "$CLAUDE_BIN" 2>/dev/null || true)
-      if [ -z "$claude_path" ]; then
-        eval_status="could-not-run"
-        eval_reason="claude binary not found: $CLAUDE_BIN"
-      else
-        CLAUDE_REAL=$(readlink -f "$claude_path" 2>/dev/null || printf '%s' "$claude_path")
-        EVAL_PATH=$(build_eval_path "$(dirname "$eval_bun")")
-        eval_json="$WORK/eval.json"
-        eval_err="$WORK/eval.err"
+      CLAUDE_REAL=$(readlink -f "$claude_path" 2>/dev/null || printf '%s' "$claude_path")
+      # A mise shim resolves to mise itself, which needs the PATH the eval strips; run the real binary.
+      if [ "$(basename "$CLAUDE_REAL")" = "mise" ]; then
+        mise_rc=0
+        mise_claude=$("$CLAUDE_REAL" which claude 2>"$WORK/mise.err") || mise_rc=$?
+        if [ "$mise_rc" -ne 0 ] || [ -z "$mise_claude" ]; then
+          eval_status="could-not-run"
+          eval_reason="claude on PATH is a mise shim and \`mise which claude\` failed: $(first_err_line "$WORK/mise.err" "exit $mise_rc")"
+        else
+          CLAUDE_REAL=$(readlink -f "$mise_claude" 2>/dev/null || printf '%s' "$mise_claude")
+        fi
+      fi
+    fi
+
+    if [ "$eval_status" = "ok" ]; then
+      EVAL_PATH=$(build_eval_path "$(dirname "$eval_bun")")
+      EVAL_RUNS=${WEEKLY_AUDIT_EVAL_RUNS:-3}
+      MODEL_EXPLICIT=${WEEKLY_AUDIT_MODEL:-}
+      JUDGE_EXPLICIT=${WEEKLY_AUDIT_JUDGE:-}
+      eval_baseline_name=$(find_newest_eval_baseline "$REPORT_DIR")
+      if [ -n "$eval_baseline_name" ]; then
+        build_eval_baseline_map "$REPORT_DIR/$eval_baseline_name" "$eval_baseline_map"
+      fi
+
+      eval_cases=()
+      for d in "$SNAP"/evals/*/; do
+        [ -d "$d" ] || continue
+        eval_cases+=("$(basename "$d")")
+      done
+
+      over_budget=()
+      idx=0
+      # `claude plugin eval --case` keeps only its last value, so each case is its own invocation.
+      for case_name in "${eval_cases[@]+"${eval_cases[@]}"}"; do
+        idx=$((idx + 1))
+        remaining=$(jq -n --argjson b "$EVAL_BUDGET" --argjson s "$eval_cost" '$b - $s')
+        remaining_fmt=$(fmt_usd "$remaining")
+        if awk -v r="$remaining_fmt" 'BEGIN { exit !(r <= 0) }'; then
+          over_budget+=("$case_name")
+          continue
+        fi
+
+        IFS=$'\t' read -r has_base has_suite b_ablation b_model b_judge < <(eval_case_settings "$eval_baseline_map" "$case_name")
+        comparable=true
+        reason=""
+        setting_args=()
+        if [ "$has_base" = "1" ] && [ "$has_suite" = "1" ]; then
+          [ -n "$b_ablation" ] && setting_args+=(--ablation "$b_ablation")
+          run_model=${MODEL_EXPLICIT:-$b_model}
+          run_judge=${JUDGE_EXPLICIT:-$b_judge}
+          [ -n "$run_model" ] && setting_args+=(--model "$run_model")
+          [ -n "$run_judge" ] && setting_args+=(--judge-model "$run_judge")
+          if [ -n "$MODEL_EXPLICIT" ] && [ "$MODEL_EXPLICIT" != "$b_model" ]; then
+            comparable=false
+            reason="model $MODEL_EXPLICIT vs baseline ${b_model:-default}"
+          elif [ -n "$JUDGE_EXPLICIT" ] && [ "$JUDGE_EXPLICIT" != "$b_judge" ]; then
+            comparable=false
+            reason="judge $JUDGE_EXPLICIT vs baseline ${b_judge:-default}"
+          fi
+        else
+          setting_args+=(--model "$MODEL" --judge-model "$JUDGE")
+          if [ "$has_base" = "1" ]; then
+            comparable=false
+            reason="baseline recorded no settings (no suite block)"
+          fi
+        fi
+
+        case_json="$WORK/eval-${idx}.json"
+        case_err="$WORK/eval-${idx}.err"
         eval_rc=0
         (
           cd "$SNAP"
@@ -498,53 +589,81 @@ else
             "$CLAUDE_REAL" plugin eval . \
               --trust-plugin --no-publish --scaffold --threshold 0 -j 2 \
               --allow-tools Write Edit Bash \
-              --model "$MODEL" --judge-model "$JUDGE" \
-              --max-cost-usd "$EVAL_BUDGET" \
-              --json "$eval_json"
-        ) >"$WORK/eval.log" 2>"$eval_err" || eval_rc=$?
+              --case "$case_name" --runs "$EVAL_RUNS" \
+              ${setting_args[@]+"${setting_args[@]}"} \
+              --max-cost-usd "$remaining_fmt" \
+              --json "$case_json"
+        ) >>"$WORK/eval.log" 2>"$case_err" || eval_rc=$?
         if [ "$eval_rc" -ne 0 ]; then
           eval_status="could-not-run"
-          eval_reason=$(first_err_line "$eval_err" "exit $eval_rc")
-        elif [ -s "$eval_json" ]; then
-          if jq -e 'type == "object"' "$eval_json" >/dev/null 2>&1; then
-            eval_cost=$(jq -r '(.costUsd // .total_cost_usd // 0) | if type == "number" then . else 0 end' "$eval_json")
-            eval_case_count=$(jq -r '(.cases // []) | length' "$eval_json")
-            eval_baseline_name=$(find_newest_eval_baseline "$REPORT_DIR")
-            if [ -n "$eval_baseline_name" ]; then
-              build_eval_baseline_map "$REPORT_DIR/$eval_baseline_name" "$eval_baseline_map"
-              jq --slurpfile base "$eval_baseline_map" --arg bname "$eval_baseline_name" '
-                [
-                  (.cases // [])[]
-                  | (.name // "unknown" | tostring) as $name
-                  | (.aggregates.score // 0) as $now
-                  | ($base[0][$name]) as $b
-                  | select(($b | type == "number") and ($now | type == "number") and ($now < $b))
-                  | {
-                      file: ("evals/" + $name),
-                      category: "eval-regression",
-                      summary: ("score " + ($b | tostring) + " -> " + ($now | tostring) + " vs " + $bname)
-                    }
-                ]
-              ' "$eval_json" >"$eval_findings"
-              eval_below_baseline=$(jq -r 'length' "$eval_findings")
-            else
-              jq '
-                [
-                  (.cases // [])[]
-                  | select((.aggregates.score // 1) < 1)
-                  | {
-                      file: ("evals/" + ((.name // "unknown") | tostring)),
-                      category: "eval-regression",
-                      summary: ("score " + ((.aggregates.score // 0) | tostring))
-                    }
-                ]
-              ' "$eval_json" >"$eval_findings"
-            fi
-          else
-            eval_status="could-not-run"
-            eval_reason="invalid eval JSON output"
-          fi
+          eval_reason=$(first_err_line "$case_err" "exit $eval_rc")
+          break
         fi
+        [ -s "$case_json" ] || continue
+        if ! jq -e 'type == "object"' "$case_json" >/dev/null 2>&1; then
+          eval_status="could-not-run"
+          eval_reason="invalid eval JSON output"
+          break
+        fi
+        eval_cost=$(jq -n --argjson a "$eval_cost" --slurpfile d "$case_json" '
+          $a + (($d[0].costUsd // $d[0].total_cost_usd // 0) | if type == "number" then . else 0 end)
+        ')
+        # Runs are arms.with[].score; a document without arms counts aggregates.score as one run.
+        jq -n --slurpfile acc "$eval_results" --slurpfile d "$case_json" \
+          --arg name "$case_name" --argjson comparable "$comparable" --arg reason "$reason" '
+          [($d[0].cases // [])[] | select((.name // "" | tostring) == $name)] as $hits
+          | if ($hits | length) == 0 then $acc[0]
+            else
+              $hits[-1] as $c
+              | ([($c.arms.with // [])[]? | .score | select(type == "number")]) as $armruns
+              | (if ($armruns | length) > 0 then $armruns
+                 else [($c.aggregates.score // 0) | if type == "number" then . else 0 end]
+                 end) as $runs
+              | $acc[0] + [{name: $name, runs: $runs, mean: (($runs | add) / ($runs | length)),
+                            comparable: $comparable, reason: $reason}]
+            end
+        ' >"$eval_results.tmp"
+        mv "$eval_results.tmp" "$eval_results"
+      done
+
+      if [ "${#over_budget[@]}" -gt 0 ]; then
+        eval_partial_reason="eval budget \$$(fmt_usd "$EVAL_BUDGET") spent before cases: ${over_budget[*]}"
+      fi
+
+      eval_case_count=$(jq -r 'length' "$eval_results")
+      if [ -n "$eval_baseline_name" ]; then
+        # A regression needs the mean below the baseline AND more than half the runs below it.
+        jq --slurpfile base "$eval_baseline_map" --arg bname "$eval_baseline_name" '
+          [
+            .[]
+            | select(.comparable)
+            | . as $r
+            | ($base[0][$r.name].score) as $b
+            | select($b | type == "number")
+            | ([$r.runs[] | select(. < $b)] | length) as $below
+            | ($r.runs | length) as $n
+            | select($r.mean < $b and ($below * 2) > $n)
+            | {
+                file: ("evals/" + $r.name),
+                category: "eval-regression",
+                summary: ("score " + ($b | tostring) + " -> " + ((($r.mean * 10000) | round) / 10000 | tostring)
+                  + " (" + ($below | tostring) + "/" + ($n | tostring) + " runs below) vs " + $bname)
+              }
+          ]
+        ' "$eval_results" >"$eval_findings"
+        eval_below_baseline=$(jq -r 'length' "$eval_findings")
+      else
+        jq '
+          [
+            .[]
+            | select(.mean < 1)
+            | {
+                file: ("evals/" + .name),
+                category: "eval-regression",
+                summary: ("score " + (((.mean * 10000) | round) / 10000 | tostring))
+              }
+          ]
+        ' "$eval_results" >"$eval_findings"
       fi
     fi
   fi
@@ -556,6 +675,23 @@ fi
 IFS=$'\t' read -r prompt_n prompt_new prompt_gone < <(compute_diff "prompt-audit" "$prompt_findings")
 IFS=$'\t' read -r harness_n harness_new harness_gone < <(compute_diff "harness-audit" "$harness_findings")
 IFS=$'\t' read -r eval_n eval_new eval_gone < <(compute_diff "eval" "$eval_findings")
+
+# ---------------------------------------------------------------------------
+# Limits measurement: read-only over the farm outcomes file, no model call, no finding, no exit change.
+# ---------------------------------------------------------------------------
+LIMITS_OUTCOMES=${FARM_OUTCOMES:-$HOME/.local/state/workflows/farm-outcomes.jsonl}
+limits_since=$(date -d '7 days ago' +%F 2>/dev/null || date -v-7d +%F)
+limits_md="$WORK/limits.md"
+limits_rc=0
+if command -v bun >/dev/null 2>&1; then
+  bun "$REPO/scripts/lib/limits-measure.ts" --file "$LIMITS_OUTCOMES" --since "$limits_since" \
+    >"$limits_md" 2>"$WORK/limits.err" || limits_rc=$?
+  if [ "$limits_rc" -ne 0 ]; then
+    printf '_Not measured: %s_\n' "$(first_err_line "$WORK/limits.err" "exit $limits_rc")" >"$limits_md"
+  fi
+else
+  printf '_Not measured: bun not on PATH._\n' >"$limits_md"
+fi
 
 prompt_cost_fmt=$(fmt_usd "$prompt_cost")
 harness_cost_fmt=$(fmt_usd "$harness_cost")
@@ -611,13 +747,19 @@ eval_cost_fmt=$(fmt_usd "$eval_cost")
   elif [ "$eval_status" = "ok" ]; then
     render_findings_section "eval" "$eval_findings"
     if [ -n "$eval_baseline_name" ]; then
-      render_eval_baseline_table "$eval_baseline_name" "$eval_baseline_map" "$eval_json"
+      render_eval_baseline_table "$eval_baseline_name" "$eval_baseline_map" "$eval_results"
     else
       printf '\n_no eval baseline_\n'
     fi
   else
     printf '_Could not run: %s_\n' "$eval_reason"
   fi
+  if [ -n "$eval_partial_reason" ]; then
+    printf '\n_Could not run: %s_\n' "$eval_partial_reason"
+  fi
+
+  printf '\n## Limits measurement\n\n'
+  cat "$limits_md"
 
   printf '\n## Could not run\n\n'
   any_failed=0
@@ -631,6 +773,10 @@ eval_cost_fmt=$(fmt_usd "$eval_cost")
   fi
   if [ "$eval_status" = "could-not-run" ]; then
     printf -- '- **eval**: %s\n' "$eval_reason"
+    any_failed=1
+  fi
+  if [ -n "$eval_partial_reason" ]; then
+    printf -- '- **eval**: %s\n' "$eval_partial_reason"
     any_failed=1
   fi
   if [ "$any_failed" -eq 0 ]; then
@@ -669,13 +815,16 @@ elif [ "$eval_status" = "ok" ]; then
 else
   printf 'eval: could not run (%s)\n' "$eval_reason"
 fi
+if [ -n "$eval_partial_reason" ]; then
+  printf 'eval: could not run (%s)\n' "$eval_partial_reason"
+fi
 
 printf 'report: %s\n' "$REPORT_PATH"
 
 # ---------------------------------------------------------------------------
 # Exit code: 2 if any piece could not run, else 1 if any findings, else 0
 # ---------------------------------------------------------------------------
-if [ "$prompt_status" = "could-not-run" ] || [ "$harness_status" = "could-not-run" ] || [ "$eval_status" = "could-not-run" ]; then
+if [ "$prompt_status" = "could-not-run" ] || [ "$harness_status" = "could-not-run" ] || [ "$eval_status" = "could-not-run" ] || [ -n "$eval_partial_reason" ]; then
   exit 2
 fi
 

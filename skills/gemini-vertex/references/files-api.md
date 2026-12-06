@@ -112,8 +112,8 @@ Use ADC/GCS for the request JSONL and outputs too. Pre-cut text sections for tar
 
 ## Send the PDF, not extracted text — measured evidence
 
-<EXTREMELY-IMPORTANT>
-**When the source is a PDF, send the PDF. Do NOT run `pdftotext` and send the string.**
+**When the source is a PDF, send the PDF. Do not run `pdftotext` and send the string**: the
+extracted string costs more tokens and loses the document's tail, scans and layout, as measured below.
 
 Historical Developer API measurement: the document-processing guide used a baseline of **258 tokens per page**, and native text extracted from the PDF is
 **not charged at all** ([Developer API, not for production: current document-processing docs](https://ai.google.dev/gemini-api/docs/document-processing.md.txt)). Extracted text is
@@ -139,7 +139,6 @@ exist when you send the document:
 
 Reach for `pdftotext` only to *triage* locally (is this file a scan? how long is it?) — never as
 the transport into the model.
-</EXTREMELY-IMPORTANT>
 
 Historical Developer PDF limits: **50 MB or 1,000 pages** per file. Check current Cloud model/media limits for production, not Files storage limits. Use generateContent `fileData.fileUri` in Batch (GCS for Cloud, uploaded Files URI for Developer); Interactions uses typed document input blocks. Developer Batch also supports inline data within its request-size limit. Gemini 3 media_resolution changes image tokenization; the historical 258/page calculation is not a guarantee for every model/resolution.
 

@@ -11,19 +11,18 @@ user-invocable: false
 
 Extract tribal knowledge about a dataset or database and generate a reusable data context skill.
 
-<EXTREMELY-IMPORTANT>
 ## The Iron Law of Data Context
 
-**YOU MUST interview the user before generating ANY skill content. This is not negotiable.**
+**Interview the user before generating any skill content, because a skill built from the schema
+alone encodes your guesses about entities and metrics as if the user had confirmed them.**
 
-You MUST NOT:
+Do not:
 - Generate a data context skill from schema alone
 - Skip entity disambiguation
 - Assume metric definitions without confirmation
 - Output a skill without user review of each section
 
-**If you're about to write a skill based on your assumptions, STOP. Interview first.**
-</EXTREMELY-IMPORTANT>
+**If you are about to write a skill from your own assumptions, stop and interview first.**
 
 ## Two Modes
 

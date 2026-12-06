@@ -12,18 +12,17 @@ user-invocable: false
 **What this skill carries** — grep `references/` for any subject the names below miss:
 !`d=${CLAUDE_SKILL_DIR}; command -v skill-toc >/dev/null 2>&1 && exec skill-toc "$d"; s=$HOME/.claude/skills/plugin-utils/bin/skill-toc; [ -x "$s" ] && exec "$s" "$d"; echo "(skill-toc unavailable: references and scripts are NOT listed here — install the plugin-utils plugin, or start a new session so its bin/ reaches PATH)"`
 
-<EXTREMELY-IMPORTANT>
-## IRON LAW: Main Chat NEVER Calls Readwise CLI
+## Iron Law: Main chat never calls the Readwise CLI
 
-**EVERY READWISE OPERATION MUST GO THROUGH LIBRARIAN. This is not negotiable.**
+Every Readwise operation goes through the librarian sub-agent, because the librarian keeps raw library
+output out of the main conversation.
 
-Main chat MUST NOT:
+Main chat does not:
 - Run `readwise` CLI commands directly
 - Run `readwise-custom` CLI commands directly
 - "Just quickly check" highlights
 
-**If you're about to do anything Readwise in main chat, STOP. Spawn a librarian sub-agent instead.**
-</EXTREMELY-IMPORTANT>
+If you're about to do anything Readwise in main chat, stop and spawn a librarian sub-agent instead.
 
 ### Permission Model
 
@@ -70,8 +69,8 @@ readwise-custom search "proxy advisors"
 
 ## Tag-Based Workflow
 
-<EXTREMELY-IMPORTANT>
-**When user mentions items were added by tag, NEVER use semantic search.**
+**When the user mentions items added by tag, do not use semantic search, because it returns similar
+documents rather than the tagged set.**
 
 ### Trigger Phrases
 - "we added items tagged X"
@@ -86,7 +85,7 @@ User mentions tagged items or NLM content
               │
               ▼
     ┌──────────────────────────────────┐
-    │ 1. CHECK NLM FIRST              │ ← MANDATORY
+    │ 1. Check NLM first              │ ← required
     │    nlm list                     │
     │    nlm chat <id>                │
     └──────────────────────────────────┘
@@ -97,10 +96,9 @@ User mentions tagged items or NLM content
     │ 2. USE readwise for tagged items │
     │    readwise reader-list-documents│
     │    --tag "X"                     │
-    │    NOT search!                   │
+    │    not search                    │
     └──────────────────────────────────┘
 ```
-</EXTREMELY-IMPORTANT>
 
 ---
 

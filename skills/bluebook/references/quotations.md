@@ -6,8 +6,7 @@ page ranges the rule pages themselves carry: **5.1 pp. 87–88, 5.2 pp. 88–90,
 
 ## The Iron Law of Omissions
 
-<EXTREMELY-IMPORTANT>
-**NEVER BEGIN A QUOTATION WITH AN ELLIPSIS.**
+**Never begin a quotation with an ellipsis**, because rule 5.3 forbids it.
 
 This is the rule's own sentence, from the opening paragraphs of Rule 5.3 (22e pp. 90–91):
 
@@ -15,7 +14,7 @@ This is the rule's own sentence, from the opening paragraphs of Rule 5.3 (22e pp
 > words are merely altered (rules 5.1(a)(iii) and 5.2).
 
 An omission at the *start* of quoted language is shown by bracketed capitalization, or by
-lowercasing the phrase into your own sentence — never by leading dots.
+lowercasing the phrase into your own sentence, not by leading dots.
 
 ```
 WRONG:   ". . . borders are less of a barrier to economic exchange."
@@ -27,7 +26,6 @@ The prohibition is in rule 5.3's opening paragraph, not in 5.3(b)(i) — that su
 remedy (bracket the first letter's case), and citing it for the prohibition sends a reader to the
 wrong place. 5.3 states it flatly: "An ellipsis should never be used to begin a quotation, nor
 should it be used when individual words are merely altered (rules 5.1(a)(iii) and 5.2)."
-</EXTREMELY-IMPORTANT>
 
 ## Formatting of Quotations (Rule 5.1, 22e pp. 87–88)
 
@@ -203,8 +201,7 @@ trademarks become even more important."
 
 ### When NOT to Bracket
 
-<EXTREMELY-IMPORTANT>
-**Brackets mark a change. If nothing changed, brackets are a lie.**
+**Brackets mark a change, so brackets where nothing changed assert an alteration that never happened.**
 
 | Do not bracket | Why |
 |----------------|-----|
@@ -213,7 +210,6 @@ trademarks become even more important."
 | An omission of words | That is an ellipsis (Rule 5.3), not an alteration |
 | A spelling or capitalization convention that merely differs from your journal's | Not an error; leave it |
 | Emphasis that was in the original | See "(emphasis in original)" below — it does not exist |
-</EXTREMELY-IMPORTANT>
 
 The capitalization test below is UNVERIFIED — it is the house-practice gloss most journals teach,
 but neither Rule 5 nor Rule 8 (Capitalization, 22e pp. 96–99) states it, and it is not in the 22e
@@ -487,7 +483,6 @@ above.
 
 ## When an Ellipsis Is WRONG
 
-<EXTREMELY-IMPORTANT>
 | You omitted | Correct signal | NOT |
 |-------------|----------------|-----|
 | A citation inside the quote | `(citation omitted)` after the cite (5.3(c)) | ellipsis |
@@ -501,7 +496,6 @@ above.
 An ellipsis stands for words the author wrote and you dropped. It never stands for an
 apparatus you dropped, and it never stands for a word you rewrote — 5.3's opening paragraph says
 so directly: an ellipsis should not "be used when individual words are merely altered."
-</EXTREMELY-IMPORTANT>
 
 ## Worked Examples
 

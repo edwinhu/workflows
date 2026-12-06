@@ -240,7 +240,7 @@ Score against all 12 patterns. Use the scoring template from the checklist. Focu
 
 5. **Trigger-Only Descriptions** — decided by A-DESC on every changed description; not scored by hand.
 
-6. **Drive-Aligned Framing** — Do Iron Laws and fact rows carry helpfulness-first consequences? "Skipping X is NOT HELPFUL — [concrete user harm]" is stronger than "incorrect" or "premature" because it targets the model's strongest drive. Embed in the law or fact row itself — standalone "Your Drive | Why You Skip" tables are deprecated (they restate one consequence five times).
+6. **Drive-Aligned Framing** — Do Iron Laws and fact rows carry helpfulness-first consequences? "Skipping X is not helpful — [concrete user harm]" is stronger than "incorrect" or "premature" because it targets the model's strongest drive. Embed in the law or fact row itself — standalone "Your Drive | Why You Skip" tables are deprecated (they restate one consequence five times).
 
 7. **Skill Dependencies** — Does each phase explicitly read and invoke the next phase? Without explicit chaining, the agent will stop and wait.
 
@@ -277,7 +277,7 @@ The built-in skill-creator's writing advice and superpowers enforcement patterns
 
 | skill-creator says | superpowers says | Resolution |
 |---|---|---|
-| "Explain the why, avoid heavy-handed MUSTs" | "Iron Laws use strongest framing available" | **Both are right for different contexts.** Use "explain the why" for standalone instructions. Use Iron Laws for high-drift actions where the agent will rationalize shortcuts. |
+| "Explain the why, avoid heavy-handed MUSTs" | "Iron Laws are absolute" | **They agree on form.** An Iron Law is a plain `## Iron Law: <name>` heading, the rule as one direct imperative, and its reason — no `EXTREMELY-IMPORTANT` wrapper tag, no all-caps, no closing line insisting the rule is absolute (template: the checklist's pattern 1). Use "explain the why" for standalone instructions; reserve Iron Laws for high-drift actions where the agent will rationalize shortcuts. |
 | "Keep the prompt lean" | "Add Fact Rows, Red Flags" | **Enforcement patterns go in the skill body, not the description.** Progressive disclosure keeps it lean — move detailed facts to `references/` if SKILL.md exceeds 500 lines. |
 | "Generalize from feedback, don't overfit" | "Observe failure modes, add fact rows" | **Fact Rows ARE generalization.** Each row captures a class of failures (the fact + its consequence), not a specific test case. |
 
@@ -295,12 +295,10 @@ answer that fires decides.
 | 3 | Does it change an action — a number you would write, a command you would run, a rule you would decline to add? | **Keep.** |
 | 4 | Is it the observed evidence behind a live Iron Law, lint rule, or hook? | **Keep, even though it reads as history.** That evidence is what survives an agent's confident override; delete it and the rule becomes arguable. |
 
-<EXTREMELY-IMPORTANT>
 **Never trim on volume.** The budget is the 500-line threshold above — under it, move nothing to
 `references/`. "A third of this file is history" is a description, not a defect: the questions are
 duplication and derivability, and neither is measured in percentages. A share-of-file argument will
 happily delete rows 3 and 4, which are the rows carrying the enforcement.
-</EXTREMELY-IMPORTANT>
 
 - A volume-based read proposes cutting rows the trim test keeps: the rows a volume argument
   takes are the ones behind lint rules G2 and G9.

@@ -4,9 +4,7 @@ For what WRDS lacks: rules releases, SEC web pages, data.sec.gov XBRL APIs, EDGA
 
 ## Declare yourself
 
-<EXTREMELY-IMPORTANT>
-**SEC blocks anonymous and browser-spoofing requests (a `Mozilla/5.0` User-Agent gets 403) and allows programmatic access that declares a real name and contact email. NEVER SPOOF A BROWSER.** Spoofing is not helpful: it is exactly what gets blocked.
-</EXTREMELY-IMPORTANT>
+**SEC blocks anonymous and browser-spoofing requests (a `Mozilla/5.0` User-Agent gets 403) and allows programmatic access that declares a real name and contact email. Do not spoof a browser,** because spoofing is exactly what gets blocked.
 
 ```bash
 UA="${SEC_USER_AGENT:?set SEC_USER_AGENT to a name and contact email}"

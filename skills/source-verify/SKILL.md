@@ -141,15 +141,13 @@ LIMIT 10;\" | psql -h wrds-pgdata.wharton.upenn.edu -p 9737 -d wrds"
 
 Statutes are not yet verifiable — no structured database wired up. Flag as `SKIPPED_NO_GROUND_TRUTH`.
 
-<EXTREMELY-IMPORTANT>
-## Iron Law: Mechanical Checks Before LLM Checks
+## Iron Law: Mechanical checks before LLM checks
 
-**NEVER skip Checks 1-2 to jump straight to LLM-based verification.**
+Never skip Checks 1-2 to jump straight to LLM-based verification, because a lookup catches the common hallucinations for free.
 
 Checks 1-2 are mechanical: bib matching plus `scripts/existence.ts` lookups against CrossRef and OpenAlex. They catch the most common hallucinations (invented papers, wrong volume/pages) without any LLM judgment. Running LLM checks without running mechanical checks first is wasting expensive calls on problems a lookup would catch.
 
-**Skipping the existence check is NOT HELPFUL — the user publishes with unverified citations that may be hallucinated.**
-</EXTREMELY-IMPORTANT>
+Skipping the existence check does not help the user: they publish with unverified citations that may be hallucinated.
 
 ## Step 0: Prerequisites
 
@@ -428,19 +426,17 @@ Each turn under the active goal:
 | 3 | 9.6 | 1 | 1 QUOTE_MISMATCH (minor) |
 ```
 
-<EXTREMELY-IMPORTANT>
-## Iron Law: No Self-Verification
+## Iron Law: No self-verification
 
-**NEVER verify citations from your own memory or training data. Always use an external ground truth.**
+Never verify citations from your own memory or training data; use an external ground truth, because a model that confabulates a reference confabulates its verification too.
 
 Citation hallucination happens because the LLM confabulates plausible-sounding references. The same LLM will confabulate plausible-sounding verification. Every check must go through an external system:
 
 - **Checks 1-2**: `paperpile.bib` matching plus `scripts/existence.ts` against CrossRef/OpenAlex; web search only for its MAJOR/SKIPPED residue
 - **Checks 3-4**: Readwise chat, `rga`, or NLM chat (grounded in actual source text)
-- **NEVER**: "I recall this paper exists" or "That quote sounds right"
+- **Never**: "I recall this paper exists" or "That quote sounds right"
 
-**Skipping external source checks is NOT HELPFUL — unverified citations damage the user's credibility when readers check them.**
-</EXTREMELY-IMPORTANT>
+Skipping external source checks does not help the user: unverified citations damage their credibility when readers check them.
 
 ## Verification Facts
 

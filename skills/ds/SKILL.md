@@ -34,14 +34,12 @@ reach for the workflow first rather than after a refusal.
 
 `work`'s Phase 1, on these axes.
 
-<EXTREMELY-IMPORTANT>
-**ASK BEFORE YOU LOOK; PLAN ONLY FROM EVIDENCE YOU ACTUALLY GATHERED. This is not negotiable.**
+**Ask before you look, and plan only from evidence you actually gathered.**
 
 Loading a dataset or proposing a method before the user has stated the outcome anchors the work to
 whatever data happens to be nearby. Skipping a necessary profile replaces evidence with a convenient
 guess. Neither shortcut is helpful: it creates an analysis that is fast to start and expensive to
 correct.
-</EXTREMELY-IMPORTANT>
 
 | Axis | Establish with the user |
 |---|---|

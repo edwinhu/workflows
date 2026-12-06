@@ -39,9 +39,8 @@ attach it to.
 
 `work`'s Phase 1, on these axes.
 
-<EXTREMELY-IMPORTANT>
-**ASK BEFORE YOU DRAFT. NO CLAIM WITHOUT A FETCHED SOURCE — AND SOURCES ARE GATHERED PER OUTLINE
-NODE, AFTER THE OUTLINE, NEVER BEFORE IT. This is not negotiable.**
+**Ask before you draft. Make no claim without a fetched source, and gather sources per outline node
+after the outline exists, never before it.**
 
 Prose written before the thesis is settled anchors the argument to whatever sentence came out first,
 and every later correction has to fight it. Sources gathered before the outline do the same: you do
@@ -50,7 +49,6 @@ whatever was fetched and spends fetches on material the argument never uses. **T
 is not a source.** A citation you remember is a claim about a document nobody opened; source
 gathering goes through the `librarian` agent and must materialise real artifacts under the writing
 project's `references/`, with a bibliography file the gate can resolve keys against.
-</EXTREMELY-IMPORTANT>
 
 - In one long writing project every source run that got used was driven by a settled outline
   node, and the critique literature came once the critique section existed. The one
@@ -156,13 +154,11 @@ Three further domain requirements on the plan:
 
 ### Path A — bench (default)
 
-<EXTREMELY-IMPORTANT>
-**THE OUTLINE IS THE USER'S, NOT YOURS. Claude PROPOSES; only text the user ACCEPTS compiles.**
+**The outline is the user's, not yours: Claude proposes, and only text the user accepts compiles.**
 
 Authoring both the outline and the detailed outline yourself, and reducing the user to approving at
 ExitPlanMode, is what this path exists to end. It is not faster — it hands the user an argument they
 did not make and must now argue with.
-</EXTREMELY-IMPORTANT>
 
 Main chat, in order:
 

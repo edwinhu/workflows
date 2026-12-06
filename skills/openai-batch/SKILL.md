@@ -14,14 +14,12 @@ Billed to the org that owns the API key in the batch-router accounts config (`$B
 **What this skill carries** — grep `references/` for any subject the names below miss:
 !`d=${CLAUDE_SKILL_DIR}; command -v skill-toc >/dev/null 2>&1 && exec skill-toc "$d"; s=$HOME/.claude/skills/plugin-utils/bin/skill-toc; [ -x "$s" ] && exec "$s" "$d"; echo "(skill-toc unavailable: references and scripts are NOT listed here — install the plugin-utils plugin, or start a new session so its bin/ reaches PATH)"`
 
-<EXTREMELY-IMPORTANT>
-## IRON LAW: NO `verify` OR `submit` WHILE `credit_linked = false` WITHOUT A YES FROM EDDY IN THIS SESSION
+## Iron Law: no `verify` or `submit` while `credit_linked = false` without a yes in this session
 
 `accounts` prints `pay-per-token` for such an account: both commands then bill his card at list batch
 price. Only `validate`, `accounts` and `list` are free. Running a "tiny" paid test because it costs a cent
 decides a billing question that is his. The full run also waits for `validate`, `verify` and the pilot's
 `results --input` to exit 0.
-</EXTREMELY-IMPORTANT>
 
 ## The sequence
 

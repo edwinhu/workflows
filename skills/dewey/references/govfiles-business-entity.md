@@ -115,7 +115,6 @@ inversion: the *name* is 100% populated but the *code* only 20%, so classify on
 `subsequent_registration`, `alternate_registration`), `RELATED_JURISDICTION_CODE` (99%),
 `RELATED_NAME` (**3%**), `RELATED_ENTITY_NUMBER` (**1%**), `EFFECTIVE_DATE` (**1%**).
 
-<EXTREMELY-IMPORTANT>
 **The Relationships table cannot be traversed as a graph.** The counterparty key
 `RELATED_ENTITY_NUMBER` is **1% populated** and `RELATED_NAME` is **3%** — so for ~97–99% of rows
 you know a relationship exists and its jurisdiction, but not *which entity is on the other end*.
@@ -126,10 +125,8 @@ dissolved shells, predecessors"). Treat `RELATIONSHIP_KIND` as a **flag on the f
 ("this one merged into something", "this is a foreign re-registration of a home entity") — useful
 for filtering and for counting, useless as an edge list. For actual linkage, go through shared
 addresses or `Company Names`, and expect to fall back on `fuzzy-name-matching`.
-</EXTREMELY-IMPORTANT>
 
-<EXTREMELY-IMPORTANT>
-**There is NO officers / directors / registered-agent (parties) table in the Dewey distribution.**
+**There is no officers / directors / registered-agent (parties) table in the Dewey distribution.**
 govfiles.dev markets "find the people behind a company — officers, directors, and registered
 agents", and Dewey's own primary-table blurb miscounts the companion tables as "seven … (addresses,
 **parties**, filings, identifiers, names, relationships, and industry codes)". The actual table
@@ -137,7 +134,6 @@ menu has six supplementary tables and no parties table; the dataset summary abov
 "six further tables" and omits parties. **Do not plan officer-network or shared-director analysis
 on this dataset without first confirming a parties table exists.** Registered-agent *addresses*
 are in the Addresses table — agent *names* are not.
-</EXTREMELY-IMPORTANT>
 
 ## Primary table schema (18 columns, verified from the data dictionary)
 

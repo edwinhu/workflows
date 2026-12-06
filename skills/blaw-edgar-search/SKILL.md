@@ -11,12 +11,10 @@ A Bloomberg-specific profile of `ui-json-capture`: drive the logged-in browser a
 keep the JSON the page already receives. Load `browser-automation` (port 9222,
 `mcp__chrome-devtools__*`) and read `ui-json-capture` for the procedure and its Red Flags.
 
-<EXTREMELY-IMPORTANT>
 **Never call the JSON API yourself** (`fetch`, `curl`, replayed POSTs) — bulk use of it is plainly
 against Bloomberg's terms. Click the UI; capture what it returns. Before paging at all: read the
 facet counts on page 1, and prefer the results list's own CSV export (`allow_csv: true` in the
 response) when a filtered slice fits its cap.
-</EXTREMELY-IMPORTANT>
 
 ## Why this route
 

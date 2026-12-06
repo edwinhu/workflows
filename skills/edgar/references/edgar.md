@@ -160,15 +160,13 @@ A TR `fdate` can differ from the SEC `fdate` by 1-3 days for after-hours filings
 
 ## Download Filing Text via WRDS rclone
 
-<EXTREMELY-IMPORTANT>
-**IRON LAW: For bulk filing text, use rclone from the WRDS filesystem. NEVER pull text blobs through SQL. NEVER make per-filing SEC.gov HTTP requests.**
+**Iron Law: for bulk filing text, use rclone from the WRDS filesystem.** Do not pull text blobs through SQL, which is slow and loads the shared database, and do not make per-filing SEC.gov HTTP requests, which spend the rate limit and risk an IP block.
 
 1. **Query metadata** from WRDS SQL (accessions, `wrdsfname`, dates): fast, small result
 2. **Copy the files** in one `rclone copy --files-from` (or the tar route over 10K files)
 3. **Process locally**: regex, NLP, whatever, with no database round-trips
 
 **Bulk in rounds, never one request per document:** targets discovered while parsing form the next file list and the next single copy (`../SKILL.md`). sec.gov is only for what WRDS lacks: `sec-gov.md`.
-</EXTREMELY-IMPORTANT>
 
 ### WRDS Filing Filesystem Layout
 

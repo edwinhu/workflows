@@ -35,10 +35,10 @@ Do not hand-roll a harvester. These are working, resumable and manifest-writing:
 Copy them into the project and adapt. Rewriting from the reference doc reproduces bugs that took
 hours to find.
 
-<EXTREMELY-IMPORTANT>
-## The Iron Law of Identification vs Retrieval
+## The Iron Law of identification vs retrieval
 
-**A document that is IDENTIFIED is not a document that is RETRIEVED. Never mark a substitute `ok`.**
+**A document that is identified is not a document that is retrieved. Never mark a substitute `ok`,
+because a substitute counted as the complaint inflates coverage.**
 
 Every vendor names the complaint far more often than it serves the file. Measured on the same
 1,597 cases: Lex identified 99.6% and served 81.0%; Docket Alarm identified 96.4% and served
@@ -48,20 +48,18 @@ certification, a cover letter or a verification page — and reports success.
 Conflating the two overstates coverage by 15-20 points. That is not a rounding error: it is a
 fabricated denominator under every downstream rate, and shipping it is more harmful than
 returning nothing, because nobody downstream can see it happened.
-</EXTREMELY-IMPORTANT>
 
-<EXTREMELY-IMPORTANT>
-## The Iron Law of Absence
+## The Iron Law of absence
 
-**Never record a document as unavailable because YOUR SELECTION RULE failed. Enumerate the docket
+**Never record a document as unavailable because your selection rule failed. Enumerate the docket
 entries and look for a later substantive version before concluding it is not public.**
 
 This is the mirror of the law above. That one catches substitutes passed off as complaints; this
 one catches real complaints recorded as absent — and it is the more expensive failure, because a
 substitute is visible in the data while an absence looks like a fact about the world.
 
-**Delaware Chancery files the complaint confidentially, then files a redacted PUBLIC VERSION days
-later as a SEPARATE docket entry** (Ct. Ch. R. 5.1). Every vendor rule that stops at the first
+**Delaware Chancery files the complaint confidentially, then files a redacted public version days
+later as a separate docket entry** (Ct. Ch. R. 5.1). Every vendor rule that stops at the first
 complaint-tagged entry sees no document and reports failure. The public version sits **typically
 around entry 10-15, measured as deep as entry 91**, on dockets running to 277 entries.
 
@@ -81,7 +79,7 @@ available as a redacted version elsewhere on the same docket." Genuine unavailab
 
 ### Two defects that bite while recovering them
 
-- **Match the public version to a COMPLAINT, not to any document mentioning one.** `Public Version
+- **Match the public version to a complaint, not to any document mentioning one.** `Public Version
   of Answer to Verified Complaint` and `Motion to Extend Deadline to File Public Version of the
   Verified Complaint` both contain "public version" and "complaint". Requiring only those two terms
   returned the wrong document on **10.6% (23/218) and 10.0% (7/73)** of cases across two
@@ -96,7 +94,6 @@ available as a redacted version elsewhere on the same docket." Genuine unavailab
 unredacted baseline. Captions, parties, statutory citations, prayer for relief and signature
 blocks survive; body allegations may be blacked out. Carry a `source` flag and check the
 `not_stated` rate before using them for content coding.
-</EXTREMELY-IMPORTANT>
 
 ## Listing Bloomberg dockets by court, county or search term
 

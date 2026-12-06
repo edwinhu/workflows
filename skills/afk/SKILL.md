@@ -18,10 +18,9 @@ every hc descendant, when this skill loaded. Its output is the authority on what
 "Not armed", say so, do not arm by hand, and still follow steps 1-5: the heartbeat is then the only
 keep-alive. Where it says children are not driven, no prompt is answered or queued: it waits.
 
-<EXTREMELY-IMPORTANT>
-**THE AFK POLICY UNTIL THE CEILING** — the time the armed line prints: 18:00 for a daytime /afk,
+**The afk policy, until the ceiling** — the time the armed line prints: 18:00 for a daytime /afk,
 otherwise 09:00. The user is away. A hook answers this session's and every descendant's prompts from
-their structured input, and its pick counts as the user's answer UNDER THIS POLICY ONLY:
+their structured input, and its pick counts as the user's answer under this policy only:
 
 - a question, not multiSelect, whose single `(Recommended)` option is tagged `[risk: none]`;
 - a plan whose frontmatter says `afk-risk: none` and that passes plan-lint.
@@ -35,7 +34,6 @@ ask, end every option description with `[risk: <tag>[,<tag>...]]` from `none`, `
 `release`, `delete`, `force`, `loosens-check`, `outward`, `money`, `needs-user`. Anything beyond
 local, reversible work is not `none`; an untagged option is queued. Every plan carries `afk-risk:`
 frontmatter from the same list, `needs-user` when the user must approve it.
-</EXTREMELY-IMPORTANT>
 
 1. **Heartbeat.** CronCreate `7 * * * *`, recurring, unless CronList shows one, with this prompt,
    fixed for the night: `and? (afk until <the stamp arm.sh printed>: <short objective> — run

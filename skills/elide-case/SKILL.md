@@ -38,18 +38,17 @@ The domain rules live in `references/` and reach every dispatched agent through 
 | [`references/editing-marks.md`](references/editing-marks.md) | one elision mark per addendum, `[ ]` conventions, never altering subject/tense/sentence boundary, the editors'-note rule (a note is the EXCEPTION, for background), where the mechanical conventions live (the preamble, once), the layout-only widow rule, and the source-mapping marker `// elide-source:` that check.sh reads |
 | [`references/verification.md`](references/verification.md) | what each gate leg decides, and how to read a miss rate |
 
-<EXTREMELY-IMPORTANT>
 **The Iron Law of Authentic Text.** Every word of the excerpt is authentic reporter text, retrieved
 this run and saved under `docs/`. Never drafted from memory, from a Teacher's Manual summary, or from
 a casebook note. A plausible paraphrase handed to students as a quoted opinion is fabricated
 authority in a course reader.
 
-**The Iron Law of Compile-Before-Table.** The summary table is written AFTER the compile, from the
-checker's computed output. Never before, never from an estimate.
+**The Iron Law of Compile-Before-Table.** The summary table is written after the compile, from the
+checker's computed output, never before it and never from an estimate, because only the compile
+knows the page count.
 
 Both are stated in full in `references/authenticity.md`, which is the `refs` entry every implementer
 and the advisory fidelity reviewer must read. Refactoring this file never weakens them.
-</EXTREMELY-IMPORTANT>
 
 ## Phase 1 — CLARIFY: three questions, asked with AskUserQuestion, never self-answered
 

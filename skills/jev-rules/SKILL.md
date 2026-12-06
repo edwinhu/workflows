@@ -12,22 +12,20 @@ answers with P(VIOLATED), and a **calibration set** that proves the two separate
 `skills/work/scripts/rule-check.ts`; the calibrator is `skills/work/scripts/rule-calibrate.ts`; a rule
 blocks at p >= 0.85.
 
-<EXTREMELY-IMPORTANT>
-## Iron Law: NO RULE IS WIRED WITHOUT `new-rule.ts --wire` EXITING 0
+## Iron Law: no rule is wired without `new-rule.ts --wire` exiting 0
 
 **`--wire` exits 0 only after two consecutive `rule-calibrate --runs 2` invocations pass on the final
 code, with real accepted cases in the set. Never by loosening a fixture, relabelling an accepted case
 without the user's ruling, or moving the bar.** A rule that blocks accepted work costs the user every
 later round it fires on; a rule wired on noise blocks at random. Both are worse than no rule.
 
-## Iron Law: SCRIPT BEFORE JEV
+## Iron Law: script before Jev
 
 **A rule a regex, AST walk or count settles is a script leg in the workflow's `check.sh`, never a Jev
 rule.** Jev is for the judgement residue. DQ1 sat at 0.62–0.66 on its own violation and 0.78–0.91 on
 other rules' files until a script (`ds-dq.py check_dq1`) took it. T-NARRATE's accepted Texas notes held
 0.50–0.61 over seven invocations; its screen-phrase lexicon, as the workshop `NAR` check, separates
 every case of its set.
-</EXTREMELY-IMPORTANT>
 
 ## The process
 

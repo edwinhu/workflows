@@ -49,7 +49,12 @@ def take(line):
 
 
 def over():
-    return (budget > 0 and sum(weight.values()) > budget) or (max_turns > 0 and len(weight) > max_turns)
+    # Which cap fired, or None. The request cap is named first when one message trips both.
+    if max_turns > 0 and len(weight) > max_turns:
+        return "requests"
+    if budget > 0 and sum(weight.values()) > budget:
+        return "tokens"
+    return None
 
 
 for _ in range(50):
@@ -57,7 +62,7 @@ for _ in range(50):
         break
     time.sleep(0.1)
 
-exceeded = False
+capped = None
 try:
     f = open(log_file, "rb")
 except OSError:
@@ -69,11 +74,11 @@ while f is not None:
     chunk = f.read(65536)
     if chunk:
         buf += chunk
-        while not exceeded and b"\n" in buf:
+        while not capped and b"\n" in buf:
             line, buf = buf.split(b"\n", 1)
             take(line.decode("utf-8", "replace"))
-            exceeded = over()
-        if exceeded:
+            capped = over()
+        if capped:
             break
         continue
     if not alive():
@@ -84,7 +89,7 @@ while f is not None:
         break
     time.sleep(0.1)
 
-if exceeded:
+if capped:
     try:
         os.kill(pid, signal.SIGTERM)
         for _ in range(100):
@@ -98,5 +103,5 @@ if exceeded:
 
 tokens = sum(weight.values())
 print(json.dumps({"tokensW": int(tokens) if tokens == int(tokens) else tokens,
-                  "turns": len(weight), "budgetExceeded": exceeded,
+                  "turns": len(weight), "budgetExceeded": capped is not None, "capped": capped,
                   "usage": {k: sum(v[k] for v in usage.values()) for k in CLASSES}}))

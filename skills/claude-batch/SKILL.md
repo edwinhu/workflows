@@ -15,14 +15,12 @@ one script; the accounts it can bill are in the batch-router accounts config
 **What this skill carries** — grep `references/` for any subject the names below miss:
 !`d=${CLAUDE_SKILL_DIR}; command -v skill-toc >/dev/null 2>&1 && exec skill-toc "$d"; s=$HOME/.claude/skills/plugin-utils/bin/skill-toc; [ -x "$s" ] && exec "$s" "$d"; echo "(skill-toc unavailable: references and scripts are NOT listed here — install the plugin-utils plugin, or start a new session so its bin/ reaches PATH)"`
 
-<EXTREMELY-IMPORTANT>
-## IRON LAW: NO FULL `submit --run` UNTIL FOUR EXITS ARE 0 AND EDDY SAID YES
+## Iron Law: no full `submit --run` until four exits are 0 and the cost is approved
 
 The full run waits for: `validate` exit 0 on the full file, `verify` exit 0, the 5–10 row pilot's
 `results --input` exit 0, and a message from Eddy approving the cost `route_batch.py` printed. A batch
 that is wrong is wrong 100,000 times, and the credit it burns expires at cycle end with no rollover:
 skipping the pilot spends the month's credit on a bad dataset.
-</EXTREMELY-IMPORTANT>
 
 ## The sequence
 

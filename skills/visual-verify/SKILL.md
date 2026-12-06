@@ -10,15 +10,13 @@ user-invocable: false
 
 **Announce:** "I'm using visual-verify to set up a render-vision-fix loop."
 
-<EXTREMELY-IMPORTANT>
 ## The Iron Law
 
-**NO VISUAL TASK IS COMPLETE WITHOUT RENDERING, SCORING, AND MEETING THE THRESHOLD.**
+**No visual task is complete without rendering, scoring, and meeting the threshold.**
 
-Source code correctness does NOT imply visual correctness. You MUST render to PNG, score with vision (0-10) — Gemini CLI, or a subagent with Read if Gemini is unavailable — and iterate until score >= 9.5. Claiming "done" with a score below threshold delivers broken visuals to the user.
+Source code correctness does not imply visual correctness. Render to PNG, score with vision (0-10) — Gemini CLI, or a subagent with Read if Gemini is unavailable — and iterate until score >= 9.5. Claiming "done" with a score below threshold delivers broken visuals to the user.
 
-**Skipping the score check is NOT HELPFUL — the user gets a visual artifact with defects you didn't verify.**
-</EXTREMELY-IMPORTANT>
+Skipping the score check is not helpful: the user gets a visual artifact with defects you didn't verify.
 
 ## Gemini CLI Vision
 
@@ -146,10 +144,9 @@ The score reflects the fraction of checklist items that pass. Gemini counts BLOC
 
 Use `--consensus` for diagram pages. Use single backend for non-diagram pages.
 
-<EXTREMELY-IMPORTANT>
 ### Fallback: Subagent with Read (when Gemini is unavailable)
 
-**If Gemini CLI fails (API key unavailable, missing, or API error), DO NOT fall back to pdftotext AS A REPLACEMENT for vision. pdftotext cannot detect vertical overlap, misalignment, or spatial defects — it only extracts text. Using it as the sole visual check produces false passes.**
+**If Gemini CLI fails (API key unavailable, missing, or API error), do not fall back to pdftotext as a replacement for vision.** pdftotext cannot detect vertical overlap, misalignment, or spatial defects — it only extracts text, so using it as the sole visual check produces false passes.
 
 Instead, spawn a subagent that uses the `Read` tool directly on the rendered PNG:
 
@@ -167,7 +164,6 @@ Agent(
 **Why this is safe:** The Iron Law against `Read` on images exists to protect the main conversation's context window (images cost 1000-5000 tokens). Subagent context is throwaway — the tokens are discarded when the agent returns its short summary. The cost rationale does not apply.
 
 **pdftotext's role:** pdftotext is prohibited as a *replacement* for vision (it misses CeTZ vertical text overlap). But it is *required* as a pre-screen in step 2.5 for diagram pages — it catches horizontal adjacency violations that vision frequently misses. The two prongs complement each other: pdftotext catches fused text; vision catches spatial/vertical issues.
-</EXTREMELY-IMPORTANT>
 
 ### Multi-Prong Verification
 

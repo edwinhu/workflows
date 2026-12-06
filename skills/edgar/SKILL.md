@@ -8,9 +8,7 @@ description: "ALWAYS use for anything from SEC EDGAR or SEC.gov, and before writ
 **What this skill carries** — grep `references/` for any subject the names below miss:
 !`d=${CLAUDE_SKILL_DIR}; command -v skill-toc >/dev/null 2>&1 && exec skill-toc "$d"; s=$HOME/.claude/skills/plugin-utils/bin/skill-toc; [ -x "$s" ] && exec "$s" "$d"; echo "(skill-toc unavailable: references and scripts are NOT listed here — install the plugin-utils plugin, or start a new session so its bin/ reaches PATH)"`
 
-<EXTREMELY-IMPORTANT>
-**BULK IN ROUNDS, NEVER ONE REQUEST PER DOCUMENT. NO FILING TEXT THROUGH SQL.** More than one filing, or code that could be run over more than one, comes from WRDS by one `rclone copy --files-from` per round. A fetch that discovers its targets as it parses is still a bulk job. A per-document loop is not helpful: each `rclone cat` opens a new SFTP connection (1-2 s), and each sec.gov request spends the user's rate limit and risks an IP block.
-</EXTREMELY-IMPORTANT>
+**Fetch in bulk rounds, not one request per document, and pull no filing text through SQL.** More than one filing, or code that could be run over more than one, comes from WRDS by one `rclone copy --files-from` per round. A fetch that discovers its targets as it parses is still a bulk job. A per-document loop is not helpful: each `rclone cat` opens a new SFTP connection (1-2 s), and each sec.gov request spends the user's rate limit and risks an IP block.
 
 ## Route by shape
 
@@ -50,9 +48,7 @@ In Python, `fetch_round(pairs, dest)` is one round and `fetch_rounds(seeds, dest
 
 ## Extractors
 
-<EXTREMELY-IMPORTANT>
-**NO NEW STANDALONE EXTRACTOR BEFORE READING `scan_covers`.** A new binary is not helpful: it rebuilds sharding, paths and form filters that exist, and becomes a second thing to fix. Add a `profiles_*.go` profile. Corpus scans run as SGE array jobs, never on the login node.
-</EXTREMELY-IMPORTANT>
+**Read `scan_covers` before writing a new standalone extractor.** A new binary is not helpful: it rebuilds sharding, paths and form filters that exist, and becomes a second thing to fix. Add a `profiles_*.go` profile. Corpus scans run as SGE array jobs, never on the login node.
 
 | Need | Existing tool |
 |---|---|

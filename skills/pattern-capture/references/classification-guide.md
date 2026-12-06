@@ -43,7 +43,7 @@ From weakest to strongest:
 1. **Memory entry** — loaded at session start, relies on agent reading it
 2. **Red Flag table entry** — loaded when skill activates, targets observable actions
 3. **Fact Row entry** — states the incident-learned, non-derivable fact with its drive consequence, loaded with skill (supersedes Rationalization Table entries)
-4. **Iron Law** — `<EXTREMELY-IMPORTANT>` wrapped, strongest prompt-level enforcement
+4. **Iron Law** — a plain `## Iron Law:` heading with the rule and its reason, the strongest prompt-level enforcement
 5. **Validation hook** — programmatic, runs automatically, can block actions
 
 **Rule of thumb:** Start at the lowest sufficient level. Escalate only if the lower level fails to prevent the pattern.

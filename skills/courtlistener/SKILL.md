@@ -16,8 +16,7 @@ distinction that people get wrong before they start.
 
 ## The two corpora are not the same thing
 
-<EXTREMELY-IMPORTANT>
-**"CourtListener is federal-only" is true of RECAP and FALSE of opinions.** Getting this wrong
+**"CourtListener is federal-only" is true of RECAP and false of opinions.** Getting this wrong
 sends you to a paid vendor for state-court data that is sitting here free.
 
 | corpus | source | coverage | contains |
@@ -33,9 +32,8 @@ GET /api/rest/v4/courts/delch/
   "full_name": "Court of Chancery of Delaware"
   "jurisdiction": "SA"            <- state
   "has_opinion_scraper": true
-  "pacer_court_id": null          <- NOT RECAP
+  "pacer_court_id": null          <- not RECAP
 ```
-</EXTREMELY-IMPORTANT>
 
 ## Pick the route before writing any code
 

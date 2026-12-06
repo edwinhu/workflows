@@ -31,7 +31,7 @@ const CLAUDE_STUB = [
   "set -euo pipefail",
   'if [ "${1:-}" = "plugin" ] && [ "${2:-}" = "eval" ]; then',
   '  if [ -n "${STUB_EVAL_CAPTURE:-}" ]; then',
-  '    printf \'%s\\n\' "$*" >"${STUB_EVAL_CAPTURE}.args"',
+  '    printf \'%s\\n\' "$*" >>"${STUB_EVAL_CAPTURE}.args"',
   '    printf \'%s\\n\' "${PATH:-}" >"${STUB_EVAL_CAPTURE}.path"',
   '    printf \'%s\\n\' "${ANTHROPIC_BASE_URL:-}" >"${STUB_EVAL_CAPTURE}.base_url"',
   '    if [ -f ".claude-plugin/plugin.json" ]; then',
@@ -117,10 +117,9 @@ function runAudit(
   return { exitCode: r.exitCode, stdout, stderr, lines, fakeHome, reportDir };
 }
 
-function makeFakeEvalRepo() {
+function makeFakeEvalRepo(caseNames: string[] = ["smoke"]) {
   const fakeRepo = mkTmp("weekly-audit-repo-");
   mkdirSync(join(fakeRepo, ".claude-plugin"), { recursive: true });
-  mkdirSync(join(fakeRepo, "evals", "smoke"), { recursive: true });
   const originalManifest = {
     name: "workflows",
     version: "1.0.0",
@@ -130,7 +129,10 @@ function makeFakeEvalRepo() {
     join(fakeRepo, ".claude-plugin", "plugin.json"),
     JSON.stringify(originalManifest, null, 2) + "\n",
   );
-  writeFileSync(join(fakeRepo, "evals", "smoke", "case.yaml"), "name: smoke\n");
+  for (const name of caseNames) {
+    mkdirSync(join(fakeRepo, "evals", name), { recursive: true });
+    writeFileSync(join(fakeRepo, "evals", name, "case.yaml"), `name: ${name}\n`);
+  }
 
   const gitInit = Bun.spawnSync(["git", "init", "-q"], {
     cwd: fakeRepo,
@@ -159,14 +161,24 @@ function makeFakeEvalRepo() {
   return { fakeRepo, originalManifest };
 }
 
-function writeEvalJson(path: string, cases: Array<{ name: string; score: number }>, costUsd = 0.42) {
-  writeFileSync(
-    path,
-    JSON.stringify({
-      costUsd,
-      cases: cases.map((c) => ({ name: c.name, aggregates: { score: c.score } })),
-    }),
-  );
+const BASELINE_SUITE = {
+  ablation: "none",
+  modelOverride: "claude-sonnet-5-5",
+  judgeModel: "claude-haiku-5-5",
+};
+
+function writeEvalJson(
+  path: string,
+  cases: Array<{ name: string; score: number }>,
+  costUsd = 0.42,
+  suite?: Record<string, unknown>,
+) {
+  const payload: Record<string, unknown> = {
+    costUsd,
+    cases: cases.map((c) => ({ name: c.name, aggregates: { score: c.score } })),
+  };
+  if (suite !== undefined) payload.suite = suite;
+  writeFileSync(path, JSON.stringify(payload));
 }
 
 function gitStatusShort(): string {
@@ -271,7 +283,7 @@ describe("bin/weekly-audit", () => {
   });
 
   test("g. eval vs baseline: regression below baseline is the only finding and prints baseline summary", () => {
-    const { fakeRepo } = makeFakeEvalRepo();
+    const { fakeRepo } = makeFakeEvalRepo(["c", "d"]);
     const evalJsonFile = join(mkTmp("weekly-audit-eval-json-"), "run.json");
     writeEvalJson(evalJsonFile, [
       { name: "c", score: 0.625 },
@@ -290,10 +302,15 @@ describe("bin/weekly-audit", () => {
         setupReportDir(reportDir) {
           const baseDir = join(reportDir, "2026-12-05-eval-baseline");
           mkdirSync(baseDir, { recursive: true });
-          writeEvalJson(join(baseDir, "pilot.json"), [
-            { name: "c", score: 0.625 },
-            { name: "d", score: 1.0 },
-          ]);
+          writeEvalJson(
+            join(baseDir, "pilot.json"),
+            [
+              { name: "c", score: 0.625 },
+              { name: "d", score: 1.0 },
+            ],
+            0.42,
+            BASELINE_SUITE,
+          );
         },
       },
     );
@@ -309,13 +326,13 @@ describe("bin/weekly-audit", () => {
     expect(report).toContain("| eval | ok | 1 |");
     expect(report).toContain("vs baseline 2026-12-05-eval-baseline");
     expect(report).toContain("`evals/d`");
-    expect(report).toContain("score 1 -> 0.25 vs 2026-12-05-eval-baseline");
+    expect(report).toContain("score 1 -> 0.25 (1/1 runs below) vs 2026-12-05-eval-baseline");
     expect(report).not.toContain("<!-- finding: eval\tevals/c\t");
     expect(report).toContain("<!-- finding: eval\tevals/d\teval-regression -->");
   });
 
   test("h. eval without baseline keeps score < 1 rule and reports no baseline", () => {
-    const { fakeRepo } = makeFakeEvalRepo();
+    const { fakeRepo } = makeFakeEvalRepo(["c", "d"]);
     const evalJsonFile = join(mkTmp("weekly-audit-eval-json-"), "run.json");
     writeEvalJson(evalJsonFile, [
       { name: "c", score: 0.625 },
@@ -344,7 +361,7 @@ describe("bin/weekly-audit", () => {
   });
 
   test("i. eval with two baseline dirs uses the newer one, last-sorting file wins, and marks new/missing", () => {
-    const { fakeRepo } = makeFakeEvalRepo();
+    const { fakeRepo } = makeFakeEvalRepo(["c", "d", "only_now"]);
     const evalJsonFile = join(mkTmp("weekly-audit-eval-json-"), "run.json");
     writeEvalJson(evalJsonFile, [
       { name: "c", score: 0.625 },
@@ -364,19 +381,29 @@ describe("bin/weekly-audit", () => {
         setupReportDir(reportDir) {
           const older = join(reportDir, "2026-11-01-eval-baseline");
           mkdirSync(older, { recursive: true });
-          writeEvalJson(join(older, "pilot.json"), [
-            { name: "c", score: 1.0 },
-            { name: "d", score: 0.1 },
-          ]);
+          writeEvalJson(
+            join(older, "pilot.json"),
+            [
+              { name: "c", score: 1.0 },
+              { name: "d", score: 0.1 },
+            ],
+            0.42,
+            BASELINE_SUITE,
+          );
 
           const newer = join(reportDir, "2026-12-05-eval-baseline");
           mkdirSync(newer, { recursive: true });
-          writeEvalJson(join(newer, "01-pilot.json"), [
-            { name: "c", score: 1.0 },
-            { name: "d", score: 1.0 },
-            { name: "only_base", score: 0.5 },
-          ]);
-          writeEvalJson(join(newer, "02-rerun.json"), [{ name: "c", score: 0.625 }]);
+          writeEvalJson(
+            join(newer, "01-pilot.json"),
+            [
+              { name: "c", score: 1.0 },
+              { name: "d", score: 1.0 },
+              { name: "only_base", score: 0.5 },
+            ],
+            0.42,
+            BASELINE_SUITE,
+          );
+          writeEvalJson(join(newer, "02-rerun.json"), [{ name: "c", score: 0.625 }], 0.42, BASELINE_SUITE);
           writeFileSync(join(newer, "03-meta.json"), JSON.stringify({ note: "no cases here" }));
         },
       },

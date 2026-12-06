@@ -27,10 +27,9 @@ not publish a full event-code list, so `EVENTCD` values have to be enumerated fr
 Both are **CSV, not Parquet** — unlike most of the Dewey catalog. Both are time-partitioned, so
 `partition_key_after/before` works.
 
-<EXTREMELY-IMPORTANT>
 **Two coverage traps, and both bite silently.**
 
-1. **The end date is in the FUTURE (2026-12-13).** This file carries *announced* events whose
+1. **The end date is in the future (2026-12-13).** This file carries *announced* events whose
    ex/pay/effective dates have not yet arrived. Filtering on `PRIMARYDTVALUE <= today` is not the
    same as filtering on what was *known* at a date. For any point-in-time or event study, condition
    on the announcement/record stamps (`EVENTCREATEDT`, `EVTCHANGEDT`) — using the event's own
@@ -38,7 +37,6 @@ Both are **CSV, not Parquet** — unlike most of the Dewey catalog. Both are tim
 2. **The Notes table starts 2024-01, the main table starts 2001-01.** Narrative text exists for
    roughly the last two years only. Any design that needs `NOTESTEXT` is a 2024-onward design, not
    a 25-year one — check this before scoping, not after pulling 492 MB.
-</EXTREMELY-IMPORTANT>
 
 ## Grain — one event is many rows
 

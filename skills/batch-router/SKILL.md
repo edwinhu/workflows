@@ -14,15 +14,13 @@ submission.
 **What this skill carries** — grep `references/` for any subject the names below miss:
 !`d=${CLAUDE_SKILL_DIR}; command -v skill-toc >/dev/null 2>&1 && exec skill-toc "$d"; s=$HOME/.claude/skills/plugin-utils/bin/skill-toc; [ -x "$s" ] && exec "$s" "$d"; echo "(skill-toc unavailable: references and scripts are NOT listed here — install the plugin-utils plugin, or start a new session so its bin/ reaches PATH)"`
 
-<EXTREMELY-IMPORTANT>
-## IRON LAW: BATCH BY DEFAULT, NEVER SYNC — AND NO FULL PAID RUN WITHOUT EDDY'S YES
+## Iron Law: batch by default, never sync, and no full paid run without approval
 
 Every bulk LLM job goes through a provider's Batch API (half price), never a loop of synchronous calls
 and never an interactive-agent fan-out; one synchronous `verify` per job is the only sync call. The full
 run waits for the pilot's `results --input` exit 0, its parsed records passing `verify_provenance.py verify`
 exit 0, and a message from Eddy approving the cost this router printed. A sync loop that "already works"
 still costs double, and a fan-out of agents bills the shared Claude accounts per document.
-</EXTREMELY-IMPORTANT>
 
 ## Route
 

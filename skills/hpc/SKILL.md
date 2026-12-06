@@ -62,12 +62,11 @@ PIN estimation proved it: WRDS SGE has 10 concurrent slots and took 8+ hours wit
 
 ## Login Node Enforcement
 
-### IRON LAW: NEVER RUN COMPUTE ON THE LOGIN NODE
+### Iron Law: never run compute on the login node
 
-<EXTREMELY-IMPORTANT>
 The login node is shared infrastructure. Running estimation, bulk processing, or any CPU-intensive work directly via SSH will get the account flagged and the process killed.
 
-**ALWAYS** write a Slurm submission script and submit via `sbatch`. No exceptions.
+Write a Slurm submission script and submit it via `sbatch` for every such job, even a short or one-off one, because any compute run on the login node is flagged and killed.
 
 - `ssh uva-hpc 'python3 est.py owr 2020'` → **WRONG. Use sbatch.**
 - `ssh uva-hpc 'nohup ./process &'` → **WRONG. Still the login node. Use sbatch.**
@@ -75,7 +74,6 @@ The login node is shared infrastructure. Running estimation, bulk processing, or
 - `sbatch run_est.sh owr` → **CORRECT.**
 
 The login node is for: `sbatch`, `squeue`, `scancel`, `sinfo`, `scp`, `ls`, `head`, short queries.
-</EXTREMELY-IMPORTANT>
 
 ### Login Node Facts
 
@@ -108,14 +106,12 @@ The login node is for: `sbatch`, `squeue`, `scancel`, `sinfo`, `scp`, `ls`, `hea
 
 ### CRITICAL: Partition Selection
 
-<EXTREMELY-IMPORTANT>
 **Use `standard` for embarrassingly parallel array jobs** (PIN estimation, file processing, per-year/per-stock tasks).
 
 The `parallel` partition requires **MinNodes=2** — it will reject single-node jobs with "Node count specification invalid". It is designed for MPI jobs that span multiple nodes.
 
 **Wrong:** `#SBATCH --partition=parallel` for array jobs → submission fails
 **Right:** `#SBATCH --partition=standard` for array jobs → 301 nodes available
-</EXTREMELY-IMPORTANT>
 
 ### When to Use Each Partition
 

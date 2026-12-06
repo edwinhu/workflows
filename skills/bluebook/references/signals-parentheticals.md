@@ -8,18 +8,16 @@ spans 22e pp. 65–72: 1.1 (22e pp. 65–66), 1.2 (22e pp. 66–68), 1.3 (22e p.
 
 Signals communicate the **relationship** between the cited authority and the proposition in the text. Choosing the wrong signal misleads readers about how the source supports (or contradicts) your argument.
 
-<EXTREMELY-IMPORTANT>
 ## Signal Verification Gate
 
-Before using ANY signal:
-1. READ the source
-2. IDENTIFY the proposition you're supporting
-3. ASK: Does the source *directly state* or *implicitly support* the proposition?
-4. SELECT signal based on actual relationship
-5. VERIFY by re-reading source
+Before using any signal:
+1. Read the source
+2. Identify the proposition you're supporting
+3. Ask: does the source *directly state* or *implicitly support* the proposition?
+4. Select the signal based on the actual relationship
+5. Verify by re-reading the source
 
-**Using the wrong signal is misrepresentation. Verify every signal choice.**
-</EXTREMELY-IMPORTANT>
+Verify every signal choice, because the wrong signal misrepresents what the source says.
 
 ## Signal Categories (Rule 1.2) (22e pp. 66–68)
 

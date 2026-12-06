@@ -29,12 +29,11 @@ user-invocable: false
 
 ## WRDS Login Node Enforcement
 
-### IRON LAW: NEVER RUN COMPUTE ON THE WRDS LOGIN NODE
+### Iron Law: never run compute on the WRDS login node
 
-<EXTREMELY-IMPORTANT>
 The WRDS login node is shared infrastructure. Running parsers, bulk file reads, SAS jobs, or any process taking >30 seconds on the login node will get the account flagged.
 
-**ALWAYS** write an SGE submission script and submit via `qsub`. No exceptions.
+Write an SGE submission script and submit it via `qsub` for every such job, even a short or one-off one, because work on the login node gets the account flagged.
 
 - `ssh wrds 'cat files.tsv | ./parser > output.tsv'` → **WRONG. Use qsub.**
 - `ssh wrds 'nohup ./process &'` → **WRONG. Still the login node. Use qsub.**
@@ -44,7 +43,6 @@ The WRDS login node is shared infrastructure. Running parsers, bulk file reads, 
 The login node is for: `qsub`, `qstat`, `qdel`, `scp`, `ls`, `head`, short `psql` queries.
 
 Submission patterns and working array jobs: `${CLAUDE_PLUGIN_ROOT}/skills/edgar/references/edgar.md` (§ SGE Submission Pattern), `scripts/sec_index/submit_array.sh`, `scripts/parse_13f/sge/submit_shards.sh`, and `../npx-ownership-panel/scripts/run_pipeline.sh`.
-</EXTREMELY-IMPORTANT>
 
 **Running compute on the login node is NOT HELPFUL — it gets the user's account flagged, the job killed, and the work lost.** You run on the login node because qsub feels like overhead. The overhead is 5 minutes of script writing. The downside is account suspension and a rerun from scratch.
 
@@ -74,7 +72,7 @@ WRDS (Wharton Research Data Services) provides academic research data via Postgr
 
 ## Query Enforcement
 
-### IRON LAW: NO QUERY WITHOUT FILTER VALIDATION FIRST
+### Iron Law: no query without filter validation first
 
 Before executing ANY WRDS query, you MUST:
 1. **IDENTIFY** what filters are required for this dataset
@@ -83,7 +81,7 @@ Before executing ANY WRDS query, you MUST:
 4. **EXECUTE** the query
 5. **INSPECT** a sample of results before claiming success
 
-This is not negotiable. Skipping sample inspection is NOT HELPFUL — the user builds analysis on data with undetected quality problems.
+Skipping sample inspection does not help: the user builds analysis on data with undetected quality problems.
 
 ### Red Flags
 
@@ -126,18 +124,16 @@ Before EVERY query execution:
 
 ## SAS ETL Enforcement
 
-### IRON LAW: NO SAS CODE WITHOUT PERFORMANCE VALIDATION FIRST
+### Iron Law: no SAS code without performance validation first
 
-<EXTREMELY-IMPORTANT>
-Before writing or executing ANY SAS code on WRDS, you MUST validate performance patterns. This is not negotiable.
+Before writing or executing any SAS code on WRDS, validate its performance patterns:
 
 1. **MERGE STRATEGY** — Is hash or sort-merge appropriate? Justify the choice.
 2. **WHERE CLAUSES** — Are all date/string filters index-friendly? No functions on indexed columns.
 3. **PARALLELISM** — Can this job run as an SGE array? Year-by-year is always parallelizable.
 4. **SQL OPTIMIZATION** — For PROC SQL: pass-through opportunity? Indexed join columns?
 
-Writing SAS code that forces full table scans when indexes exist is NOT HELPFUL — the user's job runs 100x slower than necessary and may timeout.
-</EXTREMELY-IMPORTANT>
+Writing SAS code that forces full table scans when indexes exist does not help: the user's job runs 100x slower than necessary and may timeout.
 
 ### SAS Code Validation Checklist
 

@@ -217,17 +217,13 @@ When invoked without a specific pattern (e.g., "find repeated feedback"), scan a
 
 ## Iron Laws
 
-<EXTREMELY-IMPORTANT>
-**NEVER GENERATE AN ARTIFACT WITHOUT EVIDENCE. This is not negotiable.**
+### Iron Law: no artifact without evidence
 
-Fabricating patterns the user hasn't actually repeated leads to over-engineered enforcement that constrains legitimate behavior. Every artifact must trace to specific observed instances.
-</EXTREMELY-IMPORTANT>
+**Never generate an artifact without evidence.** Fabricating patterns the user hasn't actually repeated leads to over-engineered enforcement that constrains legitimate behavior. Every artifact must trace to specific observed instances.
 
-<EXTREMELY-IMPORTANT>
-**NEVER ADD ENFORCEMENT TO A SKILL WITHOUT READING THE FULL SKILL FIRST. This is not negotiable.**
+### Iron Law: read the full skill before adding enforcement
 
-Adding a Red Flag or Iron Law without understanding the skill's existing enforcement creates conflicts, duplicates, and confusion. Read the entire SKILL.md before modifying it.
-</EXTREMELY-IMPORTANT>
+**Never add enforcement to a skill without reading the full skill first.** Adding a Red Flag or Iron Law without understanding the skill's existing enforcement creates conflicts, duplicates, and confusion. Read the entire SKILL.md before modifying it.
 
 ## Red Flags
 

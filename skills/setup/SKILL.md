@@ -15,25 +15,23 @@ reports one dotfiles line the user may want to add themselves.
 
 Idempotent — safe to re-run. It reads before it writes and it asks before every write.
 
-<EXTREMELY-IMPORTANT>
 ## Iron Laws
 
-**NO WRITE WITHOUT AN EXPLICIT ANSWER FROM THE USER FIRST.** Every write in this skill is
+**No write without an explicit answer from the user first.** Every write in this skill is
 optional. Asking costs one question; a silent write to a settings file the user shares across
 every project costs them keys they cannot restore.
 
-**NO SETTINGS WRITE WITHOUT PARSING THE FILE FIRST — A FILE THAT FAILS TO PARSE IS A REFUSAL,
-NEVER AN OVERWRITE.** A malformed settings file is far more likely to be mid-edit in another
+**No settings write without parsing the file first; a file that fails to parse is a refusal,
+never an overwrite.** A malformed settings file is far more likely to be mid-edit in another
 window than to be garbage. Overwriting it destroys work and looks like success.
 
-**NO HARDCODED AGENT ROSTER. ENUMERATE `~/.claude/agents/*.md` AT RUNTIME.** A literal list stops
+**No hardcoded agent roster: enumerate `~/.claude/agents/*.md` at runtime.** A literal list stops
 covering agents added later, which is the exact silent drift this skill exists to catch. If you
 are about to type an agent name into a check, you have reintroduced the bug.
 
-**THIS SKILL CONFIGURES NO PROJECT.** It does not touch `.claude-workflows.json`, does not set
+**This skill configures no project.** It does not touch `.claude-workflows.json`, does not set
 a per-project persona, and does not write anything under a project directory. Being helpful
 about the project in front of you is how a machine-level check became per-project nagging.
-</EXTREMELY-IMPORTANT>
 
 ---
 

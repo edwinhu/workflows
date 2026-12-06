@@ -4,17 +4,15 @@ Complete guidance for id., supra, hereinafter, and other short forms per Blueboo
 
 ## The Iron Law of Short Forms
 
-<EXTREMELY-IMPORTANT>
-**NO SHORT FORM WITHOUT FULL CITATION FIRST.**
+**No short form without a full citation first.**
 
-Every short form (id., supra, hereinafter) MUST point to a preceding full citation. If the full citation doesn't exist, the short form is meaningless.
+Every short form (id., supra, hereinafter) points to a preceding full citation, because without one the short form is meaningless.
 
 **Verification gate:**
-1. LOCATE full citation in document
-2. VERIFY no ambiguity (only one source matches)
-3. CHECK the reach: for id., the same footnote or the immediately preceding single-authority one; for a case or statute short form, the preceding five footnotes
-4. THEN use short form
-</EXTREMELY-IMPORTANT>
+1. Locate the full citation in the document
+2. Verify there is no ambiguity (only one source matches)
+3. Check the reach: for id., the same footnote or the immediately preceding single-authority one; for a case or statute short form, the preceding five footnotes
+4. Then use the short form
 
 ## Id. (Rule 4.1) (22e pp. 83-85)
 

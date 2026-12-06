@@ -41,17 +41,15 @@ A fresh agent handed the same dead pool re-diagnoses it every iteration, for a w
 a `floor` is injected into every later prompt as an exclusion, which is the only reason an amnesiac
 loop converges at all.
 
-<EXTREMELY-IMPORTANT>
-## IRON LAW: NO STOP THE LOOP DID NOT COMPUTE
+## Iron Law: no stop the loop did not compute
 
 **`done` is written only after `--check` exited 0, in the loop's own process.**
 
 A model asked whether the goal is met answers from the pass it just ran, which is the one view that
 cannot see the goal. Every other terminal record — `stalled`, `budget`, `stopped` — is likewise a
-count or an exit code, never a judgement. Pick a check that names the state the WORK reaches: a
+count or an exit code, never a judgement. Pick a check that names the state the work reaches: a
 suite passing, a rate under a number, a count at zero. `test -f report.md` is true while the
 objective is unmet, and the loop exits on pass 1.
-</EXTREMELY-IMPORTANT>
 
 ## Start it detached
 

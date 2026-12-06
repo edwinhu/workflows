@@ -32,13 +32,11 @@ Re-scan the corrected DOCX to confirm all fixes were applied and no new issues w
 
 In the "Other People's Votes" audit, the Gemini re-scan on fixed footnotes caught a Wells Fargo press release title (FN206) that wasn't in the original "judgment call" list — it was in the same footnote as other fixes but wasn't flagged initially. The verify phase is not ceremonial; it finds real issues.
 
-<EXTREMELY-IMPORTANT>
-## Iron Law: Re-Scan Is Not Optional
+## Iron Law: The re-scan is not optional
 
-The verify phase MUST re-run the scanner on the corrected DOCX. Skipping verification misses small-caps fixes.
+The verify phase must re-run the scanner on the corrected DOCX, because skipping verification misses small-caps fixes.
 
-If the re-scan finds issues, go back to Correct phase. Do NOT proceed to Archive with unresolved issues.
-</EXTREMELY-IMPORTANT>
+If the re-scan finds issues, go back to the Correct phase. Do not proceed to Archive with unresolved issues.
 
 ## Red Flags
 

@@ -23,9 +23,8 @@ user-invocable: false
 
 ## Format Enforcement
 
-### IRON LAW: NO LEGACY SIZ TABLE FOR ANY DATA AFTER 2024-12-31
+### Iron Law: no legacy SIZ table for any data after 2024-12-31
 
-<EXTREMELY-IMPORTANT>
 CRSP's legacy Stock & Indexes Flat File Format 1.0 (SIZ) was **discontinued after the
 December 2024 data release**. The legacy tables still exist on WRDS and still answer
 queries — they just stop.
@@ -44,7 +43,6 @@ Verified on WRDS PostgreSQL:
 
 A legacy query does not error when it runs off the end of the data. It returns a
 short panel, the regression runs, and the sample period is quietly wrong.
-</EXTREMELY-IMPORTANT>
 
 **Handing back a silently truncated panel is not helpful — it is worse than an error,
 because the user ships it.** You reach for `crsp.dsf` because the legacy names are in
@@ -72,9 +70,8 @@ format before writing the first `SELECT`.
 
 ## Universe Enforcement
 
-### IRON LAW: NO CIZ COMMON-STOCK SAMPLE WITHOUT ALL FIVE COLUMNS
+### Iron Law: no CIZ common-stock sample without all five columns
 
-<EXTREMELY-IMPORTANT>
 Legacy `SHRCD IN (10, 11)` was unpacked into **five** CIZ columns across two tables.
 No single column reproduces it.
 
@@ -89,7 +86,6 @@ AND issuertype      IN ('ACOR', 'CORP')
 - `WHERE sharetype = 'COM'` → **WRONG. Returns 0 rows.** `COM` lives at the *SecuritySubType* level; `ShareType` is never `'COM'` in CIZ. CRSP support confirmed this in writing.
 - `WHERE securitysubtype = 'COM'` alone → **WRONG.** Picks up non-US-incorporated firms, ADRs (`sharetype='AD'`), and REITs (`issuertype='REIT'`) that legacy `SHRCD` excluded.
 - All five, ANDed → **CORRECT.**
-</EXTREMELY-IMPORTANT>
 
 **A universe that silently differs from `SHRCD IN (10,11)` breaks comparability with
 every prior paper in the literature — that is an anti-helpful result dressed as a
@@ -115,9 +111,8 @@ what the sloppy filter lets in.
 
 ## Return Enforcement
 
-### IRON LAW: NEVER ADD A DELISTING RETURN TO A CIZ RETURN
+### Iron Law: never add a delisting return to a CIZ return
 
-<EXTREMELY-IMPORTANT>
 In SIZ, delisting returns lived only in `crsp.dsedelist`/`msedelist` and every
 researcher hand-merged them in. **CIZ embeds the delisting return directly in the
 daily and monthly return series.**
@@ -136,7 +131,6 @@ for the delisting *reason* and *event* detail — not for patching the return se
 - `coalesce(dlyret,0) + coalesce(dlret,0)` → **WRONG. Double-counts.**
 - `(1+dlyret)*(1+dlret)-1` → **WRONG. Same double-count, compounded.**
 - Use `dlyret` as-is → **CORRECT.**
-</EXTREMELY-IMPORTANT>
 
 **Silently inflating delisting-month returns reintroduces exactly the survivorship
 artifact the merge was supposed to fix.** The old merge is muscle memory and the

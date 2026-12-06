@@ -39,7 +39,7 @@ Add to an existing skill's enforcement section:
 ## Iron Law: <short name>
 
 **<The rule, stated once in plain imperative.>** <One sentence: concrete user harm if violated. Use helpfulness-first framing:
-"Skipping this is NOT HELPFUL because [specific bad outcome].">
+"Skipping this is not helpful because [specific bad outcome].">
 ```
 
 **Placement:** After the skill's existing Iron Laws, before Red Flags section.

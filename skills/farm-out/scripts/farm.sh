@@ -349,6 +349,8 @@ fi
 
 emit() { printf 'farm: %s
 ' "$*" >>"$EVENTS" 2>/dev/null || true; }
+# A row's verdict also goes to the caller's stderr, so a capped or failed row is named where the caller reads.
+done_line() { emit "$*"; printf 'farm: %s\n' "$*" >&2; }
 
 # Nothing else ever deletes these, and farm-alive.sh greps every file in the directory on each
 # poll -- so without eviction the cost of one liveness check grows with every dispatch ever run
@@ -487,12 +489,12 @@ Your Bash tool runs in a throwaway sandbox of this machine: the working tree exa
 
 Never call any model API (no requests to ANTHROPIC_BASE_URL or any /v1/ endpoint, no LLM-calling scripts); do the work yourself."
   fi
-  # The child is told the same request cap the watchdog enforces below, so it can finish in time.
-  local cap="${max_turns:-250}" cap_note=""
+  # The child is told both caps the watchdog enforces below, so it can finish in time.
+  local cap="${max_turns:-250}" wcap="${budget:-4000000}" cap_note=""
   if [[ "$cap" =~ ^[1-9][0-9]*$ ]]; then
     cap_note="
 
-This run is stopped after $cap model requests. Write the deliverable before then; if it cannot all fit, write what is done and say exactly what is left."
+This run is stopped after $cap model requests or $wcap weighted tokens, whichever comes first. Write the deliverable before then; if it cannot all fit, write what is done and say exactly what is left."
   fi
   local prompt_file
   prompt_file=$(mktemp -t farm-out.XXXXXX.prompt)
@@ -548,6 +550,11 @@ This run is stopped after $cap model requests. Write the deliverable before then
   local wd_tokens=$(printf '%s' "$wd_out" | jq -r '.tokensW // 0')
   local wd_turns=$(printf '%s' "$wd_out" | jq -r '.turns // 0')
   local wd_exceeded=$(printf '%s' "$wd_out" | jq -r '.budgetExceeded // false')
+  local wd_capped=$(printf '%s' "$wd_out" | jq -r '.capped // empty')
+  # An older watchdog reports only budgetExceeded; name the cap from the counts it does report.
+  if [ "$wd_exceeded" = "true" ] && [ -z "$wd_capped" ]; then
+    if [ "$wd_turns" -gt "${max_turns:-250}" ] 2>/dev/null; then wd_capped=requests; else wd_capped=tokens; fi
+  fi
   local wd_usage=$(printf '%s' "$wd_out" | jq -c '.usage // {}' 2>/dev/null)
   [ -n "$wd_usage" ] || wd_usage='{}'
   
@@ -827,23 +834,25 @@ PY
   # The same verdict the caller gets: exit 0 AND every promised artifact present. A run that
   # exits 0 having dropped its deliverable is a failure, and DONE-on-rc-alone would call it ok.
   if [ "$wd_exceeded" = "true" ]; then
-    emit "DONE $(enc "$label") fail budget W=$wd_tokens/${budget:-4000000} toolCalls=${calls:-0}"
+    done_line "DONE $(enc "$label") capped cap=$wd_capped W=$wd_tokens/${budget:-4000000} requests=$wd_turns/${max_turns:-250} toolCalls=${calls:-0}"
     printf '{"type":"result","tokensW":%s,"budgetExceeded":true}\n' "$wd_tokens" >>"$EVENTS" 2>/dev/null || true
   elif [ "$rc" -eq 0 ] && [ "${#missing[@]}" -eq 0 ] && [ -z "$failure" ]; then
-    emit "DONE $(enc "$label") ok toolCalls=${calls:-0} W=$wd_tokens"
+    done_line "DONE $(enc "$label") ok toolCalls=${calls:-0} W=$wd_tokens"
   else
-    emit "DONE $(enc "$label") fail rc=$rc missing=${#missing[@]} orphaned=$(printf '%s' "$orphaned" | jq length) toolCalls=${calls:-0} W=$wd_tokens"
+    done_line "DONE $(enc "$label") fail rc=$rc missing=${#missing[@]} orphaned=$(printf '%s' "$orphaned" | jq length) toolCalls=${calls:-0} W=$wd_tokens"
   fi
 
   result=$(jq -n --arg label "$label" --arg result "$text" --argjson toolCalls "${calls:-0}" \
         --argjson models "${models:-[]}" --argjson exit "$rc" \
         --arg stderr "$stderr_tail" \
         --argjson tokensW "$wd_tokens" --argjson usage "$wd_usage" --argjson budgetExceeded "$wd_exceeded" \
+        --arg capped "$wd_capped" \
         --argjson crossProvider "$cross_provider" --arg cpAdvisory "$cp_advisory" \
         --argjson orphaned "$orphaned" --arg failure "$failure" \
         --argjson missing "$(printf '%s\n' "${missing[@]:-}" | jq -Rsc 'split("\n") | map(select(length>0))')" \
     '{label:$label, ok: (($missing|length)==0 and $exit==0 and ($budgetExceeded | not) and ($crossProvider | not) and ($orphaned|length)==0 and ($failure|length)==0), exit:$exit,
-      toolCalls:$toolCalls, models:$models, missing:$missing, orphaned:$orphaned, result:$result, tokensW:$tokensW, usage:$usage, budgetExceeded:$budgetExceeded, crossProvider:$crossProvider}
+      toolCalls:$toolCalls, models:$models, missing:$missing, orphaned:$orphaned, result:$result, tokensW:$tokensW, usage:$usage, budgetExceeded:$budgetExceeded,
+      capped: (if ($capped|length) > 0 then $capped else null end), crossProvider:$crossProvider}
      + (if ($failure|length) > 0 then {failure:$failure} else {} end)
      + (if ($cpAdvisory|length) > 0 then {crossProviderAdvisory:$cpAdvisory} else {} end)
      + (if $exit != 0 and ($stderr|length) > 0 then {stderr:$stderr} else {} end)')
@@ -853,9 +862,12 @@ PY
   if [ -n "$meta" ]; then
     local line
     if ! line=$(printf '%s' "$result" | jq -c --argjson m "$meta" --arg ts "$(now_iso)" --arg cwd "$CWD_ABS" \
+        --argjson turns "$wd_turns" --arg effort "$effort" \
         '. as $r | {type: "row", rowId: $m.rowId, ts: $ts, cwd: $cwd, label: $m.label, kind: $m.kind,
                     route: $m.route, promptSha256: $m.promptSha256, promptLength: $m.promptLength,
-                    exit: $r.exit, ok: $r.ok, missing: $r.missing, orphaned: $r.orphaned, toolCalls: $r.toolCalls, models: $r.models}
+                    exit: $r.exit, ok: $r.ok, missing: $r.missing, orphaned: $r.orphaned, toolCalls: $r.toolCalls, models: $r.models,
+                    capped: $r.capped, turns: $turns, tokensW: $r.tokensW,
+                    effort: (if ($effort|length) > 0 then $effort else null end)}
                    + (if $r.failure then {failure: $r.failure} else {} end)') \
        || ! append_outcome "$line"; then
       printf 'farm: could not record the outcome of row %s in %s\n' "$(printf '%s' "$meta" | jq -r '.rowId')" "$OUTCOMES" >&2

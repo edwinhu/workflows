@@ -157,3 +157,36 @@ else `correct`. The verdict carries `kind`, `model`, `checks` (names without the
 `findings` (ids, else `<lens>#<index>`), all also spelled in `why`. The label comes from the run's
 own gates, never a labelling call; no task or finding text is written. A carried task (one outside
 `args.onlyTasks`) gets no lines: its judging round wrote them. Grind and farm-team are run 3.
+
+## Measuring the limits
+
+Four limits are fixed numbers that nobody has measured yet. `bin/weekly-audit` reports them each week
+under `## Limits measurement`, over the last 7 days of the outcomes file. The section is free, adds no
+finding and never changes the exit code. The same numbers come from
+`bun scripts/lib/limits-measure.ts --since <date> [--file <path>] [--max-rounds 6] [--json]`, which only
+reads the file. Percentiles are nearest-rank, a rowId's last verdict wins, and farm rows without
+`turns` (written before rows recorded it) are counted as legacy and left out.
+
+| limit | where it lives | number that decides it |
+| --- | --- | --- |
+| `FARM_MAX_TURNS=250` requests per row | `farm.sh` (`${FARM_MAX_TURNS:-250}`), watchdog | requests per row (p50/p90/p99/max) and the share capped by `requests` |
+| 4,000,000 W tokens per row | `farm.sh` (`budget`), watchdog | tokensW per row and the share capped by `tokens` |
+| work `maxRounds=6` | `work-dispatch.sh` args | rounds per work run and the share of runs that reach `maxRounds` |
+| effort per candidate | `routing.json` | per kind x model x effort: rows, wrong rate, mean tokensW, tokensW per correct row |
+
+**Decision rule.** No value changes until it has been measured, and a change quotes the
+`limits-measure` output that justifies it in its commit. The thresholds below are proposed; the first
+change under them is the time to confirm or replace them.
+
+- A cap is raised when, over at least 50 measured rows (or 20 work runs), more than 5% hit it.
+- A cap is lowered only when none hit it over at least 200 rows (or 50 runs) and p99 sits under half
+  of it. It is then lowered to a round number at least twice p99.
+- An effort level moves down when the lower level has at least 20 labelled rows for the same kind and
+  model, a wrong rate no higher than the current level's, and fewer tokensW per correct row. It moves
+  up when the higher level has the same sample and a lower wrong rate. Rows that name `effort` are
+  what give the comparison its second level.
+- Too few rows means no change. Small samples do not justify editing a limit.
+
+**Next model release.** Re-check the wording of `CHILD_STANDING` and `ANTI_SIM` in
+`skills/farm-out/scripts/farm.sh` against the new model, and re-run this measurement before reading
+any limit against the old baseline.

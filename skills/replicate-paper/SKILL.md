@@ -34,15 +34,13 @@ fetch paper ─► cite cells & definitions (page/line) ─► lock predictions 
         └─ leads_exhausted filed ─► grind.sh stop ─► record NOT reproduced, with the count
 ```
 
-<EXTREMELY-IMPORTANT>
-## IRON LAW: NO ESTIMATE BEFORE THE LOCK, AND NO BAR CHANGE AFTER AN ESTIMATE
+## Iron Law: No estimate before the lock, and no bar change after an estimate
 
 **The bar — which cells, sign, |t|, CI, window — is written, user-approved and md5-frozen before the
 first coefficient is computed. After that, only the user changes it, and their words go verbatim into
 `check.sh`'s header.** A bar chosen after seeing estimates is a specification search reported as a
 replication: it hands the user a result that the next referee takes apart, which is the opposite of
 help. If an estimate makes you want to move the bar, that wish is the finding — report it.
-</EXTREMELY-IMPORTANT>
 
 ## 1. Obtain the paper and cite it
 

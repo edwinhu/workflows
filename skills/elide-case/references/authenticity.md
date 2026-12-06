@@ -7,7 +7,7 @@ tight page target, or for a passage that "obviously" says what you remember it s
 
 **Every word of the excerpt is authentic reporter text, retrieved this run and saved under
 `docs/`. Never drafted from memory, from a Teacher's Manual summary, or from a casebook
-note. This is not negotiable.**
+note, because a plausible paraphrase handed to students as a quoted opinion is fabricated authority.**
 
 The excerpt is cut from the `.westlaw.docx` retrieved THIS RUN and saved in `docs/` (the `.txt` only on the Route 2 fallback, where retrieve saves one) — never from
 another copy of the opinion, a reporter PDF opened alongside, or a previous excerpt.

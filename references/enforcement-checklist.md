@@ -16,19 +16,17 @@ Source: [obra/superpowers](https://github.com/obra/superpowers)
 
 **Template:**
 ```markdown
-<EXTREMELY-IMPORTANT>
-## The Iron Law of [X]
+## Iron Law: [short name]
 
-**[CONSTRAINT]. This is not negotiable.**
-
-[1-2 sentences explaining why this is absolute.]
-</EXTREMELY-IMPORTANT>
+**[The rule, stated once as a plain imperative.]** [One sentence: the reason, as the concrete harm when it is broken.]
 ```
 
-**Example** (`skills/dev`):
-> "NO IMPLEMENTATION WITHOUT FAILING TEST FIRST. This is not negotiable."
+No wrapper tag, no all-caps sentence and no "this is absolute" line: the heading marks it as an Iron Law, and the reason is what holds when an agent argues with the rule.
 
-**Key insight:** Iron Laws work because they use the strongest framing available. Weakening the language ("try to", "should", "consider") makes them ignorable.
+**Example** (`skills/dev`):
+> "No implementation without a failing test first: code written before its test gets a test retrofitted to whatever it already does."
+
+**Key insight:** An Iron Law works because it is direct and carries its reason. Hedged language ("try to", "should", "consider") makes it ignorable; shouting adds nothing the plain imperative and its reason do not.
 
 ---
 
@@ -356,7 +354,7 @@ After writing [ARTIFACT]:
 4. If APPROVED → proceed to next phase
 5. If 5-turn budget elapses without APPROVED → escalate to user
 
-**Iron Law:** NO DOWNSTREAM PHASE WITHOUT REVIEWED ARTIFACT.
+**Iron Law:** No downstream phase without a reviewed artifact.
 A bad spec that survives into exploration means exploring the wrong areas.
 A bad plan that survives into implementation means building the wrong tasks.
 ```

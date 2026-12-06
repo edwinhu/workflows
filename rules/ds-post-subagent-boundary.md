@@ -3,11 +3,9 @@ name: post-subagent-boundary
 applies-to: [ds]
 ---
 
-<EXTREMELY-IMPORTANT>
-
 ## Rule
 
-**After ANY task agent returns, the DS orchestrator MUST NOT read source files, notebooks, or data. This is not negotiable.**
+**After any task agent returns, the DS orchestrator does not read source files, notebooks, or data itself, because investigation and technical verification belong to the agents it dispatches.**
 
 The orchestrator coordinates work. It reads the agent's returned report, the immutable approved PLAN, project auto-memory, and the live `TaskList`; agents investigate and implement. Technical `VERIFY` belongs to `ds-implement`, not to the orchestrator or `ds-accept`.
 
@@ -33,7 +31,7 @@ Need technical evidence or investigation?
 YES → Dispatch ds-implement to investigate or VERIFY (REQUIRED)
 NO  → Curate reusable returned facts into project auto-memory; proceed through TaskList (ALLOWED)
     ↓
-NEVER: Read source files, run analysis code, explore data, or alter the approved PLAN yourself
+NOT ALLOWED: reading source files, running analysis code, exploring data, or altering the approved PLAN yourself
 ```
 
 **If you need to investigate or technically verify, delegate to `ds-implement`. If you need to coordinate, use returned reports, the approved PLAN, project auto-memory, and `TaskList`.**
@@ -43,8 +41,6 @@ NEVER: Read source files, run analysis code, explore data, or alter the approved
 - **Investigation** = understanding how work was done by reading code, querying data, or inspecting artifacts; an implementation agent owns it.
 
 **Exception: Answering agent questions.** When an agent asks for clarification ("Should I drop or impute nulls?"), answer directly from the approved PLAN and returned context, then re-dispatch. Do not inspect source or data to formulate the answer.
-
-</EXTREMELY-IMPORTANT>
 
 ## Rationale
 

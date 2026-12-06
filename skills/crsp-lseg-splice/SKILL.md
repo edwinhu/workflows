@@ -39,10 +39,9 @@ This skill assumes `crsp-v2` (CIZ table and column names) and `lseg-data`
 
 ## Splice Enforcement
 
-### IRON LAW: NO LSEG PRICE LEVEL SPLICED ONTO A CRSP PRICE LEVEL
+### Iron Law: no LSEG price level spliced onto a CRSP price level
 
-<EXTREMELY-IMPORTANT>
-**LSEG's `get_history` price series is back-adjusted to the CURRENT share basis.
+**LSEG's `get_history` price series is back-adjusted to the current share basis.
 CRSP's `DlyPrc` is the price as traded on the day.** For any security that split
 after CRSP's cutoff, the two series are on different bases and the seam between
 them is a fabricated return.
@@ -57,7 +56,6 @@ factor, not a data error. `STRO.O` ratio `0.1000` (1:10 reverse split),
   cutoff prints a +900% one-day return on the seam.
 - Chain the gap off CRSP's last `DlyPrc` with LSEG's daily total returns →
   **CORRECT.** `p_t = p_cutoff * cumprod(1 + ret)`.
-</EXTREMELY-IMPORTANT>
 
 A fabricated ±90% return on a known date, in a panel that otherwise validates, is
 worse than a missing tail — it survives every summary statistic and lands in the
@@ -106,11 +104,10 @@ LSEG quote is carried alongside as `lseg_prc` for anyone who needs the level.
 
 ## Symbology Enforcement
 
-### IRON LAW: NO RIC ACCEPTED WITHOUT A US-VENUE CHECK
+### Iron Law: no RIC accepted without a US-venue check
 
-<EXTREMELY-IMPORTANT>
 **LSEG resolves a US CUSIP to a foreign cross-listing's RIC for ~3% of the
-universe, and that RIC returns prices in a FOREIGN CURRENCY with no error.**
+universe, and that RIC returns prices in a foreign currency with no error.**
 
 Measured: **101 of 3,485 resolved RICs (2.76%)** carry a non-US venue suffix —
 `.TRE` (Tradegate), `.MU` (Munich), `.SG` (Stuttgart), `.TBEA`, `.MX`, `.BCU`.
@@ -125,7 +122,6 @@ Measured: **101 of 3,485 resolved RICs (2.76%)** carry a non-US venue suffix —
   the panel as a price series.
 - Filter on the suffix before pulling → **CORRECT.** US venues are the bare RIC
   (composite) and `.O .N .A .P .K .PK .OQ`.
-</EXTREMELY-IMPORTANT>
 
 A EUR price series is *plausible* — right order of magnitude, right shape, moves
 with the stock. It fails no null check and no range check. It is only caught at

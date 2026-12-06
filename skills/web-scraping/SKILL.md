@@ -29,9 +29,8 @@ fetch, and how to prove the fallback you are relying on has ever run.
 
 ## Iron Law: the rate is computed, not chosen
 
-<EXTREMELY-IMPORTANT>
-**NO CONCURRENT NETWORK CLIENT WITHOUT A COMPUTED EFFECTIVE REQUEST RATE AND THE TARGET'S
-DOCUMENTED CEILING, BOTH WRITTEN IN THE CODE.** This is constraint **E7** in the ds engineering
+**Run a concurrent network client only with its computed effective request rate and the target's
+documented ceiling both written in the code.** This is constraint **E7** in the ds engineering
 set — `${CLAUDE_SKILL_DIR}/../../rules/ds-rate-limit-choice.md` is the normative
 text; this skill is its vendor-facing half.
 
@@ -40,7 +39,6 @@ decision — it is an unreviewed multiplication of load on somebody else's serve
 the institution owns and cannot swap. Raising 1 worker to 8 to "help the run finish faster" is not
 helpful if it is the run that gets the university's address throttled: the user then loses the whole
 corpus, not the hours you saved.
-</EXTREMELY-IMPORTANT>
 
 ```python
 # ceiling: SEC EDGAR publishes 10 req/s and requires a declared User-Agent

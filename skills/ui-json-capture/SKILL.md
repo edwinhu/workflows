@@ -14,7 +14,6 @@ no fighting the export cap.
 
 ## Decide the access route BEFORE touching anything
 
-<EXTREMELY-IMPORTANT>
 ## The Iron Law of Terms of Service
 
 **Systematic capture of a paid research corpus is the user's decision to make knowingly, not
@@ -32,7 +31,6 @@ Two routes make the question moot and are worth naming in the same breath, becau
 often available and nobody thinks of them: these vendors sell **API access as a contract line**,
 and they grant **academic bulk agreements**. Either produces a citable, reproducible dataset. A
 scrape does not.
-</EXTREMELY-IMPORTANT>
 
 ## Check whether you need to page at all
 

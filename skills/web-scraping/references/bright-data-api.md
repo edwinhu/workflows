@@ -20,16 +20,14 @@ Loaded from the `web-scraping` skill. Every Bright Data call goes through the co
 
 ## Cost Enforcement
 
-<EXTREMELY-IMPORTANT>
-Bright Data bills real money. Two API actions are FREE, the rest cost.
+Bright Data bills real money. Two API actions are free; the rest cost.
 
-- **FREE:** `GET /datasets/list`; `POST /webarchive/search` + polling `GET /webarchive/search/<id>` (returns counts + `dump_cost_usd` WITHOUT charging).
-- **PAID:** `POST /webarchive/dump` (~$0.001/page), Web Unlocker requests (~$1.5–3 per 1k successes), dataset record purchases/triggers (per-record).
+- **Free:** `GET /datasets/list`; `POST /webarchive/search` + polling `GET /webarchive/search/<id>` (returns counts + `dump_cost_usd` without charging).
+- **Paid:** `POST /webarchive/dump` (~$0.001/page), Web Unlocker requests (~$1.5–3 per 1k successes), dataset record purchases/triggers (per-record).
 
-NEVER call `/webarchive/dump`, trigger a dataset collection, or create/use a Web Unlocker zone unless the user has explicitly approved the spend for THAT operation. Always run a free `search` first to get the exact `dump_cost_usd` and show it to the user before any dump.
+Do not call `/webarchive/dump`, trigger a dataset collection, or create or use a Web Unlocker zone unless the user has explicitly approved the spend for that operation, because each one charges the user's account. Run a free `search` first to get the exact `dump_cost_usd`, and show it to the user before any dump.
 
-The default read-only token (`BRIGHTDATA_API_TOKEN`) can list datasets and run archive searches but CANNOT create zones. Do not attempt zone creation with it.
-</EXTREMELY-IMPORTANT>
+The default read-only token (`BRIGHTDATA_API_TOKEN`) can list datasets and run archive searches but cannot create zones, so do not attempt zone creation with it.
 
 ## Auth
 

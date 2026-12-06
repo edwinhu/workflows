@@ -77,13 +77,11 @@ if text.endswith(' ') and is_italic:
     # Insert a new roman space run after
 ```
 
-<EXTREMELY-IMPORTANT>
-## Iron Law: Verify Every Fix
+## Iron Law: Verify every fix
 
-After each category of corrections, verify the fix was applied by reading back the modified XML. Silent failures from NBSP, run boundaries, or wrong-run targeting are common.
+After each category of corrections, verify the fix was applied by reading back the modified XML, because silent failures from NBSP, run boundaries, or wrong-run targeting are common.
 
-Skipping read-back verification is NOT HELPFUL — silent failures from NBSP or run boundaries mean the user's document still has errors.
-</EXTREMELY-IMPORTANT>
+Skipping read-back verification does not help the user: those silent failures leave errors in their document.
 
 ## Correction Facts
 

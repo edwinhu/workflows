@@ -34,37 +34,35 @@ hayagriva is statically linked into the typst binary and renders none of them. R
 it whenever a Typst document needs the short forms in `references/short-forms.md` to
 renumber themselves rather than be typed by hand.
 
-<EXTREMELY-IMPORTANT>
-## IRON LAW #1: NO CITATION WITHOUT VERIFICATION
+## Iron Law 1: No citation without verification
 
-**If you haven’t verified EVERY element of a citation, DO NOT write it.**
+Write a citation only after you have verified every element of it, because a guessed element goes to
+print and fails the reader's check.
 
-Before writing ANY citation:
+Before writing any citation:
 1. Verify case name spelling and procedural posture
 2. Verify reporter volume and page numbers
 3. Verify court and year
 4. Verify pinpoint page exists
 
-**Guessing reporter volumes or page numbers is NOT HELPFUL — the user publishes with wrong citations that fail verification. Period.**
-</EXTREMELY-IMPORTANT>
+Guessing reporter volumes or page numbers does not help the user: they publish with wrong citations
+that fail verification.
 
-<EXTREMELY-IMPORTANT>
-## IRON LAW #2: NO SHORT FORMS WITHOUT FULL CITATION FIRST
+## Iron Law 2: No short forms without a full citation first
 
-**Id., supra, and hereinafter REQUIRE a preceding full citation.**
+Id., supra and hereinafter require a preceding full citation, because a short form with nothing
+before it points at nothing.
 
-Before using ANY short form:
+Before using any short form:
 1. Locate the full citation in the document
 2. Verify no intervening citations (for id.)
 3. Verify the supra reference is unambiguous
 
-**Using id. after intervening citations creates ambiguity. Delete and cite in full.**
-</EXTREMELY-IMPORTANT>
+Id. after intervening citations is ambiguous: delete it and cite in full.
 
-<EXTREMELY-IMPORTANT>
-## IRON LAW #3: FOOTNOTE VS. TEXT CITATION FORMAT
+## Iron Law 3: Footnote vs. text citation format
 
-**Law review citations use footnote format (Rule 1). Court documents use text format (Bluepages).**
+Law review citations use footnote format (Rule 1). Court documents use text format (Bluepages).
 
 ```
 FOOTNOTE (law reviews):    Smith v. Jones, 500 U.S. 1, 5 (1991).
@@ -74,8 +72,8 @@ FOOTNOTE (statutes):       18 U.S.C. § 1001 (2018).
 TEXT (statutes):           18 U.S.C. § 1001 (2018)
 ```
 
-**If writing for a law review and using text format conventions, DELETE and reformat.**
-</EXTREMELY-IMPORTANT>
+If you are writing for a law review and used text-format conventions, delete the citation and
+reformat it, because a journal will not accept the court-document form.
 
 ## The Gate Function
 

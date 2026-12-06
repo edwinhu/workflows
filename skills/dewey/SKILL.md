@@ -35,23 +35,21 @@ Dewey is **not** a SQL warehouse like WRDS. Data is delivered as **partitioned P
 
 ## Credential Enforcement
 
-### IRON LAW: NEVER GUESS, INVENT, OR HARDCODE THE API KEY
+### Iron Law: never guess, invent, or hardcode the API key
 
-<EXTREMELY-IMPORTANT>
 The Dewey API key belongs to the **user's** account (`app.deweydata.io` → Connections → Add Connection → API Key). You cannot derive it. Keys are `akv1_` + 35 chars (40 bytes).
 
-- **ALWAYS** look for an existing key first: `DEWEY_API_KEY` env, then `~/.config/dewey/apikey` (also on rjds at the same path; agenix `dewey-api-key.age` → `DEWEY_API_KEY_FILE`). **Validate before any pull**: `GET https://api.deweydata.io/api/v1/external/data/<prj_id>/files?page=1` with header `X-API-Key`; 200 = valid, 401 `Invalid API key.` = revoked/wrong (`Authorization: Bearer` is the wrong scheme and gives a misleading 401). Ask the user only when no key exists or it 401s.
-- **NEVER** write a placeholder like `apikey = "your_api_key"` and run it — it will 401 and waste a round trip. Read from `DEWEY_API_KEY` env var or a gitignored file (`~/.config/dewey/apikey`).
-- **NEVER** commit the key, echo it back, print it, or paste it into a script that gets committed.
+- Look for an existing key first: `DEWEY_API_KEY` env, then `~/.config/dewey/apikey` (also on rjds at the same path; agenix `dewey-api-key.age` → `DEWEY_API_KEY_FILE`). **Validate before any pull**: `GET https://api.deweydata.io/api/v1/external/data/<prj_id>/files?page=1` with header `X-API-Key`; 200 = valid, 401 `Invalid API key.` = revoked/wrong (`Authorization: Bearer` is the wrong scheme and gives a misleading 401). Ask the user only when no key exists or it 401s.
+- Do not write a placeholder like `apikey = "your_api_key"` and run it: it will 401 and waste a round trip. Read from `DEWEY_API_KEY` env var or a gitignored file (`~/.config/dewey/apikey`).
+- Do not commit the key, echo it back, print it, or paste it into a script that gets committed, because anything that leaves the key in a transcript or a repo exposes it.
 
-**Guessing or hardcoding the key is NOT HELPFUL — every call 401s, and a committed key is a security incident the user must rotate.**
-</EXTREMELY-IMPORTANT>
+Guessing or hardcoding the key does not help: every call 401s, and a committed key is a security incident the user must rotate.
 
 Each **product** (dataset) has its own **product path / project ID** (`prj_…`), obtained from the dataset page: **Get Data → (Skip filtering) → Connect to API / Bulk API → API URL**. One API key, many product paths. If you don't have the product path, discover it via the [MCP server](references/mcp.md) (`search_datasets`) rather than guessing.
 
 ## Download Enforcement
 
-### IRON LAW: NO BULK DOWNLOAD WITHOUT METADATA + SAMPLE + FILTER FIRST
+### Iron Law: no bulk download without metadata + sample + filter first
 
 Before downloading ANY Dewey dataset, you MUST:
 1. **IDENTIFY** the product path and what partitions/columns you actually need
@@ -60,7 +58,7 @@ Before downloading ANY Dewey dataset, you MUST:
 4. **FILTER** — restrict by date partition (`partition_key_after/before`) AND columns; for selective pulls use **DuckDB `COPY TO`** over the presigned URLs, never download the whole catalog
 5. **DOWNLOAD** the filtered subset, then verify row counts / NULLs / date range on disk
 
-This is not negotiable. Skipping the sample-and-filter step is NOT HELPFUL — Dewey datasets are routinely **hundreds of GB to multiple TB**; an unfiltered pull burns hours of bandwidth and disk for data you'll immediately throw away.
+Skipping the sample-and-filter step does not help: Dewey datasets are routinely **hundreds of GB to multiple TB**; an unfiltered pull burns hours of bandwidth and disk for data you'll immediately throw away.
 
 ### Dewey Facts
 

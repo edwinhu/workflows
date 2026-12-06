@@ -191,6 +191,11 @@ Each row prints `farm: ROW <label> <rowId>` on stderr and appends one line to
 `~/.local/state/workflows/farm-outcomes.jsonl` (`FARM_OUTCOMES` overrides). A row whose `expect`
 artifact is missing, whose child ended with no result (GONE), or that left a background job running
 (`background-orphaned`) is labelled `wrong` automatically.
+A row ends with `farm: DONE <label> <status> ...` on stderr and in the event stream, status `ok`, `fail`, or
+`capped`: the watchdog stopped it at `FARM_MAX_TURNS` requests or its `budget` in weighted tokens
+(`DONE <label> capped cap=requests|tokens W=<w>/<budget> requests=<n>/<max> toolCalls=<n>`; the child is
+told both caps). A capped row is `ok: false` with `capped` naming the cap (null otherwise) in its JSON and
+outcomes line, which also carries `turns`, `tokensW` and `effort`. Read what it wrote before re-running it.
 Once you have verified any other result, label it: `farm.sh --verdict <rowId> correct|wrong "<why>"`.
 `route.ts --outcomes` prints rows, wrong rate and top failing checks per kind x model.
 

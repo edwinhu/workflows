@@ -97,13 +97,11 @@ uv run python3 "${CLAUDE_SKILL_DIR}/../../../../skills/bluebook-audit/scripts/ge
 - Abbreviation correctness per T6/T13
 - Short form validity (cases must not use supra)
 
-<EXTREMELY-IMPORTANT>
-## Iron Law: Audit ALL Footnotes
+## Iron Law: Audit all footnotes
 
-The Gemini audit MUST cover every footnote, not a subset. Auditing only "major" or "flagged" footnotes guarantees missed errors.
+The Gemini audit must cover every footnote, not a subset, because auditing only "major" or "flagged" footnotes guarantees missed errors.
 
 Previous failure: Auditing 45 of 239 footnotes missed 41 journal names needing small caps.
-</EXTREMELY-IMPORTANT>
 
 ## Stage 2c: Claude Cross-Footnote Review
 

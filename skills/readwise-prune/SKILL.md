@@ -11,18 +11,15 @@ user-invocable: false
 
 Two-pass stale document removal with safe defaults.
 
-<EXTREMELY-IMPORTANT>
+## Iron Law: Dry run first
 
-## IRON LAW: Dry Run First
-
-**NEVER pass `--delete` without showing the user the dry-run output first.**
+Never pass `--delete` without showing the user the dry-run output first, because the user has to see
+what will be deleted before it goes.
 
 1. Run without `--delete` (dry run)
 2. Show the user the candidate list and category breakdown
 3. Get explicit confirmation
-4. THEN run with `--delete`
-
-</EXTREMELY-IMPORTANT>
+4. Then run with `--delete`
 
 ## How It Works
 

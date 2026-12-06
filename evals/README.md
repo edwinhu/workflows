@@ -69,6 +69,16 @@ run_eval --tag outcome --ablation with-without --scaffold \
 
 Pin `--model` and `--judge-model` when tracking scores across runs so model rollouts are not mistaken for plugin regressions. Never compare absolute scores between `--ablation none` and `--ablation with-without`.
 
+`claude plugin eval --case` keeps only the last value when the flag is repeated, so to run several named cases, loop and invoke once per case.
+
+### How `bin/weekly-audit` compares with the baseline
+
+- It runs one `claude plugin eval --case <name>` per directory under the snapshot's `evals/`, each with `--runs ${WEEKLY_AUDIT_EVAL_RUNS:-3}` and `--max-cost-usd` set to whatever is left of `WEEKLY_AUDIT_EVAL_BUDGET`. Cases left once the budget is spent are reported as could-not-run.
+- Settings come from each baseline JSON's `suite` block (newest `<date>-eval-baseline/` dir, last-sorting file naming the case wins): `--ablation` always, `--model` and `--judge-model` only when the baseline recorded `modelOverride` or `judgeModel`. A case with no baseline runs with the `WEEKLY_AUDIT_MODEL`/`WEEKLY_AUDIT_JUDGE` defaults.
+- A case is not comparable, and raises no finding, when its baseline has no `suite` block or an explicitly set `WEEKLY_AUDIT_MODEL`/`WEEKLY_AUDIT_JUDGE` differs from what the baseline recorded.
+- A regression needs the mean of `arms.with[].score` below the baseline **and** more than half the runs below it (`aggregates.score` counts as one run when `arms` is absent).
+- When `claude` on `PATH` resolves to a `mise` shim, the audit runs the binary `mise which claude` names, because the eval's cleaned `PATH` breaks the shim.
+
 ## Sample Size & A/B Comparisons
 
 - The default `k=3` (`--runs 3`) **cannot** separate configurations: one flipped run moves a case score by `0.33`, and even 3/3 vs 0/3 is two-sided Fisher `p = 0.10`. Treat `k=3` as advisory smoke/monitoring only.

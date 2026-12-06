@@ -10,9 +10,7 @@ description: "Use when the user says 'search Factiva', 'Factiva', 'Lexis news', 
 
 Read `${CLAUDE_SKILL_DIR}/references/news-search.md` before running anything: access, syntax, the per-engine procedure and the failure modes. Scripts are in `${CLAUDE_SKILL_DIR}/scripts/` (`lexis_q.py`; `fcheck3.js` + `cdpev.py` + `fwatch.py`); both engines run in the user's signed-in Chromium on CDP :9222.
 
-<EXTREMELY-IMPORTANT>
-**NEVER RUN A FACTIVA SCRIPT AND A LEXIS SCRIPT AT THE SAME TIME.** Both drive the one browser; a concurrent Lexis batch made every Factiva row return n=0 with no error. Check `ps -eo pid,args | grep '[l]exis_q'` first, and chain the two.
-</EXTREMELY-IMPORTANT>
+**Do not run a Factiva script and a Lexis script at the same time.** Both drive the one browser; a concurrent Lexis batch made every Factiva row return n=0 with no error. Check `ps -eo pid,args | grep '[l]exis_q'` first, and chain the two.
 
 - Sign in only with the user's go-ahead for that service; approval for one does not cover the other. A signed-out tab is a stop-and-report.
 - Pacing: one query at a time; 25 s between Lexis searches.
