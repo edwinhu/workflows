@@ -7,6 +7,7 @@
  *   STUB_P_CAPTURE=<path>        (append args of every `claude -p ...` invocation to this file)
  *   STUB_EVAL_MODE=fail|clean    (controls `claude plugin eval ...`)
  *   STUB_EVAL_FAIL_CASE=<name>   (fail only the `claude plugin eval` invocation whose `--case` is <name>)
+ *   STUB_EVAL_FAIL_STDERR=<path> (when an eval invocation fails, cat this file to stderr and exit 2)
  *   STUB_EVAL_JSON_FILE=<path>   (when STUB_EVAL_MODE=clean, copy this file to `--json <path>`)
  *
  * JSON contract for `claude -p ... --output-format json --json-schema ...`:
@@ -51,11 +52,19 @@ const CLAUDE_STUB = [
   '      prev="$arg"',
   "    done",
   '    if [ "$eval_case" = "$STUB_EVAL_FAIL_CASE" ]; then',
+  '      if [ -n "${STUB_EVAL_FAIL_STDERR:-}" ]; then',
+  '        cat "$STUB_EVAL_FAIL_STDERR" >&2',
+  "        exit 2",
+  "      fi",
   '      echo "stub: eval case $eval_case failed" >&2',
   "      exit 1",
   "    fi",
   "  fi",
   '  if [ "${STUB_EVAL_MODE:-fail}" = "fail" ]; then',
+  '    if [ -n "${STUB_EVAL_FAIL_STDERR:-}" ]; then',
+  '      cat "$STUB_EVAL_FAIL_STDERR" >&2',
+  "      exit 2",
+  "    fi",
   '    echo "stub: eval runner failed" >&2',
   "    exit 1",
   "  fi",
@@ -823,5 +832,43 @@ describe("weekly-audit follow-ups", () => {
     const harnessReport = readFileSync(join(harnessRes.stateDir, `${localToday()}-audit.md`), "utf8");
     expect(harnessReport).toContain("error_max_budget_usd");
     expect(harnessReport).not.toContain("connectors");
+  });
+
+  test("9. eval failure skips informational stderr banner lines and reports the real error", () => {
+    const { fakeRepo } = makeFakeEvalRepo(["smoke"]);
+    const stderrFile = join(mkTmp("weekly-audit-eval-stderr-"), "stderr.txt");
+    writeFileSync(
+      stderrFile,
+      [
+        "Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.",
+        "Ablation: defaulting to with-without — a plugin resolved from this path, so each case also runs a no-plugin baseline arm (2× runs) and reports Δ; ...",
+        "⚠ cost ceiling $0.40 exceeded: stub real error",
+        "Report: /var/tmp/wf-health/snap/evals/results/2026-12-06T15-56-32-486Z/report.html",
+        "",
+      ].join("\n"),
+    );
+
+    const res = runFollowUp(["--only-eval"], {
+      WEEKLY_AUDIT_REPO: fakeRepo,
+      STUB_EVAL_MODE: "fail",
+      STUB_EVAL_FAIL_STDERR: stderrFile,
+    });
+
+    expect(res.exitCode).toBe(2);
+    const evalLine = res.lines.find((l) => l.startsWith("eval: could not run ("));
+    expect(evalLine).toBeDefined();
+    expect(evalLine).toContain("cost ceiling $0.40 exceeded: stub real error");
+    expect(evalLine).not.toContain("Note: --scaffold");
+    expect(evalLine).not.toContain("Ablation:");
+    expect(evalLine).not.toContain("Report:");
+
+    const reportPath = join(res.stateDir, `${localToday()}-audit.md`);
+    expect(existsSync(reportPath)).toBe(true);
+    const report = readFileSync(reportPath, "utf8");
+    const couldNotRunSection = report.split("## Could not run")[1] ?? "";
+    expect(couldNotRunSection).toContain("cost ceiling $0.40 exceeded: stub real error");
+    expect(couldNotRunSection).not.toContain("Note: --scaffold");
+    expect(couldNotRunSection).not.toContain("Ablation:");
+    expect(couldNotRunSection).not.toContain("Report:");
   });
 });

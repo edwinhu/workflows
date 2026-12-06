@@ -109,7 +109,23 @@ first_err_line() {
   local fallback=$2
   local line=""
   if [ -s "$err_file" ]; then
-    line=$(awk 'NF && $0 !~ /^[+]+ / { print; exit }' "$err_file" | tr '\t' ' ' | tr -d '\r\n' | cut -c1-100)
+    line=$(awk '
+      !NF || $0 ~ /^[+]+ / { next }
+      first_raw == "" { first_raw = $0 }
+      $0 ~ /^(Note|Ablation|Report):/ || index($0, "claude.ai connectors are disabled") { next }
+      first_rem == "" { first_rem = $0 }
+      index($0, "⚠") || index($0, "✗") || tolower($0) ~ /(error|fail|exceeded|refus|denied|not found)/ {
+        print
+        found = 1
+        exit
+      }
+      END {
+        if (!found) {
+          if (first_rem != "") print first_rem
+          else if (first_raw != "") print first_raw
+        }
+      }
+    ' "$err_file" | tr '\t' ' ' | tr -d '\r\n' | cut -c1-100)
   fi
   if [ -n "$line" ]; then
     printf '%s' "$line"
