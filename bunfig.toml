@@ -15,6 +15,9 @@
 #      process.exit. They are old copies, were never meant to be run, and any one of them scheduled
 #      early ends the run.
 [test]
+# Points FARM_OUTCOMES at a temp file when the caller set none, so a bare `bun test` never appends
+# fixture rows to the real farm-outcomes.jsonl.
+preload = ["./tests/helpers/outcomes-preload.ts"]
 pathIgnorePatterns = [
   "**/scratch/**",
   # The watcher mod's kit tests import claude-code/testing and run under `claude plugin test`

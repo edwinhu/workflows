@@ -26,7 +26,7 @@ import { afterAll, beforeAll, describe, expect, test, setDefaultTimeout } from '
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { useTmp } from './helpers/tmp.ts'
-import { hermeticEnv } from './helpers/hermetic-env.ts'
+import { isolatedEnv } from './helpers/hermetic-env.ts'
 
 // A run is ~5-10 s on the stub; the cap is for a loaded machine. Literal, so the timeout guards can read it.
 const RUN_TIMEOUT = 120_000
@@ -156,12 +156,6 @@ const SCENARIOS: Record<string, Scenario> = {
 type Run = { runDir: string; events: string; dispatch: { code: number | null; out: string }; ms: number }
 const runs: Record<string, Run> = {}
 
-// hermeticEnv drops the session and bridge ids; the caller's farm, grind, hold and judge settings
-// must not reach the run either, so they go too unless the run pins its own.
-const AMBIENT = /^(FARM_|GRIND_|WORK_|JEV_|HERDR_|STUB_|CANARY_)|^(OPENAI_API_KEY|OPENAI_DECISIONS_URL)$/
-const isolated = (tmp: string, pinned: Record<string, string>) => Object.fromEntries(
-  Object.entries(hermeticEnv(tmp, pinned)).filter(([k]) => k in pinned || !AMBIENT.test(k)))
-
 /** work-round.sh behind a delay: a runner that is slow to register, as on a loaded machine. */
 function slowRound(bin: string, seconds: number): string {
   const wrapper = join(bin, 'slow-round.sh')
@@ -178,7 +172,7 @@ async function launch(name: string, s: Scenario): Promise<Run> {
   const runId = `e2e-${name}`
   const p = s.kind === 'dev' ? await devFixture(dir, runId, s.filesRule) : await diagFixture(dir, runId, s.notes ?? NOTES)
   const sid = `e2e-${name}-${process.pid}`
-  const env = isolated(tmp, {
+  const env = isolatedEnv(tmp, {
     PATH: `${bin}:${process.env.PATH}`,
     CLAUDE_CODE_SESSION_ID: sid, CLAUDE_PROJECT_DIR: dir, WORKFLOW_CHECKS_PATH: ROOT,
     XDG_STATE_HOME: join(root, 'xdg-state'), XDG_CACHE_HOME: join(root, 'xdg-cache'),

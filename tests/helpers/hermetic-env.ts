@@ -24,3 +24,13 @@ export function hermeticEnv(
 ): Record<string, string> {
   return { ...HERMETIC_ENV, TMPDIR: dir, FARM_OUTCOMES: `${dir}/farm-outcomes.jsonl`, ...extra }
 }
+
+/** Ambient caller settings (farm, grind, hold, judge) that must not reach an isolated run. */
+const AMBIENT = /^(FARM_|GRIND_|WORK_|JEV_|HERDR_|STUB_|CANARY_)|^(OPENAI_API_KEY|OPENAI_DECISIONS_URL)$/
+
+/** `hermeticEnv` with every AMBIENT key dropped unless pinned; FARM_OUTCOMES stays at the tmp path
+ *  hermeticEnv set, or the run's rows would fall back to the real file under $HOME. */
+export function isolatedEnv(tmp: string, pinned: Record<string, string> = {}): Record<string, string> {
+  return Object.fromEntries(Object.entries(hermeticEnv(tmp, pinned))
+    .filter(([k]) => k in pinned || k === 'FARM_OUTCOMES' || !AMBIENT.test(k)))
+}

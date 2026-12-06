@@ -534,6 +534,7 @@ else
       done
 
       over_budget=()
+      failed_cases=()
       idx=0
       # `claude plugin eval --case` keeps only its last value, so each case is its own invocation.
       for case_name in "${eval_cases[@]+"${eval_cases[@]}"}"; do
@@ -595,15 +596,17 @@ else
               --json "$case_json"
         ) >>"$WORK/eval.log" 2>"$case_err" || eval_rc=$?
         if [ "$eval_rc" -ne 0 ]; then
-          eval_status="could-not-run"
-          eval_reason=$(first_err_line "$case_err" "exit $eval_rc")
-          break
+          failed_cases+=("$case_name failed (exit $eval_rc): $(first_err_line "$case_err" "no stderr")")
+          # A failed case's spend still counts when it wrote JSON carrying costUsd.
+          if [ -s "$case_json" ] && jq -e 'type == "object" and (.costUsd | type == "number")' "$case_json" >/dev/null 2>&1; then
+            eval_cost=$(jq -n --argjson a "$eval_cost" --slurpfile d "$case_json" '$a + $d[0].costUsd')
+          fi
+          continue
         fi
         [ -s "$case_json" ] || continue
         if ! jq -e 'type == "object"' "$case_json" >/dev/null 2>&1; then
-          eval_status="could-not-run"
-          eval_reason="invalid eval JSON output"
-          break
+          failed_cases+=("$case_name failed: invalid eval JSON output")
+          continue
         fi
         eval_cost=$(jq -n --argjson a "$eval_cost" --slurpfile d "$case_json" '
           $a + (($d[0].costUsd // $d[0].total_cost_usd // 0) | if type == "number" then . else 0 end)
@@ -626,9 +629,14 @@ else
         mv "$eval_results.tmp" "$eval_results"
       done
 
+      partial_parts=()
       if [ "${#over_budget[@]}" -gt 0 ]; then
-        eval_partial_reason="eval budget \$$(fmt_usd "$EVAL_BUDGET") spent before cases: ${over_budget[*]}"
+        partial_parts+=("eval budget \$$(fmt_usd "$EVAL_BUDGET") spent before cases: ${over_budget[*]}")
       fi
+      partial_parts+=(${failed_cases[@]+"${failed_cases[@]}"})
+      for part in ${partial_parts[@]+"${partial_parts[@]}"}; do
+        eval_partial_reason="${eval_partial_reason:+$eval_partial_reason; }$part"
+      done
 
       eval_case_count=$(jq -r 'length' "$eval_results")
       if [ -n "$eval_baseline_name" ]; then
