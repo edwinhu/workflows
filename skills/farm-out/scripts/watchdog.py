@@ -9,8 +9,15 @@ max_turns = int(sys.argv[4])
 # message once per content block; the last copy carries its final usage, so a repeat replaces rather
 # than adds.
 CLASSES = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+# modelUsage's camelCase spelling of each class; the output keeps the API names above.
+MODEL_CLASSES = (("input_tokens", "inputTokens"), ("cache_creation_input_tokens", "cacheCreationInputTokens"),
+                 ("cache_read_input_tokens", "cacheReadInputTokens"), ("output_tokens", "outputTokens"))
 weight = {}
 usage = {}
+# Tool name of each tool_use block, by block id: the repeats of one message carry the same blocks.
+tool_uses = {}
+# The last `result` event; none when the child was killed at a cap or died before emitting one.
+result_event = None
 
 
 def alive():
@@ -32,13 +39,20 @@ def alive():
 
 
 def take(line):
+    global result_event
     try:
         msg = json.loads(line)
     except ValueError:
         return
+    if isinstance(msg, dict) and msg.get("type") == "result":
+        result_event = msg
+        return
     if not isinstance(msg, dict) or msg.get("type") != "assistant":
         return
     m = msg.get("message") or {}
+    for block in m.get("content") or []:
+        if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("id"):
+            tool_uses[block["id"]] = block.get("name")
     mid = m.get("id")
     if not mid:
         return
@@ -101,7 +115,26 @@ if capped:
     except OSError:
         pass
 
+def result_fields(r):
+    # Named fields only: the event's cost fields are list-price estimates and are never carried.
+    if r is None:
+        return None
+    denials = r.get("permission_denials")
+    models = r.get("modelUsage")
+    return {"numTurns": r.get("num_turns"), "durationMs": r.get("duration_ms"),
+            "durationApiMs": r.get("duration_api_ms"), "subtype": r.get("subtype"),
+            "terminalReason": r.get("terminal_reason"),
+            "permissionDenials": len(denials) if isinstance(denials, list) else None,
+            "modelTokens": {name: {k: (mu.get(c) if isinstance(mu, dict) else None) for k, c in MODEL_CLASSES}
+                            for name, mu in models.items()} if isinstance(models, dict) else None}
+
+
+tools = {}
+for name in tool_uses.values():
+    tools[name] = tools.get(name, 0) + 1
+
 tokens = sum(weight.values())
 print(json.dumps({"tokensW": int(tokens) if tokens == int(tokens) else tokens,
                   "turns": len(weight), "budgetExceeded": capped is not None, "capped": capped,
-                  "usage": {k: sum(v[k] for v in usage.values()) for k in CLASSES}}))
+                  "usage": {k: sum(v[k] for v in usage.values()) for k in CLASSES},
+                  "tools": tools, "result": result_fields(result_event)}))

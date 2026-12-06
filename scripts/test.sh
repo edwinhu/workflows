@@ -34,6 +34,8 @@ fi
 # A caller inside a farm row or grind loop passes its identity (FARM_OUT_CHILD, FARM_ROW_ID, GRIND_*);
 # the fixture rows of farm-bgjob.test.ts would read it as their own. None reaches the suite.
 while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^(FARM|GRIND)_' || true)
+# Nor a work run's id: a suite run inside one must never stamp fixture outcome rows with it.
+unset WORK_RUN_ID
 export TMPDIR="$run_tmp" FARM_OUTCOMES="$run_tmp/farm-outcomes.jsonl"
 # Teaching's gates (gate-vacuity runs them) source leg-counts.sh via workflows-capability-root, the MAIN
 # checkout; point them at this tree's copy, as canary.sh does for teaching's suite.
