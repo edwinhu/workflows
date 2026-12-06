@@ -16,7 +16,7 @@
  * Run: bun test ./tests/weekly-audit.test.ts
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { useTmp } from "./helpers/tmp.ts";
 
@@ -501,13 +501,17 @@ function makeFakeRepoWithSkill(caseNames: string[] = ["smoke"]) {
 function runFollowUp(
   args: string[],
   env: Record<string, string>,
-  opts?: { bashX?: boolean; setupStateDir?: (stateDir: string) => void },
+  opts?: { bashX?: boolean; umask?: string; setupStateDir?: (stateDir: string) => void },
 ) {
   const fakeHome = mkTmp("weekly-audit-home-");
   const snapRoot = mkTmp("weekly-audit-snap-");
   const stateDir = mkTmp("weekly-audit-state-");
   opts?.setupStateDir?.(stateDir);
-  const cmd = opts?.bashX ? ["bash", "-x", BIN, ...args] : [BIN, ...args];
+  const cmd = opts?.umask
+    ? ["bash", "-c", 'umask "$1"; shift; exec "$0" "$@"', BIN, opts.umask, ...args]
+    : opts?.bashX
+      ? ["bash", "-x", BIN, ...args]
+      : [BIN, ...args];
   const mergedEnv: Record<string, string | undefined> = {
     ...process.env,
     HOME: fakeHome,
@@ -870,5 +874,56 @@ describe("weekly-audit follow-ups", () => {
     expect(couldNotRunSection).not.toContain("Note: --scaffold");
     expect(couldNotRunSection).not.toContain("Ablation:");
     expect(couldNotRunSection).not.toContain("Report:");
+  });
+
+  test("10. --write-baseline creates <today>-eval-baseline with umask-default mode 0755 under umask 022", () => {
+    const { fakeRepo } = makeFakeEvalRepo(["alpha", "beta"]);
+    const priorSuite = {
+      ablation: "with-without",
+      modelOverride: "claude-sonnet-5-5",
+      judgeModel: "claude-haiku-5-5",
+    };
+    const evalJsonFile = join(mkTmp("weekly-audit-eval-json-"), "run.json");
+    writeEvalJson(
+      evalJsonFile,
+      [
+        { name: "alpha", score: 1.0 },
+        { name: "beta", score: 1.0 },
+      ],
+      0.42,
+      priorSuite,
+    );
+
+    const res = runFollowUp(
+      ["--write-baseline"],
+      {
+        WEEKLY_AUDIT_REPO: fakeRepo,
+        WEEKLY_AUDIT_EVAL_RUNS: "2",
+        STUB_MODE: "clean",
+        STUB_EVAL_MODE: "clean",
+        STUB_EVAL_JSON_FILE: evalJsonFile,
+      },
+      {
+        umask: "022",
+        setupStateDir(stateDir) {
+          const priorDir = join(stateDir, "2026-01-01-eval-baseline");
+          mkdirSync(priorDir, { recursive: true });
+          writeEvalJson(
+            join(priorDir, "pilot.json"),
+            [
+              { name: "alpha", score: 1.0 },
+              { name: "beta", score: 1.0 },
+            ],
+            0.42,
+            priorSuite,
+          );
+        },
+      },
+    );
+
+    expect(res.exitCode).toBe(0);
+    const baseDir = join(res.stateDir, `${localToday()}-eval-baseline`);
+    expect(existsSync(baseDir)).toBe(true);
+    expect(statSync(baseDir).mode & 0o777).toBe(0o755);
   });
 });
