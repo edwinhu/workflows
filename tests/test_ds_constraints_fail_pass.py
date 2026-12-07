@@ -270,3 +270,51 @@ def test_paper_exhibits_refuses_an_undeclared_mode(tmp_path, text, fragment):
     r = _run_plan(tmp_path, text)
     assert r.returncode == 1, r.stdout + r.stderr
     assert fragment in r.stdout, r.stdout
+
+
+# Venue: journal (the default when absent) keeps the 10/10 rule; law-review allows 5/5 and needs no
+# panel or identification table, but still a sample Table 1 and a figure per main result.
+def _venue_exhibits(rows, venue):
+    head = EXHIBITS_HEAD.format(mode="paper").replace("Mode: paper\n", f"Mode: paper\nVenue: {venue}\n")
+    return head + "".join(f"| {e} | {r} | {res} |\n" for e, r, res in rows)
+
+
+LAW_TABLES = [
+    ("Table 1", "sample", "—"),
+    ("Table 2", "univariate", "R1"),
+    ("Table 3", "channel", "R1"),
+]
+LAW_FIGURES = [("Figure 1", "bar", "R1")]
+
+
+@pytest.mark.parametrize("text", [
+    _venue_exhibits(LAW_TABLES + LAW_FIGURES, "law-review"),
+    _venue_exhibits(PAPER_TABLES + PAPER_FIGURES, "journal"),
+], ids=["law-review-no-identification", "journal-explicit"])
+def test_paper_exhibits_passes_a_well_formed_venue_manifest(tmp_path, text):
+    r = _run_plan(tmp_path, text)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _examined(r) == 1, r.stdout
+
+
+@pytest.mark.parametrize("rows,venue,fragment", [
+    (LAW_TABLES + [(f"Table {i}", "robustness", "—") for i in range(4, 7)] + LAW_FIGURES,
+     "law-review", "more than 5 tables"),
+    (LAW_TABLES + [(f"Figure {i}", "line", "R1") for i in range(1, 7)], "law-review", "more than 5 figures"),
+    (LAW_TABLES + [("Table 4", "robustness", "R2")] + LAW_FIGURES, "law-review", "R2 has no figure"),
+    ([("Table 1", "univariate", "R1"), ("Table 2", "channel", "R1")] + LAW_FIGURES,
+     "law-review", "Table 1 must be the sample table"),
+    ([("Table 1", "univariate", "R1"), ("Table 2", "panel", "R1"), ("Table 3", "identification", "R1")]
+     + PAPER_FIGURES, "journal", "Table 1 must be the sample table"),
+    (LAW_TABLES + LAW_FIGURES, "workshop", "Venue"),
+], ids=["law-tables>5", "law-figures>5", "law-result-without-figure", "law-no-sample-first",
+        "journal-no-sample-first", "unknown-venue"])
+def test_paper_exhibits_flags_a_bad_venue_manifest(tmp_path, rows, venue, fragment):
+    r = _run_plan(tmp_path, _venue_exhibits(rows, venue))
+    assert r.returncode == 1, f"expected a finding ({fragment}):\n{r.stdout}{r.stderr}"
+    assert _examined(r) == 1 and "ds-paper-exhibits" in r.stdout and fragment in r.stdout, r.stdout
+
+
+def test_paper_exhibits_law_review_needs_no_identification_but_journal_does(tmp_path):
+    r = _run_plan(tmp_path, _venue_exhibits(LAW_TABLES + LAW_FIGURES, "journal"))
+    assert r.returncode == 1 and "identification" in r.stdout, r.stdout

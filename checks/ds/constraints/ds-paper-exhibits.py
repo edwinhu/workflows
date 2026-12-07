@@ -3,8 +3,9 @@
 
 Reads the plan's `## Exhibits` section (rules/ds-companion-figures.md, "Paper exhibits"). No section, or
 `Mode: exploratory`, is out of scope and passes: exploratory work has no exhibit limits. Under
-`Mode: paper` it fails when tables leave role order, exceed 10, lack an identification table, or a main
-result (a Result id on any table row) has no figure.
+`Mode: paper` it fails when Table 1 is not the sample table, tables leave role order, a main result (a Result
+id on any table row) has no figure, or the venue's caps are exceeded: `Venue: journal` (the default) allows
+10 tables and 10 figures and needs an identification table; `Venue: law-review` allows 5 and 5 and needs none.
 """
 
 from __future__ import annotations
@@ -21,11 +22,13 @@ INPUTS = "plan"
 TABLE_ROLES = ["sample", "univariate", "panel", "identification", "channel", "robustness"]
 FIGURE_FORMS = ["line", "bar", "binscatter", "beeswarm", "coefplot", "event-study", "other"]
 MODES = ["paper", "exploratory"]
-MAX_EACH = 10
+# venue -> (most tables, most figures, identification table required)
+VENUES = {"journal": (10, 10, True), "law-review": (5, 5, False)}
 NONE_RESULT = {"", "—", "-", "–", "n/a", "none"}
 
 SECTION = re.compile(r"^##\s+Exhibits\s*$", re.IGNORECASE | re.MULTILINE)
 MODE = re.compile(r"^Mode:\s*(\S+)\s*$", re.IGNORECASE)
+VENUE = re.compile(r"^Venue:\s*(\S+)\s*$", re.IGNORECASE)
 EXHIBIT = re.compile(r"^(Table|Figure)\s+(\d+)$", re.IGNORECASE)
 
 
@@ -62,6 +65,11 @@ def check(context: dict) -> list[tuple[int, str]]:
         return [(head, f"## Exhibits Mode `{mode.group(1)}` is neither paper nor exploratory")]
     if mode.group(1).lower() == "exploratory":
         return []
+    venue_m = next((VENUE.match(line.strip()) for line in lines if VENUE.match(line.strip())), None)
+    venue = venue_m.group(1).lower() if venue_m else "journal"
+    if venue not in VENUES:
+        return [(head, f"## Exhibits Venue `{venue_m.group(1)}` is neither journal nor law-review")]
+    max_tables, max_figures, needs_identification = VENUES[venue]
 
     out: list[tuple[int, str]] = []
     cols: dict[str, int] | None = None
@@ -97,21 +105,25 @@ def check(context: dict) -> list[tuple[int, str]]:
                 out.append((at, f"Figure {num} has unknown chart form `{role}`; one of {', '.join(FIGURE_FORMS)}"))
             figures.append((num, at, role, results))
 
-    for label, rows in (("tables", tables), ("figures", figures)):
-        if len(rows) > MAX_EACH:
-            out.append((rows[MAX_EACH][1], f"paper mode allows at most {MAX_EACH} {label}; the manifest has "
-                                           f"{len(rows)} (more than {MAX_EACH} {label})"))
+    for label, rows, cap in (("tables", tables, max_tables), ("figures", figures, max_figures)):
+        if len(rows) > cap:
+            out.append((rows[cap][1], f"a {venue} paper allows at most {cap} {label}; the manifest has "
+                                      f"{len(rows)} (more than {cap} {label})"))
         nums = sorted(n for n, *_ in rows)
         if nums != list(range(1, len(nums) + 1)):
             out.append((head, f"{label} must be numbered 1..{len(nums)} with no gap or repeat; got {nums}"))
 
     tables.sort()
+    if not tables or tables[0][0] != 1 or tables[0][2] != "sample":
+        out.append((tables[0][1] if tables else head,
+                    "Table 1 must be the sample table (summary statistics showing how sample selection "
+                    "changes the characteristics)"))
     for (pn, _, prole, _), (n, at, role, _) in zip(tables, tables[1:]):
         if TABLE_ROLES.index(role) < TABLE_ROLES.index(prole):
             out.append((at, f"Table {n} ({role}) comes after Table {pn} ({prole}): tables follow the role order "
                             f"{' < '.join(TABLE_ROLES)}"))
 
-    if not any(role == "identification" for _, _, role, _ in tables):
+    if needs_identification and not any(role == "identification" for _, _, role, _ in tables):
         out.append((head, "paper mode needs an identification table (the multivariate regression that "
                           "identifies the effect: difference-in-differences or IV)"))
     for n, at, role, results in tables:

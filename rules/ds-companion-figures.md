@@ -43,6 +43,7 @@ The pairing above binds every run. Exploratory work may carry any number of tabl
 ## Exhibits
 
 Mode: paper
+Venue: journal
 
 | Exhibit | Role | Result |
 |---|---|---|
@@ -56,12 +57,13 @@ Mode: paper
 ```
 
 - **Mode** — `paper` or `exploratory`. Under `exploratory` nothing below is checked.
-- **Table roles, in this order:** `sample` (summary statistics showing how each selection step changes the sample's characteristics), `univariate` (the main result as summary statistics; univariate differences are fine), `panel` (pooled or panel regressions), `identification` (the main multivariate regression that identifies the effect: difference-in-differences or IV), `channel` (alternative specifications, cross-sections), `robustness`. A role may repeat or be skipped, but never come before an earlier one.
-- **At most 10 tables and at most 10 figures**, usually fewer figures. Each kind is numbered from 1 with no gap.
-- **Result** — the main result a row establishes or shows (`R1`, `R2`, …; `—` for none). Every Result id on a table row is a main result, the identification table must name one, and every main result needs at least one figure, even one that only restates the table simply.
+- **Venue** — `journal` (the default when the line is absent) or `law-review`. A law-review empirical paper is simpler in design: at most 5 tables and at most 5 figures, and no panel or identification table is required. Everything else below holds for both.
+- **Table roles, in this order:** `sample` (summary statistics showing how each selection step changes the sample's characteristics), `univariate` (the main result as summary statistics; univariate differences are fine), `panel` (pooled or panel regressions), `identification` (the main multivariate regression that identifies the effect: difference-in-differences or IV), `channel` (alternative specifications, cross-sections), `robustness`. Table 1 is always `sample`. A role may repeat or be skipped, but never come before an earlier one.
+- **At most 10 tables and at most 10 figures** for a journal (5 and 5 for a law review), usually fewer figures. Each kind is numbered from 1 with no gap.
+- **Result** — the main result a row establishes or shows (`R1`, `R2`, …; `—` for none). Every Result id on a table row is a main result, a journal paper needs an identification table that names one, and every main result needs at least one figure, even one that only restates the table simply.
 - **A figure's Role is its chart form:** `line`, `bar`, `binscatter`, `beeswarm`, `coefplot`, `event-study` or `other`.
 
-`ds-paper-exhibits.py` refuses a paper manifest that breaks any of these. Two judgements stay with the reviewer, as advice and never a gate: whether the identification table's design actually identifies the effect, and whether each figure's form fits its data.
+`ds-paper-exhibits.py` refuses a paper manifest that breaks any of these. Two judgements stay with the reviewer, as advice and never a gate: whether a journal paper's identification table actually identifies the effect, and whether each figure's form fits its data.
 
 ## Rationale
 

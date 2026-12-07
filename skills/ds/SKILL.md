@@ -48,7 +48,7 @@ correct.
 | Sources | Available data, access/location, expected refresh/vintage, and known restrictions |
 | Constraints | Replication target, required methods, deadline, compute/cost limits, and reproducibility needs |
 | Evidence | What makes each planned output credible: a check, an inspectable exhibit, a source comparison, or user judgment |
-| Exhibits | `exploratory` (the default: any tables and figures, unchecked) or `paper` (exhibits for the paper itself, held to the A4 *Paper exhibits* shape) |
+| Exhibits | `exploratory` (the default: any tables and figures, unchecked) or `paper` (exhibits for the paper itself, held to the A4 *Paper exhibits* shape); for `paper`, the venue: `journal` or `law-review` |
 
 Ask in one `AskUserQuestion` call when answers are independent. Ask cascading questions separately:
 a source choice that determines available variables must be answered before variable questions.
@@ -140,7 +140,7 @@ Six domain requirements on the plan:
     the column is optional only when exactly one date column exists; an ambiguous window is a `FAIL`,
     not a pass.
 
-- **A `## Exhibits` section when CLARIFY answered `paper`** — `Mode: paper` and the `Exhibit | Role | Result` manifest in `${CLAUDE_PLUGIN_ROOT}/rules/ds-companion-figures.md` (*Paper exhibits*). `checks/ds/constraints/ds-paper-exhibits.py` reads it at plan-lint and at the gate; an exploratory run writes no section, or `Mode: exploratory`, and nothing is checked.
+- **A `## Exhibits` section when CLARIFY answered `paper`** — `Mode: paper`, a `Venue:` line and the `Exhibit | Role | Result` manifest in `${CLAUDE_PLUGIN_ROOT}/rules/ds-companion-figures.md` (*Paper exhibits*). `checks/ds/constraints/ds-paper-exhibits.py` reads it at plan-lint and at the gate; an exploratory run writes no section, or `Mode: exploratory`, and nothing is checked.
 - **A `## Review Surfaces` section** naming the concrete tables, figures, notebook exports,
   diagnostics, or decisions the user will inspect during human review.
 - **`refs` on every task row and on the lens** — required, may be empty. `work`'s spine does not validate it;
