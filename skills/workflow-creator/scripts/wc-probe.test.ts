@@ -280,8 +280,12 @@ describe('D2 — fenced-block extraction in Markdown', () => {
     // passed on re-run, and a bare toBe(false) records nothing about which half went wrong.
     const state = JSON.stringify({ file, p7: p7.map((f: any) => f.detail), skips }, null, 1)
     const check = (ok: boolean, what: string) => { if (!ok) throw new Error(`${what}\n${state}`) }
-    check(!p7.map((f: any) => f.detail).join('\n').includes('t1'), 't1 ({{NAME}} refs) must not be reported')
-    check(p7.some((f: any) => f.detail.includes('t2') && f.detail.includes('does not exist')), 't2 missing ref must be reported')
+    // Match the JSON-quoted label: details also carry the absolute fixture path, whose random
+    // temp-dir name can contain a bare "t1" or "t2".
+    const label = (id: string) => `(${JSON.stringify(id)})`
+    check(!p7.some((f: any) => f.detail.includes(label('t1'))), 't1 ({{NAME}} refs) must not be reported')
+    check(p7.length === 1, 'exactly one P7 finding (the real missing ref) expected')
+    check(p7[0].detail.includes(label('t2')) && p7[0].detail.includes('does not exist'), 't2 missing ref must be reported')
     check(JSON.stringify(skips.map((s: any) => s.token)) === JSON.stringify(['{{COURSE}}/{{L1_DECK}}', '{{SOURCE}}']), 'skips must be the two {{NAME}} refs')
     check(String(skips[0]?.reason).includes('{{COURSE}}'), 'first skip reason must name {{COURSE}}')
   })
@@ -1000,7 +1004,7 @@ describe('R2-2 — a fence is code because of what it holds, not how it is label
     const body = ['```', 'Workflow({ tasks: [{ id: "t9", work: "w", acceptance: "a" }] })', '```'].join('\n')
     const dir = fixture({ 'SKILL.md': skillMd('bare-row', body) })
     const result = probe.runProbe(dir)
-    expect(result.findings.some((f: any) => f.rule.startsWith('P7') && f.detail.includes('t9'))).toBe(true)
+    expect(result.findings.some((f: any) => f.rule.startsWith('P7') && f.detail.includes(JSON.stringify('t9')))).toBe(true)
   })
 
   test('a fence with no Workflow( call and no code label stays prose', () => {
