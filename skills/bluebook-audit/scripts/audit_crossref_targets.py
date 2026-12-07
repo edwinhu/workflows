@@ -968,6 +968,9 @@ def main():
     print(f"Report: {report}")
 
     if args.apply:
+        if not remap and args.grep:
+            print("Nothing to apply: no cross-reference resolved uniquely")
+            return
         if not remap:
             sys.exit("--apply requires --gemini, --batch, or --remap")
         applied, skipped = apply_remap_per_ref(doc, fns, remap)

@@ -245,6 +245,67 @@ def test_typst_inline_markup_is_not_a_placeholder(tmp_path):
     assert not [s for s in res["spans"] if "placeholder" in " ".join(s["labels"])], res["spans"]
 
 
+# A pandoc bracketed span `[text]{.smallcaps}` is markup, not a blank: a Bluebook book title in a
+# comment letter's footnote was flagged HARD. Real placeholders must stay flagged in md and docx.
+_SPAN_MD = (
+    "Rock, *Institutional Investors*, *in* [The Oxford Handbook of Corporate Law]{.smallcaps} 363.\n"
+    "\n"
+    "See [Securities Regulation]{.smallcaps} and [Some Words]{#anchor .class} here.\n"
+)
+_PLACEHOLDER_MD = "[Title], University of Virginia School of Law\n\n[Name] wrote on [__] in 2024.\n"
+
+
+def _placeholder_lines(res: dict) -> list[int]:
+    return sorted({s["line"] for s in res["spans"] if "placeholder" in " ".join(s["labels"])})
+
+
+def _placeholder_labels(res: dict) -> str:
+    return " ".join(lab for s in res["spans"] for lab in s["labels"] if "placeholder" in lab)
+
+
+def test_pandoc_bracketed_span_is_not_a_placeholder_md(tmp_path):
+    draft = tmp_path / "letter.md"
+    draft.write_text(_SPAN_MD)
+    assert _placeholder_lines(PA.audit_document(draft)) == []
+
+
+def test_real_placeholders_still_flagged_md(tmp_path):
+    draft = tmp_path / "letter.md"
+    draft.write_text(_SPAN_MD + "\n" + _PLACEHOLDER_MD)
+    res = PA.audit_document(draft)
+    assert _placeholder_lines(res) == [5, 7], res["spans"]
+    assert "blank" in _placeholder_labels(res)  # `[__]` is caught by its own rule
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="needs pandoc")
+def test_pandoc_span_docx_clean_and_placeholders_flagged(tmp_path):
+    """In the .docx the span is a smallCaps run with no brackets at all; `[Title]`, `[Name]` and
+    `[__]` survive pandoc as literal text and must still be flagged there."""
+    clean, dirty = tmp_path / "clean.md", tmp_path / "dirty.md"
+    clean.write_text(_SPAN_MD)
+    dirty.write_text(_PLACEHOLDER_MD)
+    for md in (clean, dirty):
+        subprocess.run(["pandoc", str(md), "-o", str(md.with_suffix(".docx"))], check=True)
+    assert _placeholder_lines(PA.audit_document(clean.with_suffix(".docx"))) == []
+    res = PA.audit_document(dirty.with_suffix(".docx"))
+    assert len(_placeholder_lines(res)) == 2, res["spans"]
+    assert "blank" in _placeholder_labels(res)
+
+
+def test_constraint_module_agrees_on_spans_and_placeholders(tmp_path):
+    spec = importlib.util.spec_from_file_location(
+        "wta", REPO_ROOT / "checks/writing/constraints/wikipedia-template-artifacts.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    clean, dirty = tmp_path / "clean.md", tmp_path / "dirty.md"
+    clean.write_text(_SPAN_MD)
+    dirty.write_text(_PLACEHOLDER_MD)
+    assert mod.check({"cwd": str(tmp_path), "files": [clean]}) == []
+    v = mod.check({"cwd": str(tmp_path), "files": [dirty]})
+    assert sorted({x.split(":")[1] for x in v}) == ["1", "3"], v
+    assert any("blank" in x for x in v), v
+
+
 def test_typst_neutralisation_keeps_the_prose_and_the_offsets(tmp_path):
     """Blanking the DELIMITERS and keeping the content is the point: `First` is a word the author
     wrote. It also recovers prose that was being dropped entirely — prose_extract skips a Typst

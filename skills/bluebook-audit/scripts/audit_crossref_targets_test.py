@@ -216,6 +216,17 @@ def test_cli_apply_without_remap_exits_with_message(wrong_target_docx, tmp_path)
     assert "--apply requires --gemini, --batch, or --remap" in p.stderr
 
 
+def test_cli_grep_apply_with_nothing_to_retarget_exits_zero(tmp_path):
+    # fn1 cites a source, fn2 is a plain note: no cross-references, so --grep leaves an empty remap
+    path = build(tmp_path / "plain.docx", [fn(1, "Smith, Title."), fn(2, "Plain note.")])
+    before = Path(path).read_bytes()
+    p = cli("--docx", path, "--out", tmp_path / "o", "--grep", "--apply")
+    assert p.returncode == 0, p.stderr
+    assert "nothing to apply" in p.stdout.lower()
+    assert Path(path).read_bytes() == before
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["o", "plain.docx"]
+
+
 def test_cli_missing_docx_arg():
     p = cli()
     assert p.returncode == 2 and "--docx" in p.stderr

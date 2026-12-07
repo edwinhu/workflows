@@ -26,8 +26,11 @@ _PLACEHOLDER_PATTERNS = [
     # `#smallcaps[Securities Regulation]`, `#text(14pt)[LAW8016]` — the bracket holds content,
     # not a blank. Same class of false positive as the link, same cost: hard severity blocks a
     # phase. A placeholder never follows an identifier or a closing paren.
-    (r'(?<![\w)\]#])\[[A-Z][a-zA-Z\s\']+\](?!\()',
+    # `(?![({])` EXCLUDES A MARKDOWN LINK `[text](url)` AND A PANDOC SPAN `[Title]{.smallcaps}`:
+    # a Bluebook book title in a footnote is markup, not a blank.
+    (r'(?<![\w)\]#])\[[A-Z][a-zA-Z\s\']+\](?![({])',
      "placeholder: '[Name]'-style unfilled bracket"),
+    (r'\[_{2,}\]', "placeholder: '[__]' blank to fill"),
     (r'\[(describe|insert|add|enter|specify|include|provide|replace|your\s+\w+)[^\]]+\]',
      "placeholder: instructional bracket placeholder"),
     # Placeholder dates

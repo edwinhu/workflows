@@ -312,10 +312,28 @@ def ensure_bookmark_at_fn(doc: etree._Element, target_fn_id: int, bm_name: str, 
     return False
 
 
-def precompute_cached_displays(doc: etree._Element, fns: etree._Element, bio_count: int = 3) -> int:
+def display_numbers_by_order(doc: etree._Element) -> dict[int, int]:
+    """{footnote xml id: display number} in document order, skipping custom-mark
+    footnotes. Same numbering as docx-repair create_crossrefs.get_display_to_id."""
+    out: dict[int, int] = {}
+    n = 0
+    for ref in doc.iter(f'{{{W}}}footnoteReference'):
+        fid = int(ref.get(f'{{{W}}}id'))
+        if fid < 1 or ref.get(f'{{{W}}}customMarkFollows') == '1':
+            continue
+        n += 1
+        out.setdefault(fid, n)
+    return out
+
+
+def precompute_cached_displays(doc: etree._Element, fns: etree._Element, bio_count: int = 3,
+                               display_by_order: bool = False) -> int:
     """Walk every NOTEREF field and write the correct display number into the
     cached <w:t> between <fldChar separate> and <fldChar end>. Pre-computing
-    means displayed numbers are correct on first read — no F9 required."""
+    means displayed numbers are correct on first read — no F9 required.
+    Default display = xml id − bio_count (law-review layout); display_by_order
+    uses document order instead (no bio footnotes, ids not starting at 1)."""
+    by_order = display_numbers_by_order(doc) if display_by_order else None
     bm_to_fnid: dict[str, int] = {}
     for bs in doc.iter(f'{{{W}}}bookmarkStart'):
         name = bs.get(f'{{{W}}}name', '')
@@ -359,8 +377,9 @@ def precompute_cached_displays(doc: etree._Element, fns: etree._Element, bio_cou
                         for k in range(sep_idx+1, end_idx):
                             if etree.QName(flat[k]).localname == 't':
                                 target = bm_to_fnid.get(bm_name)
-                                if target and target > bio_count:
-                                    d = target - bio_count
+                                d = by_order.get(target) if by_order is not None else (
+                                    target - bio_count if target and target > bio_count else None)
+                                if d is not None:
                                     if flat[k].text != str(d):
                                         flat[k].text = str(d)
                                         updated += 1
@@ -378,6 +397,9 @@ def main():
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--bio-count', type=int, default=3,
                     help="Number of author-bio footnotes that consume display positions (default: 3 — *, †, ‡).")
+    ap.add_argument('--display-by-order', action='store_true',
+                    help='cached NOTEREF text = footnote document-order number (what Word shows), '
+                         'not xml id − bio-count; for docs without bio footnotes (pandoc letters)')
     ap.add_argument('--no-precompute', action='store_true',
                     help="Skip pre-computing cached NOTEREF display values.")
     ap.add_argument('--out-report', default=None)
@@ -484,7 +506,8 @@ def main():
                 applied += 1
         print(f"Applied: {applied} NOTEREF rewires (bookmarks created as needed)")
         if not args.no_precompute:
-            updated = precompute_cached_displays(doc, fns, bio_count=args.bio_count)
+            updated = precompute_cached_displays(doc, fns, bio_count=args.bio_count,
+                                               display_by_order=args.display_by_order)
             print(f"Pre-computed {updated} cached NOTEREF display values "
                   f"(bio_count={args.bio_count}, body display = fn_id − {args.bio_count})")
         write_zip(args.docx, doc, fns)

@@ -186,3 +186,119 @@ def test_cli_template_writes_file(tmp_path):
     out = tmp_path / "r.docx"
     r = subprocess.run([sys.executable, str(Path(t.__file__)), "-o", str(out)], capture_output=True, text=True)
     assert r.returncode == 0 and out.exists()
+
+
+# ── supra/infra cross-references ────────────────────────────────────────────
+
+XREF_MD = """Opening claim.[^1] Second claim.[^2] Third claim.[^3]
+
+[^1]: Smith, Title of the Work 12 (2020).
+
+[^2]: *Supra* note 1, at 14.
+
+[^3]: Jones, *supra* note 2, at 5.
+"""
+PLAIN_MD = "Opening claim.[^1] Second claim.[^2]\n\n[^1]: Smith, Title 12.\n\n[^2]: *Id.* at 14.\n"
+WNS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _parts(docx):
+    from lxml import etree
+    with zipfile.ZipFile(docx) as z:
+        return (etree.fromstring(z.read("word/document.xml")),
+                etree.fromstring(z.read("word/footnotes.xml")))
+
+
+def _cached(fns):
+    """[(bookmark, cached display text)] for every NOTEREF field, in document order."""
+    out = []
+    for p in fns.iter(WNS + "p"):
+        bm, state, txt = None, None, ""
+        for el in p.iter():
+            tag = el.tag.replace(WNS, "")
+            if tag == "instrText" and "NOTEREF" in (el.text or ""):
+                bm = el.text.split()[1]
+            elif tag == "fldChar":
+                ft = el.get(WNS + "fldCharType")
+                if ft == "separate":
+                    state, txt = "in", ""
+                elif ft == "end" and bm:
+                    out.append((bm, txt))
+                    bm, state = None, None
+            elif tag == "t" and state == "in":
+                txt += el.text or ""
+    return out
+
+
+BIB = """@book{smith2020,
+  author = {John Smith},
+  title = {Title of the Work},
+  year = {2020}
+}
+
+@article{jones2019,
+  author = {Mary Jones},
+  title = {Unrelated Essay},
+  year = {2019}
+}
+"""
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="needs pandoc")
+def test_build_syncs_supra_infra_to_noteref_fields(tmp_path):
+    md = tmp_path / "x.md"
+    md.write_text(XREF_MD)
+    out = b.build(md, tmp_path / "x.docx")
+    doc, fns = _parts(out)
+    # pandoc puts "supra" in its own italic run: the cross-run case
+    notes = [f for f in fns.iter(WNS + "footnote") if f.get(WNS + "type") is None]
+    italic = [r for r in notes[1].iter(WNS + "r")
+              if r.find(WNS + "rPr/" + WNS + "i") is not None]
+    assert italic and "".join(italic[0].itertext()).lower() == "supra"  # own run, not "supra note 1"
+    instr = [i.text.split()[1] for i in fns.iter(WNS + "instrText") if "NOTEREF" in i.text]
+    assert len(instr) == 2, instr
+    ids = [r.get(WNS + "id") for r in doc.iter(WNS + "footnoteReference")]
+    for bm, display in zip(instr, [1, 2]):
+        start = [s for s in doc.iter(WNS + "bookmarkStart") if s.get(WNS + "name") == bm]
+        assert len(start) == 1, bm
+        nxt = start[0].getnext()
+        ref = nxt.find(WNS + "footnoteReference")
+        assert ref is not None and ref.get(WNS + "id") == ids[display - 1]
+    assert [t for _, t in _cached(fns)] == ["1", "2"]
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="needs pandoc")
+def test_build_with_bib_tags_noterefs_and_caches_display_numbers(tmp_path):
+    md = tmp_path / "x.md"
+    md.write_text(XREF_MD)
+    (tmp_path / "references").mkdir()
+    (tmp_path / "references" / "sources.bib").write_text(BIB)
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    out = b.build(md, outdir / "x.docx")
+    doc, fns = _parts(out)
+    cached = _cached(fns)
+    assert cached[0][0] == "_RefBib_smith2020", cached  # bib_integrate ran
+    assert [t for _, t in cached] == ["1", "2"], cached
+    ids = [r.get(WNS + "id") for r in doc.iter(WNS + "footnoteReference")]
+    for bm, display in zip([c[0] for c in cached], [1, 2]):
+        start = [s for s in doc.iter(WNS + "bookmarkStart") if s.get(WNS + "name") == bm]
+        assert len(start) == 1, bm
+        ref = start[0].getnext().find(WNS + "footnoteReference")
+        assert ref is not None and ref.get(WNS + "id") == ids[display - 1]
+    assert sorted(p.name for p in outdir.iterdir()) == ["x.docx"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["out", "references", "x.md"]
+    assert sorted(p.name for p in (tmp_path / "references").iterdir()) == ["sources.bib"]
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="needs pandoc")
+def test_build_leaves_footnotes_untouched_without_supra(tmp_path):
+    md = tmp_path / "p.md"
+    md.write_text(PLAIN_MD)
+    def fnbytes(p):
+        with zipfile.ZipFile(p) as z:
+            return z.read("word/footnotes.xml")
+    a = b.build(md, tmp_path / "a.docx")
+    c = b.build(md, tmp_path / "c.docx", crossrefs=False)
+    assert fnbytes(a) == fnbytes(c)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.docx", "c.docx", "p.md"]
