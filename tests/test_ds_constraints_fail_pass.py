@@ -192,3 +192,81 @@ def test_external_skill_discovery_still_flags_skill_references(tmp_path, snippet
     p.write_text(f"# Plan\n{snippet}\n{SECTION}")
     r = _run("ds-external-skill-discovery", tmp_path, plan=p)
     assert r.returncode == 0, f"section should satisfy {snippet!r}:\n{r.stdout}{r.stderr}"
+
+
+# ds-paper-exhibits: the plan's `## Exhibits` manifest, decided only in paper mode.
+EXHIBITS_HEAD = "# Plan\n\n## Exhibits\n\nMode: {mode}\n\n| Exhibit | Role | Result |\n|---|---|---|\n"
+PAPER_TABLES = [
+    ("Table 1", "sample", "—"),
+    ("Table 2", "univariate", "R1"),
+    ("Table 3", "panel", "R1"),
+    ("Table 4", "identification", "R1"),
+    ("Table 5", "channel", "R1"),
+    ("Table 6", "robustness", "—"),
+]
+PAPER_FIGURES = [("Figure 1", "binscatter", "R1")]
+
+
+def _exhibits(rows, mode="paper", tail=""):
+    body = "".join(f"| {e} | {r} | {res} |\n" for e, r, res in rows)
+    return EXHIBITS_HEAD.format(mode=mode) + body + tail
+
+
+def _run_plan(tmp_path, text):
+    p = tmp_path / "plan.md"
+    p.write_text(text)
+    return _run("ds-paper-exhibits", tmp_path, plan=p)
+
+
+def test_paper_exhibits_passes_a_well_formed_paper_manifest(tmp_path):
+    r = _run_plan(tmp_path, _exhibits(PAPER_TABLES + PAPER_FIGURES))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _examined(r) == 1, r.stdout
+
+
+@pytest.mark.parametrize("text", [
+    "# Plan\nBuild the panel and a summary table.\n",
+    _exhibits([(f"Table {i}", "robustness", "—") for i in range(1, 13)]
+              + [("Table 13", "sample", "—")], mode="exploratory"),
+], ids=["no-exhibits-section", "exploratory-mode"])
+def test_paper_exhibits_is_a_no_op_outside_paper_mode(tmp_path, text):
+    r = _run_plan(tmp_path, text)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _examined(r) == 1, r.stdout
+
+
+def _swap(rows, a, b):
+    rows = list(rows)
+    (ea, ra, sa), (eb, rb, sb) = rows[a], rows[b]
+    rows[a], rows[b] = (ea, rb, sb), (eb, ra, sa)
+    return rows
+
+
+@pytest.mark.parametrize("rows,fragment", [
+    (_swap(PAPER_TABLES, 2, 3) + PAPER_FIGURES, "role order"),
+    (PAPER_TABLES + [(f"Table {i}", "robustness", "—") for i in range(7, 12)] + PAPER_FIGURES,
+     "more than 10 tables"),
+    (PAPER_TABLES + [(f"Figure {i}", "line", "R1") for i in range(1, 12)], "more than 10 figures"),
+    ([row for row in PAPER_TABLES if row[1] != "identification"] + PAPER_FIGURES, "identification"),
+    (PAPER_TABLES + [("Table 7", "robustness", "R2")] + PAPER_FIGURES, "R2 has no figure"),
+    (PAPER_TABLES, "R1 has no figure"),
+    ([("Table 1", "summary", "—")] + PAPER_TABLES[1:] + PAPER_FIGURES, "unknown role"),
+    (PAPER_TABLES + [("Figure 1", "binscatter", "R9")], "R9"),
+    (PAPER_TABLES + [("Figure 1", "pie", "R1")], "unknown chart form"),
+    ([row for row in PAPER_TABLES if row[0] != "Table 3"] + PAPER_FIGURES, "numbered"),
+], ids=["order", "tables>10", "figures>10", "no-identification", "result-without-figure",
+        "no-figures", "unknown-role", "figure-for-undeclared-result", "unknown-form", "gap"])
+def test_paper_exhibits_flags_a_bad_paper_manifest(tmp_path, rows, fragment):
+    r = _run_plan(tmp_path, _exhibits(rows))
+    assert r.returncode == 1, f"expected a finding ({fragment}):\n{r.stdout}{r.stderr}"
+    assert _examined(r) == 1 and "ds-paper-exhibits" in r.stdout and fragment in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("text,fragment", [
+    ("# Plan\n\n## Exhibits\n\n| Exhibit | Role | Result |\n|---|---|---|\n| Table 1 | sample | — |\n", "Mode"),
+    (_exhibits(PAPER_TABLES + PAPER_FIGURES, mode="final"), "Mode"),
+], ids=["no-mode-line", "unknown-mode"])
+def test_paper_exhibits_refuses_an_undeclared_mode(tmp_path, text, fragment):
+    r = _run_plan(tmp_path, text)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert fragment in r.stdout, r.stdout

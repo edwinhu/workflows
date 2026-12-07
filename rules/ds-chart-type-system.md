@@ -62,7 +62,16 @@ def _theme():
 plt.rcParams.update({"font.family": DOC_FONT, "axes.titlesize": 13})
 ```
 
-Colour is A6 (`ds-chart-color.md`); this file is type only.
+Colour is A6 (`ds-chart-color.md`). Which form a result takes is A4's mapping table (`ds-companion-figures.md`); this file says how the two forms that table names and dataviz leaves open are drawn.
+
+## Chart forms
+
+| Form | Use it for | Build it so |
+|---|---|---|
+| **Binned scatter** | A linear relationship between two variables | Bin x into equal-count quantiles (20 by default; name the count), plot the mean of y per bin at the bin's mean x, and overlay the fitted line from the full-sample regression. With controls, residualize both axes on them first and say so in the caption. Never plot the raw cloud beneath it |
+| **Beeswarm** | A distribution across two or three dimensions | One marker per unit along the value axis, grouped on the category axis (the second dimension); marker AREA, not radius, scales with the third dimension, with a size legend naming it. Dodge markers so none overlap |
+| **Line / bar** | A trend | Line for a continuous series; bar for few periods or categories, from a zero baseline (A3) |
+
 
 Find the document's font rather than assuming: read it off the rendered page (marimo sets
 Lora/PT Sans; a Typst deck uses whatever the template declares; a docx uses its style).

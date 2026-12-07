@@ -3,7 +3,7 @@ name: ds-companion-figures
 applies-to: [ds]
 ---
 
-**What a script already decides:** `checks/ds/constraints/ds-table-figure-pairing.py` decides that a main-result table has a companion figure. Whether the figure tells the table's story is this rule.
+**What a script already decides:** `checks/ds/constraints/ds-table-figure-pairing.py` decides that a main-result table has a companion figure; `checks/ds/constraints/ds-paper-exhibits.py` decides a paper-mode plan's exhibit manifest (below). Whether the figure tells the table's story, and whether the identification table identifies anything, is this rule.
 
 ## Rule
 
@@ -27,9 +27,41 @@ Every main result table (regression output, summary statistics for key findings,
 | Regression coefficients across specs | Coefficient plot with confidence intervals |
 | Treatment effects over time | Event-study plot |
 | DiD estimates | Parallel trends + treatment effect plot |
-| Distribution differences across groups | Overlaid density plots or box plots |
+| Distribution differences across groups | Overlaid density plots or box plots; a beeswarm when the distribution spans two or three dimensions (marker size carries the third) |
+| A linear relationship between two variables | Binned scatter with the fitted line |
 | Cross-sectional variation | Scatter plot, binned scatter, or heatmap |
+| Trends over time | Line chart, or a bar chart for few periods or categories |
 | Time-series results | Time-series line plot with confidence bands |
+
+How to build a binned scatter or a beeswarm is A5 (`ds-chart-type-system.md`, *Chart forms*); this table only says which form a result takes.
+
+## Paper exhibits
+
+The pairing above binds every run. Exploratory work may carry any number of tables and figures in any order. Exhibits for the paper itself follow a fixed shape, and the plan says which kind of run this is in a `## Exhibits` section. No section means exploratory.
+
+```markdown
+## Exhibits
+
+Mode: paper
+
+| Exhibit | Role | Result |
+|---|---|---|
+| Table 1 | sample | — |
+| Table 2 | univariate | R1 |
+| Table 3 | panel | R1 |
+| Table 4 | identification | R1 |
+| Table 5 | channel | R1 |
+| Table 6 | robustness | — |
+| Figure 1 | binscatter | R1 |
+```
+
+- **Mode** — `paper` or `exploratory`. Under `exploratory` nothing below is checked.
+- **Table roles, in this order:** `sample` (summary statistics showing how each selection step changes the sample's characteristics), `univariate` (the main result as summary statistics; univariate differences are fine), `panel` (pooled or panel regressions), `identification` (the main multivariate regression that identifies the effect: difference-in-differences or IV), `channel` (alternative specifications, cross-sections), `robustness`. A role may repeat or be skipped, but never come before an earlier one.
+- **At most 10 tables and at most 10 figures**, usually fewer figures. Each kind is numbered from 1 with no gap.
+- **Result** — the main result a row establishes or shows (`R1`, `R2`, …; `—` for none). Every Result id on a table row is a main result, the identification table must name one, and every main result needs at least one figure, even one that only restates the table simply.
+- **A figure's Role is its chart form:** `line`, `bar`, `binscatter`, `beeswarm`, `coefplot`, `event-study` or `other`.
+
+`ds-paper-exhibits.py` refuses a paper manifest that breaks any of these. Two judgements stay with the reviewer, as advice and never a gate: whether the identification table's design actually identifies the effect, and whether each figure's form fits its data.
 
 ## Rationale
 

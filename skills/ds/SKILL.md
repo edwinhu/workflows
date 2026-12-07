@@ -48,6 +48,7 @@ correct.
 | Sources | Available data, access/location, expected refresh/vintage, and known restrictions |
 | Constraints | Replication target, required methods, deadline, compute/cost limits, and reproducibility needs |
 | Evidence | What makes each planned output credible: a check, an inspectable exhibit, a source comparison, or user judgment |
+| Exhibits | `exploratory` (the default: any tables and figures, unchecked) or `paper` (exhibits for the paper itself, held to the A4 *Paper exhibits* shape) |
 
 Ask in one `AskUserQuestion` call when answers are independent. Ask cascading questions separately:
 a source choice that determines available variables must be answered before variable questions.
@@ -103,7 +104,7 @@ Four discovery rules run in this same planning step, each governed by its own co
 `work`'s Phase 2. The plan opens with frontmatter `workflow: ds` — required, so a context clear at
 approval resumes here and not in `work`.
 
-Five domain requirements on the plan:
+Six domain requirements on the plan:
 
 - **The source/access strategy and the profile-derived risks.** The plan states how each source is
   reached, and the data-quality and scale risks the read-only profile actually surfaced. A risk found
@@ -139,6 +140,7 @@ Five domain requirements on the plan:
     the column is optional only when exactly one date column exists; an ambiguous window is a `FAIL`,
     not a pass.
 
+- **A `## Exhibits` section when CLARIFY answered `paper`** — `Mode: paper` and the `Exhibit | Role | Result` manifest in `${CLAUDE_PLUGIN_ROOT}/rules/ds-companion-figures.md` (*Paper exhibits*). `checks/ds/constraints/ds-paper-exhibits.py` reads it at plan-lint and at the gate; an exploratory run writes no section, or `Mode: exploratory`, and nothing is checked.
 - **A `## Review Surfaces` section** naming the concrete tables, figures, notebook exports,
   diagnostics, or decisions the user will inspect during human review.
 - **`refs` on every task row and on the lens** — required, may be empty. `work`'s spine does not validate it;
@@ -223,7 +225,7 @@ const args = {
   // check.sh runs every checks/ds/constraints/ script through `workflow-check ds --constraints-only`. work-checks.sh runs ruleChecks as a command (no agent); the ds-replay leg runs the project's replay command for R1 (exit code decides; none = a finding for the lens); Jev scores the rules under checks/ds/rules/ (A1, A4, DEN, DQ4, DQ6, E7, M1, R1, UNI; DQ1 waits in checks/ds/rules/uncalibrated/ and ds-dq.py decides it); a rule with p >= 0.85 lands in rulesThatFailed and blocks, lower ones reach the lens as a ranked checklist.
   ruleChecks: { name: "jev-rules", cmd: `bun ${CLAUDE_PLUGIN_ROOT}/skills/work/scripts/rule-check.ts --workflow ds --project-dir ${projectDir} --plan ${planPath}` },
 
-  // One lens after verification and mechanical checks; its checklist covers all five dimensions.
+  // One lens after verification and mechanical checks; its checklist covers all five dimensions, plus an advisory item (6) on paper exhibits that reports only `minor`.
   //
   // It does NOT pin Explore. Explore is a built-in agent with a PREDEFINED prompt that no preloaded
   // skill reaches, and it skips the CLAUDE.md hierarchy — so a constraint-indexed judgement

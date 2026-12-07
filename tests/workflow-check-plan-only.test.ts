@@ -2,7 +2,7 @@
 // (they read the plan and nothing else), no rules. Plan: resilient-floating-eich (lever 3).
 // Everything here spawns this checkout's real bin/workflow-check against plan files in fresh temp dirs.
 import { expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { useTmp } from './helpers/tmp.ts'
@@ -54,7 +54,7 @@ test('a small local-only plan passes plan-only: exit 0', () => {
   expect(r.status, r.out).toBe(0)
 })
 
-test('plan-only runs only plan-reading constraints: at most 2 legs, never ds-dq or ds-determinism, even beside a .py ds-determinism would flag', () => {
+test('plan-only runs only plan-reading constraints: exactly the ds constraints declaring INPUTS = "plan", never ds-dq or ds-determinism, even beside a .py ds-determinism would flag', () => {
   // an unseeded random draw: ds-determinism's own territory, sitting next to the plan
   const bad = 'import random\nx = random.random()\nprint(x)\n'
   const { plan, dir } = planIn(SMALL_LOCAL, { 'src/p.py': bad })
@@ -62,7 +62,10 @@ test('plan-only runs only plan-reading constraints: at most 2 legs, never ds-dq 
   expect(r.status, r.out).toBe(0)
   const count = /(\d+) check\(s\)/.exec(r.out)
   expect(count, `a count line "N check(s)" in:\n${r.out}`).not.toBeNull()
-  expect(Number(count![1])).toBeLessThanOrEqual(2)
+  const cdir = join(ROOT, 'checks', 'ds', 'constraints')
+  const planReaders = readdirSync(cdir).filter(f => /^[^_.].*\.py$/.test(f) && /^INPUTS = "plan"$/m.test(readFileSync(join(cdir, f), 'utf8')))
+  expect(planReaders.length).toBeGreaterThan(0)
+  expect(Number(count![1])).toBe(planReaders.length)
   expect(r.out).not.toContain('ds-dq')
   expect(r.out).not.toContain('ds-determinism')
 })
