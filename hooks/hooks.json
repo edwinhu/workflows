@@ -1,5 +1,5 @@
 {
-  "description": "Settings hooks, plus the plugin's mods. The tool-call guards run in-process in the mod (hooks/guards/mod.ts); the settings hooks left here spawn external tools or are async side effects.",
+  "description": "Settings hooks, plus the plugin's mods. Most tool-call guards run in-process in the mod (hooks/guards/mod.ts); the settings hooks left here read ExitPlanMode's settings-hook payload, spawn external tools, or are async side effects.",
   "modules": [
     "./register.ts"
   ],
@@ -31,6 +31,15 @@
           {
             "type": "command",
             "command": "bun ${CLAUDE_PLUGIN_ROOT}/hooks/find-slide-page-inject.ts"
+          }
+        ]
+      },
+      {
+        "matcher": "ExitPlanMode",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun ${CLAUDE_PLUGIN_ROOT}/hooks/plan-display-guard.ts"
           }
         ]
       },

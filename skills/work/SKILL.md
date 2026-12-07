@@ -182,9 +182,15 @@ cannot state its own hash:
 
 ```
 <!-- work:dispatch
-{"runId": "0813-slug", "goalTurns": 12, "args": { … }}
+{
+  "runId": "0813-slug",
+  "goalTurns": 12,
+  "args": { … }
+}
 -->
 ```
+
+Pretty-print the `work:dispatch` JSON one key per line and keep every plan line under 4000 characters — Claude Code withholds approval of a plan with a line over 4096, and `plan-display-guard` refuses `ExitPlanMode` first.
 
 Writing it is what arms the run, and the plan is the only file plan mode may write — which is also
 the only thing that survives approval. **Claude Code clears the context when a plan is approved near
