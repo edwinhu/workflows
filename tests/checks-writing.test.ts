@@ -64,7 +64,7 @@ const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
 // T3 — writing (+ writing/legal, writing/econ) joins the layout: constraints and rules by register, inheritance, check.sh, prose-audit.
 // Plan: groovy-strolling-octopus.md (Design + T3). Needs T1 (bin/workflow-check and the contract), nothing later.
 
-const STRUCTURAL = ['writing-anchored-numbers', 'writing-topic-sentences', 'writing-outline-sync', 'writing-shortjournal'].map(n => `${n}.py`)
+const STRUCTURAL = ['writing-topic-sentences', 'writing-outline-sync', 'writing-shortjournal'].map(n => `${n}.py`)
 const AAP = ['scored-tics-patterns', 'wikipedia-chatgpt-artifacts', 'wikipedia-communication-patterns', 'wikipedia-promotional-language',
   'wikipedia-puffery-and-exaggeration', 'wikipedia-structural-patterns', 'wikipedia-template-artifacts'].map(n => `${n}.py`)
 const TABLES = ['strunk-elements-of-style', 'volokh-distilled', 'mccloskey-economical-writing'].map(n => `${n}.py`)
@@ -82,6 +82,9 @@ function find(rel: string, name: string, root = ROOT): string[] {
 test('writing\'s constraints and rules live under checks/writing/ by register and the old locations hold none of them', () => {
   for (const f of [...STRUCTURAL, 'writing-no-bold-lead.py'])
     expect(existsSync(join(ROOT, 'checks', 'writing', 'constraints', f)), `checks/writing/constraints/${f}`).toBe(true)
+  // an empirical-paper rule: the econ register owns it, the base layout does not
+  expect(existsSync(join(ROOT, 'checks/writing/econ/constraints/writing-anchored-numbers.py'))).toBe(true)
+  expect(existsSync(join(ROOT, 'checks/writing/constraints/writing-anchored-numbers.py'))).toBe(false)
   for (const f of [...AAP, ...TABLES]) expect(find('checks/writing', f).length, `${f} somewhere under checks/writing/`).toBe(1)
   for (const [dir, names] of Object.entries(RULES)) for (const n of names) expect(existsSync(join(ROOT, dir, `${n}.py`)), `${dir}/${n}.py`).toBe(true)
   expect(pyIn('skills/writing/constraints'), 'skills/writing/constraints must hold no .py').toEqual([])

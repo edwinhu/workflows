@@ -84,6 +84,7 @@ Anthropic Office skills with this project's repair/build/render tooling.
 | `/docx-render` | Faithful Word export to PDF/PNG |
 | `/law-review-docx` | Markdown/legal draft → law-review-styled Word doc |
 | `/law-econ-docx` | Markdown law-and-economics manuscript → author-date, journal-ready Word doc |
+| `/general-docx` | Markdown letter/memo → Times, justified, page-numbered Word doc |
 
 > Office format skills sourced from [anthropics/skills](https://github.com/anthropics/skills) via git submodule. Shared converters + the Google-export **OOXML package repair** (`scripts/docx_repair.py`) live in `scripts/`. See **[references/document-skills.md](references/document-skills.md)** for the full group and how the stages decouple.
 

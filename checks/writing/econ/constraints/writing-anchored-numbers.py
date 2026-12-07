@@ -4,13 +4,14 @@
 Anchoring is per-subsection, not per-paragraph: if any paragraph in a subsection
 carries a Table/Figure reference, all paragraphs in that subsection inherit it.
 The Part-level lede (text between `#` and the first `##`) is exempt.
+Econometric-paper rule: it lives in the econ register only; a comment letter footnotes its figures.
 """
 import os
 import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "constraints"))  # _writing: the contract
 from _writing import main, markdown, rel
 
 CONSTRAINT = "writing-anchored-numbers"

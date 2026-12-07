@@ -441,6 +441,8 @@ The Word file comes from the genre's builder, never a bare `pandoc`. Genre `expe
 expert report: page-1 caption, numbered paragraphs, Bluebook short forms):
 `uv run python3 ${CLAUDE_PLUGIN_ROOT}/skills/expert-report-docx/scripts/build_docx.py <proj> --pdf`.
 Domain `legal`: the law-review-docx skill.
+Domain `general`: `uv run python3 ${CLAUDE_PLUGIN_ROOT}/skills/general-docx/scripts/build_general_docx.py <draft.md> --pdf`.
+Domain `econ`: the law-econ-docx skill.
 
 ## Red flags
 

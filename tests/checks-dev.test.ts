@@ -566,3 +566,37 @@ test('workflow-check mtime walk charges a row only with files or ancestor dirs i
 
 
 
+
+test('a farmed row is gated only on files under --cwd: a logged write and an --expect outside it are dropped', () => {
+  const p = project()
+  const meta = mkTmp('wfc-outside-')
+  const stamp = join(meta, 'row.stamp')
+  const log = join(meta, 'row.log')
+  const outsideWrite = join(meta, 'logged-write.md')
+  const outsideExpect = join(meta, 'letter-report.md')
+  writeFileSync(stamp, '')
+  const past = new Date(Date.now() - 5_000)
+  utimesSync(stamp, past, past)
+  put(p, { 'ok.md': 'clean in-tree file\n' })
+  writeFileSync(outsideWrite, 'VIOLATION logged\n')
+  writeFileSync(outsideExpect, 'VIOLATION expected\n')
+  const edit = (f: string) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: f } }] } })
+  writeFileSync(log, [outsideWrite, join(p, 'ok.md')].map(f => JSON.stringify(edit(f))).join('\n') + '\n')
+  const recorder = plug({
+    'checks/dev/constraints/stubscan.py': [
+      'import sys',
+      'files = sys.argv[sys.argv.index("--files") + 1:]',
+      'print(f"stubscan: {len(files)} file(s) examined")',
+      'bad = [f for f in files if "VIOLATION" in open(f).read()]',
+      'for f in bad: print(f"{f}:1: stub-violation outside the project")',
+      'for f in files: print(f"warning: saw {f}")',
+      'sys.exit(1 if bad else 0)',
+    ].join('\n') + '\n',
+  })
+  const r = wcheck(['dev', '--cwd', p, '--stamp', stamp, '--log', log, '--expect', outsideExpect, '--constraints-only'], { WORKFLOW_CHECKS_PATH: recorder })
+  expect(r.stdout + r.stderr).not.toContain('letter-report.md')
+  expect(r.stdout + r.stderr).not.toContain('logged-write.md')
+  expect(r.stdout).toContain('stubscan: 1 file(s) examined')
+  expect(r.stdout).toContain('ok.md')
+  expect(r.status, r.stdout + r.stderr).toBe(0)
+})

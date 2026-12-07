@@ -11,7 +11,7 @@
  * ONE PROSE ENGINE, ONE STRUCTURAL PASS:
  *   1. scripts/prose-audit.py — every prose/AI-tell pattern system, de-duplicated, span-id'd.
  *   2. hooks/lib/structural_constraints.py — the writing workflow's STRUCTURAL constraints
- *      (topic-sentences, anchored-numbers, outline-sync, shortjournal today): real logic, not regex
+ *      (topic-sentences, outline-sync, shortjournal today; anchored-numbers in writing/econ): real logic, not regex
  *      over prose. The set is the layout's (bin/workflow-check writing[/<register>] --list) minus
  *      what prose-audit owns (the modules it reads tables from, and the one that runs it), so no
  *      list here names a constraint and a new one under checks/writing/constraints/ is run.
@@ -369,7 +369,7 @@ async function main(): Promise<void> {
 
   const writingPlan = authenticatedWritingPlan(projectRoot);
   // STRUCTURAL checks stay gated on an authenticated APPROVED plan — they encode work-workflow
-  // invariants (outline-sync, anchored-numbers) that are meaningless outside a work run.
+  // invariants (outline-sync, econ anchored-numbers) that are meaningless outside a work run.
   //
   // The PROSE AUDIT is not gated, and used to be. `if (!writingPlan) process.exit(0)` meant a
   // draft written outside a work workflow was never linted AND never said so, which reads

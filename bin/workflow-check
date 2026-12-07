@@ -16,7 +16,7 @@ constraint at one checks/-relative path in two roots runs once, from the first r
 SCOPE. --files names it; --changed is the git tree's changed and untracked files since the run's baseline
 (WORK_RUN_BASELINE or --since), every file when there is no git. With --project-dir alone it is --changed inside a
 run (a baseline is set) and the whole tree outside one; a farmed row is the union of the files under --cwd modified after
---stamp, the Write/Edit paths in its stream --log and its --expect paths. In a git repo, a farmed row's outer-group
+--stamp, the Write/Edit paths in its stream --log and its --expect paths, the last two only where they resolve under --cwd. In a git repo, a farmed row's outer-group
 constraints and Jev rules are further scoped to the lines the row added since --since (or HEAD), with whole-file scope
 for new or ignored files. Every constraint runs on that scope
 and decides its own relevance (the contract: checks/ds/constraints/_contract.py). The rules are scored on it
@@ -305,8 +305,10 @@ def touched(cwd: Path, stamp: Path, log: Path, expects: list[str]) -> list[Path]
                         found.add(p)
             except OSError:
                 pass
-    found |= {p if p.is_absolute() else cwd / p for p in logged_writes(log)}
-    found |= {Path(e) if os.path.isabs(e) else cwd / e for e in expects}
+    root = cwd.resolve()
+    named = {p if p.is_absolute() else cwd / p for p in logged_writes(log)}
+    named |= {Path(e) if os.path.isabs(e) else cwd / e for e in expects}
+    found |= {p for p in named if p.resolve().is_relative_to(root)}  # a path outside the project is not the row's deliverable
     return kept(found)
 
 

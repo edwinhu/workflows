@@ -50,6 +50,7 @@ neither.
 |---|---|
 | `law-review-docx` | Markdown/legal draft → law-review-styled Word doc (pandoc + template; chains footnote repair, NOTEREF, widow control). **Footnote/Bluebook citations, small caps, TOC.** |
 | `law-econ-docx` | Markdown → law-and-economics Word manuscript for JLE / JLS / JLEO / ALER (pandoc + Latin Modern template; citeproc author-date + reference list, double spaced, numbered subheads). **Same machinery as `law-review-docx`, opposite citation model** — pick by discipline, not by file type. |
+| `general-docx` | Markdown → comment letter / memo / board memo Word doc (Times 12pt justified, black headings, 10pt footnotes, page-number footer). No citation model; pick it for writing Domain `general`. |
 
 ### Render — export to PDF/PNG
 | Skill / tool | Role |

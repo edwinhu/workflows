@@ -39,7 +39,7 @@ const TABLES: [string, string, string, RegExp][] = [
   ['econ/constraints/mccloskey-economical-writing.py', 'drafts/a.md', 'The transition process was lengthy.\n', /'X process'/],
   ['legal/constraints/volokh-distilled.py', 'drafts/a.md', 'The court acted on the grounds that it could.\n', /on the grounds that/],
   ['constraints/writing-no-bold-lead.py', 'drafts/a.md', '**Bold lead.** Body text follows here.\n', /bold-lead pattern/],
-  ['constraints/writing-anchored-numbers.py', 'drafts/a.md', '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.\n', /un-anchored subsection/],
+  ['econ/constraints/writing-anchored-numbers.py', 'drafts/a.md', '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.\n', /un-anchored subsection/],
 ]
 for (const [rel, file, bad, why] of TABLES) {
   test(`${rel}: a violating draft fails at its line, a clean draft passes`, () => {
@@ -85,7 +85,7 @@ test('writing-style and register-crossing skip a > block quote and a 3+-word quo
 
 test('writing-anchored-numbers: the same number with a Table reference in its subsection passes', () => {
   const p = project({ 'drafts/a.md': '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period (Table 1).\n' })
-  const r = constraint('constraints/writing-anchored-numbers.py', p, 'drafts/a.md')
+  const r = constraint('econ/constraints/writing-anchored-numbers.py', p, 'drafts/a.md')
   expect(r.status, r.stdout + r.stderr).toBe(0)
 })
 
@@ -177,3 +177,25 @@ for (const [set, dir] of WRITING_SETS) {
     }
   })
 }
+
+// writing-anchored-numbers is an empirical-paper rule: only the econ register runs it. A comment letter whose figures are
+// footnoted to sources, with no Table or Figure anywhere, must pass `writing` and `writing/general` clean.
+const LETTER = '# Comment Letter\n\n## 1. The Cost Estimate\n\nThe agency puts compliance at 58% of revenue.[^1] Aggregate costs reach $618.3 million.[^2]\n\n## 2. The Benefit Estimate\n\nThe agency expects a 17.3 percent reduction in errors.[^3]\n\n[^1]: Proposing Release at 41.\n\n[^2]: Id. at 57.\n\n[^3]: Id. at 60.\n'
+const wc = (args: string[]) => run('python3', [join(ROOT, 'bin/workflow-check'), ...args])
+
+for (const wf of ['writing', 'writing/general', 'writing/legal']) {
+  test(`${wf}: a footnoted comment letter draws no writing-anchored-numbers finding, and the check is not listed`, () => {
+    const p = project({ 'drafts/letter.md': LETTER })
+    const r = wc([wf, '--project-dir', p, '--files', join(p, 'drafts/letter.md'), '--constraints-only'])
+    expect(r.stdout + r.stderr).not.toMatch(/anchored-numbers|un-anchored subsection/)
+    expect(wc([wf, '--list']).stdout).not.toContain('writing-anchored-numbers')
+  })
+}
+
+test('writing/econ: runs writing-anchored-numbers and flags an un-anchored number', () => {
+  expect(wc(['writing/econ', '--list']).stdout).toContain('writing-anchored-numbers')
+  const p = project({ 'drafts/a.md': '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.\n' })
+  const r = wc(['writing/econ', '--project-dir', p, '--files', join(p, 'drafts/a.md'), '--constraints-only'])
+  expect(r.status, r.stdout + r.stderr).toBe(1)
+  expect(r.stdout).toMatch(/un-anchored subsection/)
+})

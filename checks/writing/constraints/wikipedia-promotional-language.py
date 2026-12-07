@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run python3
+#!/usr/bin/env -S uv run --with lxml python3
 """Constraint: ai-promotional-language — detect promotional language in draft text."""
 import re
 import sys

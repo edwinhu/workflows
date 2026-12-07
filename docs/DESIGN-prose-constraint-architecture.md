@@ -155,7 +155,7 @@ This answers the brief's question 3 directly: **yes, `constraints/` and the
 ai-anti-patterns references should be one system.** The boundary they currently draw is not
 semantic — it is an accident of which was written first. What `constraints/` should keep
 is the checks that are *not* regex over prose: `writing-no-bold-lead`, `writing-topic-sentences`,
-`writing-outline-sync`, `writing-anchored-numbers`. Those are structural, they have real logic, and
+`writing-outline-sync`, `writing-anchored-numbers` (since moved to the econ register: an empirical-paper rule, not a comment-letter one). Those are structural, they have real logic, and
 they belong in the gate.
 
 Net state-file / constraint-file effect: **-4 files** in `constraints/` (the ai-smell
@@ -356,7 +356,7 @@ concrete and was observed during the migration: with
 the directory-keyed filter inert, a general-register draft got Volokh findings on top of the
 wikipedia-promotional finding for the same span.
 
-**Five authoring lints moved with them** — `writing-anchored-numbers`, `writing-no-bold-lead`,
+**Five authoring lints moved with them** (`writing-anchored-numbers` now lives in `checks/writing/econ/constraints/`) — `writing-anchored-numbers`, `writing-no-bold-lead`,
 `writing-outline-sync`, `writing-shortjournal`, `writing-topic-sentences` — and are still picked up
 automatically, because `run-constraints.py` already globbed `skills/*/references/*.py`. A sixth,
 `writing-stop-triggers`, was deleted rather than moved: it checked that a constraint's `applies-to`

@@ -23,9 +23,11 @@ function split(workflow: string, env: Record<string, string> = {}): { structural
   return { structural: j.structural.map((f: string) => basename(f, ".py")).sort(), owned: j.owned.map((f: string) => basename(f, ".py")).sort() };
 }
 
-const STRUCTURAL = ["writing-anchored-numbers", "writing-outline-sync", "writing-shortjournal", "writing-style", "writing-topic-sentences"];
+const STRUCTURAL = ["writing-outline-sync", "writing-shortjournal", "writing-style", "writing-topic-sentences"];
 /** A register level adds its register-crossing to writing's structural set; no pattern table of its own joins it. */
 const REGISTER_STRUCTURAL = [...STRUCTURAL, "register-crossing"].sort();
+/** The empirical-paper anchoring rule runs in the econ register only. */
+const ECON_STRUCTURAL = [...REGISTER_STRUCTURAL, "writing-anchored-numbers"].sort();
 
 describe("the structural set is the layout's writing constraints minus what prose-audit owns", () => {
   test("writing: the structural constraints run; every table module and the delegating bold-lead do not", () => {
@@ -40,7 +42,7 @@ describe("the structural set is the layout's writing constraints minus what pros
     expect(legal.structural).toEqual(REGISTER_STRUCTURAL);
     expect(legal.owned).toContain("volokh-distilled");
     const econ = split("writing/econ");
-    expect(econ.structural).toEqual(REGISTER_STRUCTURAL);
+    expect(econ.structural).toEqual(ECON_STRUCTURAL);
     expect(econ.owned).toContain("mccloskey-economical-writing");
     expect(split("writing/general").structural).toEqual(REGISTER_STRUCTURAL);
   });

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S uv run --with lxml python3
 """Scored AI-tic patterns — GENERATED from the ai-tic linter's tics.yaml.
 Do not hand-edit; regenerate via emit_patterns.py. Label carries severity
 (sev1-5); every entry passed the ~0-human-rate gate against the law +
