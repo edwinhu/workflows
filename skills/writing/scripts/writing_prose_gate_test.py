@@ -3,7 +3,7 @@
 
     uv run python3 writing_prose_gate_test.py
 
-Six cases, each exercising the gate end to end as a subprocess against a temporary
+Each case exercises the gate end to end as a subprocess against a temporary
 project it builds itself (it never writes into `fixtures/`, which other checks are
 demonstrated against):
 
@@ -13,9 +13,15 @@ demonstrated against):
   4. unparseable engine output exits non-zero
   5. a planned draft that is absent exits non-zero
   6. a plan the section index cannot read (tampered hash) is a defect, not three clean drafts
+  7-12. a placeholder follows the plan's `Stage:` and `Placeholders:` (and env WRITING_FINAL /
+        WRITING_PLACEHOLDERS): advisory in a drafting round, blocking on a final pass, never
+        reported when declared, a defect when the stage or declaration is malformed
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import shutil
 import subprocess
 import sys
@@ -39,6 +45,14 @@ SOFT_DRAFT = """The current rule leaves a gap — one that recurs across the rep
 A narrower replacement closes it — without new administrative cost.
 """
 
+# A signature block left for a pending signatory: `wikipedia-template-artifacts`, a placeholder.
+PLACEHOLDER_DRAFT = """The current rule leaves a gap that recurs across the reported cases.
+
+Respectfully submitted,
+
+[Name]
+"""
+
 STUB_UNPARSEABLE = "import sys\nprint('this is not JSON')\nsys.exit(1)\n"
 
 
@@ -50,11 +64,27 @@ def build_project(root: Path, draft: str) -> Path:
     return project
 
 
-def run_gate(project: Path, engine: Path | None = None) -> subprocess.CompletedProcess:
+def set_intent(project: Path, *fields: str) -> None:
+    """Add `- **Field**: value` lines to the plan's Writing Intent and re-hash the receipt to match."""
+    plan = project / ".planning" / "writing-fixture-plan.md"
+    lines = "".join(f"\n- **{f.split(':', 1)[0]}**: {f.split(':', 1)[1].strip()}" for f in fields)
+    plan.write_text(plan.read_text().replace("- **Domain**: legal", "- **Domain**: legal" + lines, 1))
+    receipt = project / ".planning" / ".state" / "review.json"
+    data = json.loads(receipt.read_text())
+    data["plan_hash"] = hashlib.sha256(plan.read_bytes()).hexdigest()
+    receipt.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def run_gate(project: Path, engine: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
     argv = ["uv", "run", "python3", str(GATE), "--project", str(project), "--style", "legal"]
     if engine is not None:
         argv += ["--engine", str(engine)]
-    return subprocess.run(argv, capture_output=True, text=True)
+    base = {k: v for k, v in os.environ.items() if k not in ("WRITING_FINAL", "WRITING_PLACEHOLDERS")}
+    return subprocess.run(argv, capture_output=True, text=True, env={**base, **(env or {})})
+
+
+def advisory_lines(stdout: str, needle: str) -> list[str]:
+    return [l for l in stdout.splitlines() if l.startswith("advisory (soft):") and needle in l]
 
 
 def main() -> int:
@@ -127,6 +157,77 @@ def main() -> int:
             "a plan the section index rejects exits non-zero",
             proc.returncode != 0 and "GATE DEFECT" in proc.stdout,
             f"exit={proc.returncode} defect={'GATE DEFECT' in proc.stdout}",
+        )
+
+        # 7 (a) — a placeholder in a drafting round (no Stage) is advisory: printed, not blocking.
+        ph_project = build_project(root / "ph-draft", PLACEHOLDER_DRAFT)
+        proc = run_gate(ph_project)
+        check(
+            "a placeholder with no Stage is advisory and exits 0",
+            proc.returncode == 0
+            and advisory_lines(proc.stdout, "placeholder")
+            and "BLOCKING (hard):" not in proc.stdout
+            and "PROSE-HARD: clean" in proc.stdout,
+            f"exit={proc.returncode} advisory={bool(advisory_lines(proc.stdout, 'placeholder'))} "
+            f"blocking={'BLOCKING (hard):' in proc.stdout}",
+        )
+
+        # 8 (b) — the same placeholder on a final pass blocks.
+        final_project = build_project(root / "ph-final", PLACEHOLDER_DRAFT)
+        set_intent(final_project, "Stage: final")
+        proc = run_gate(final_project)
+        check(
+            "a placeholder with Stage: final blocks",
+            proc.returncode == 1 and "PROSE-HARD: BLOCKED" in proc.stdout and "placeholder" in proc.stdout,
+            f"exit={proc.returncode} blocked={'PROSE-HARD: BLOCKED' in proc.stdout}",
+        )
+
+        # 9 (c) — a declared placeholder is never reported, even on a final pass.
+        declared_project = build_project(root / "ph-declared", PLACEHOLDER_DRAFT)
+        set_intent(declared_project, "Stage: final", "Placeholders: `[Name]`")
+        proc = run_gate(declared_project)
+        check(
+            "a declared placeholder on a final pass exits 0 and is not printed",
+            proc.returncode == 0 and "[Name]" not in proc.stdout and "PROSE-HARD: clean" in proc.stdout,
+            f"exit={proc.returncode} printed={'[Name]' in proc.stdout}",
+        )
+
+        # 10 (d) — env WRITING_FINAL=1 makes a final pass with no plan Stage.
+        proc = run_gate(ph_project, env={"WRITING_FINAL": "1"})
+        check(
+            "WRITING_FINAL=1 with no plan Stage blocks a placeholder",
+            proc.returncode == 1 and "PROSE-HARD: BLOCKED" in proc.stdout,
+            f"exit={proc.returncode} blocked={'PROSE-HARD: BLOCKED' in proc.stdout}",
+        )
+
+        # 11 (e) — an unreadable stage or declaration is a defect, never clean.
+        bad_stage = build_project(root / "ph-polished", PLACEHOLDER_DRAFT)
+        set_intent(bad_stage, "Stage: polished")
+        proc = run_gate(bad_stage)
+        check(
+            "Stage: polished is a gate defect",
+            proc.returncode == 2 and "GATE DEFECT" in proc.stdout,
+            f"exit={proc.returncode} defect={'GATE DEFECT' in proc.stdout}",
+        )
+        proc = run_gate(ph_project, env={"WRITING_PLACEHOLDERS": "[Name]"})
+        check(
+            "WRITING_PLACEHOLDERS that is not JSON is a gate defect",
+            proc.returncode == 2 and "GATE DEFECT" in proc.stdout,
+            f"exit={proc.returncode} defect={'GATE DEFECT' in proc.stdout}",
+        )
+
+        # 12 (f) — a non-placeholder hard span still blocks a drafting round; the placeholder stays advisory.
+        mixed_project = build_project(root / "ph-mixed", HARD_DRAFT + "\n[Name]\n")
+        set_intent(mixed_project, "Stage: draft")
+        proc = run_gate(mixed_project)
+        check(
+            "a non-placeholder hard span blocks a drafting round",
+            proc.returncode == 1
+            and "PROSE-HARD: BLOCKED" in proc.stdout
+            and "stands-as-testament" in proc.stdout
+            and advisory_lines(proc.stdout, "placeholder"),
+            f"exit={proc.returncode} blocked={'PROSE-HARD: BLOCKED' in proc.stdout} "
+            f"placeholder_advisory={bool(advisory_lines(proc.stdout, 'placeholder'))}",
         )
 
     passed = sum(1 for _, ok, _ in results if ok)

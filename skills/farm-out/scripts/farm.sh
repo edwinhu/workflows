@@ -30,7 +30,11 @@
 #                                            # bin/workflow-check gates what the row touched. A row
 #                                            # "schema" becomes --json-schema (see run_one);
 #                                            # "sandbox": true runs the row's commands in a
-#                                            # throwaway bubblewrap overlay (sandbox.sh).
+#                                            # throwaway bubblewrap overlay (sandbox.sh). A writing
+#                                            # row's gate grades its "deliverables" (a path or an
+#                                            # array; default its expect); "final": true makes an
+#                                            # unfilled placeholder fail it, and "placeholders"
+#                                            # (array) lists those left on purpose.
 #   farm.sh --tasks tasks.json --detach      # watcher alive: relaunch in the background and return
 #                                            # at once, log path on stdout; else run in the foreground
 #   farm.sh --workflow /abs/wf.js --args /abs/args.json --out /abs/result.json
@@ -829,7 +833,15 @@ PY
     local -a gate_args=("$gate_wf" --cwd "$CWD" --stamp "$log.stamp" --log "$log")
     [ -n "$row_base" ] && gate_args+=(--since "$row_base")
     for _e in "${real_expects[@]:-}"; do [ -n "$_e" ] && gate_args+=(--expect "$_e"); done
-    if ! gate_out=$(python3 "$PLUGIN_ROOT/bin/workflow-check" "${gate_args[@]}" 2>&1); then
+    if [ -n "${FARM_ROW_DELIVERABLES:-}" ]; then
+      while IFS= read -r -d '' _e; do gate_args+=(--deliverable "$_e"); done \
+        < <(printf '%s' "$FARM_ROW_DELIVERABLES" | jq -j '.[] | . + "\u0000"')
+    fi
+    # The placeholder stage is the row's alone: a WRITING_FINAL or WRITING_PLACEHOLDERS in this shell never reaches it.
+    local -a gate_env=(env -u WRITING_FINAL -u WRITING_PLACEHOLDERS)
+    [ "${FARM_ROW_FINAL:-}" = true ] && gate_env+=(WRITING_FINAL=1)
+    [ -n "${FARM_ROW_PLACEHOLDERS:-}" ] && gate_env+=(WRITING_PLACEHOLDERS="$FARM_ROW_PLACEHOLDERS")
+    if ! gate_out=$("${gate_env[@]}" python3 "$PLUGIN_ROOT/bin/workflow-check" "${gate_args[@]}" 2>&1); then
       failure="${failure:+$failure; }$gate_wf constraint gate failed (workflow-check $gate_wf): $(printf '%s' "$gate_out" | head -n 40)"
     fi
   fi
@@ -929,6 +941,7 @@ if [ -n "$TASKS" ]; then
   # Three passes: validate every row, route every row, THEN run any. A refusal in row 9 must not
   # arrive after rows 0-8 are already spending, and a refused row never falls through to a default.
   declare -a ROW_W=() ROW_L=() ROW_P=() ROW_A=() ROW_M=() ROW_B=() ROW_S=() ROW_X=() ROW_E=() ROW_PROV=() ROW_META=() ROW_ID=()
+  declare -a ROW_DL=() ROW_FIN=() ROW_PH=()
   lint_refused=0 lint_msgs=''
   for i in $(seq 0 $((n - 1))); do
     p=$(tasks_to jq -r ".[$i].prompt")
@@ -1007,6 +1020,17 @@ if [ -n "$TASKS" ]; then
       ""|low|medium|high|xhigh|max) ;;
       *) refuse "task $i: \"effort\" must be one of low, medium, high, xhigh, max" ;;
     esac
+    # The writing gate's row fields (run_one's gate block): "deliverables" a path or an array of paths,
+    # "final" a boolean, "placeholders" an array of strings. Each reaches the gate as JSON or "true".
+    dl=$(tasks_to jq -r ".[$i].deliverables | if . == null then \"\" elif type == \"string\" then [.] | tojson
+      elif type == \"array\" and all(.[]; type == \"string\") then tojson else \"bad\" end")
+    [ "$dl" != bad ] || refuse "task $i: \"deliverables\" must be a path or an array of paths"
+    fin=$(tasks_to jq -r ".[$i].final | if . == null then \"\" elif type == \"boolean\" then tostring else \"bad\" end")
+    [ "$fin" != bad ] || refuse "task $i: \"final\" must be true or false"
+    ph=$(tasks_to jq -r ".[$i].placeholders | if . == null then \"\"
+      elif type == \"array\" and all(.[]; type == \"string\") then tojson else \"bad\" end")
+    [ "$ph" != bad ] || refuse "task $i: \"placeholders\" must be an array of strings"
+    ROW_DL[i]=$dl ROW_FIN[i]=$fin ROW_PH[i]=$ph
     ROW_L[i]=$l ROW_P[i]=$p ROW_A[i]=$a ROW_M[i]=$m ROW_B[i]=$b ROW_S[i]=$sch ROW_X[i]=$x ROW_E[i]=$ef ROW_W[i]=$ROW_WF
     ROW_ID[i]="${RUN_STAMP}-$$-${RUN_RAND}-${i}"
   done
@@ -1130,7 +1154,7 @@ if [ -n "$TASKS" ]; then
     # The rowId is what --verdict takes; this line is where the caller learns it.
     printf 'farm: ROW %s %s\n' "${ROW_L[i]}" "${ROW_ID[i]}" >&2
     mapfile -t e < <(tasks_to jq -r ".[$i].expect // [] | if type==\"array\" then .[] else . end")
-    FARM_ROW_WORKFLOW="${ROW_W[i]}" run_one "${ROW_L[i]}" "${ROW_P[i]}" "${ROW_A[i]}" "${ROW_M[i]}" "${ROW_B[i]}" "${FARM_MAX_TURNS:-250}" \
+    FARM_ROW_WORKFLOW="${ROW_W[i]}" FARM_ROW_DELIVERABLES="${ROW_DL[i]}" FARM_ROW_FINAL="${ROW_FIN[i]}" FARM_ROW_PLACEHOLDERS="${ROW_PH[i]}" run_one "${ROW_L[i]}" "${ROW_P[i]}" "${ROW_A[i]}" "${ROW_M[i]}" "${ROW_B[i]}" "${FARM_MAX_TURNS:-250}" \
       "${ROW_PROV[i]}" "${ROW_META[i]}" "${ROW_S[i]}" "${ROW_X[i]}" "${ROW_E[i]}" "${e[@]:-}" > "$dir/$i.json" &
   done
   wait
@@ -1232,7 +1256,7 @@ When it finishes, do not write any file and do not summarize or transcribe the w
         promptSha256: $sha, promptLength: $len}') || wf_meta=""
   fi
   [ -n "$wf_meta" ] || printf 'farm: could not hash the workflow host prompt; its outcome is not recorded\n' >&2
-  out=$(run_one workflow "$wf_prompt" "" "" "$BUDGET" "${FARM_MAX_TURNS:-250}" "$PROVIDER" "$wf_meta" "" "" "" "${EXPECT[@]:-}")
+  out=$(FARM_ROW_DELIVERABLES= FARM_ROW_FINAL= FARM_ROW_PLACEHOLDERS= run_one workflow "$wf_prompt" "" "" "$BUDGET" "${FARM_MAX_TURNS:-250}" "$PROVIDER" "$wf_meta" "" "" "" "${EXPECT[@]:-}")
   [ -z "$wf_wrapper" ] || rm -f -- "$wf_wrapper"
   # Non-empty is not structured: a child that wrote its summary would pass the artifact
   # check and hand prose to the caller as the workflow's return value.

@@ -120,6 +120,9 @@ Field rules, all enforced by the parser:
 
 - **`## Writing Intent`** defines `Thesis:`, `Audience:`, `Purpose:`, `Hook:`, `Scope:` and
   `Domain:`. `Domain:` is one of `legal`, `econ`, `general`.
+  Optional `Stage:` is `draft` (the default) or `final`; on `final` an unfilled placeholder fails the gate.
+  Optional `Placeholders:` lists placeholders left on purpose, such as pending signatories; they pass
+  even on a final pass.
 - **`## Claims`** defines the claim set with unique, stable `CLAIM-NN` identifiers. An id means the
   same claim for the life of the document; renumbering is a defect, not a tidy-up.
 - **`## Counterarguments`** states the objections the document must meet, in the wording the

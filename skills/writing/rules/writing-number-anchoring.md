@@ -3,7 +3,7 @@ name: writing-number-anchoring
 applies-to: [writing-draft, writing-verify, writing-revise]
 ---
 
-**What a script already decides:** `checks/writing/econ/constraints/writing-anchored-numbers.py` (the econ register only; a comment letter or memo footnotes its figures instead) decides, per subsection, whether a Table or Figure anchor is present where empirical numbers are. Whether the anchor is the RIGHT one is this rule.
+**What a script already decides:** `checks/writing/econ/constraints/writing-anchored-numbers.py` (the econ register only; a comment letter or memo footnotes its figures instead) decides, per subsection and only in a document with a table or figure, whether an anchor is present where empirical numbers are: a Table or Figure reference, a footnote or a citation. Whether the anchor is the RIGHT one is this rule.
 
 ## Rule
 

@@ -181,6 +181,12 @@ def test_malformed_plan_fails_closed(tmp_path: Path, mutator, message: str) -> N
     assert message.lower() in " ".join(result.violations).lower()
 
 
+@pytest.mark.parametrize(("stage", "ok"), [("draft", True), ("Final", True), ("polished", False)])
+def test_writing_intent_stage_is_draft_or_final(tmp_path: Path, stage: str, ok: bool) -> None:
+    result = wsi.build_index(write_project(tmp_path, PLAN.replace("- **Domain**: legal", f"- **Domain**: legal\n- **Stage**: {stage}")))
+    assert ("Writing Intent `Stage:` must be draft or final." in result.violations) is not ok, result.violations
+
+
 def test_hash_mismatch_fails_before_grammar(tmp_path: Path) -> None:
     write_project(tmp_path)
     (tmp_path / ".planning" / "peaceful-article.md").write_text(PLAN + "\nchanged\n")

@@ -35,11 +35,10 @@ const TABLES: [string, string, string, RegExp][] = [
   ['constraints/wikipedia-promotional-language.py', 'drafts/a.md', 'The rich tapestry of this nestled town.\n', /nestled/],
   ['constraints/wikipedia-puffery-and-exaggeration.py', 'drafts/a.md', 'The case stands as a testament to the law.\n', /stands as a testament/],
   ['constraints/wikipedia-structural-patterns.py', 'drafts/a.md', 'In conclusion, the court ruled.\n', /In summary\/conclusion/],
-  ['constraints/wikipedia-template-artifacts.py', 'drafts/a.md', 'Fill in [Insert name here] and TODO.\n', /placeholder/],
   ['econ/constraints/mccloskey-economical-writing.py', 'drafts/a.md', 'The transition process was lengthy.\n', /'X process'/],
   ['legal/constraints/volokh-distilled.py', 'drafts/a.md', 'The court acted on the grounds that it could.\n', /on the grounds that/],
   ['constraints/writing-no-bold-lead.py', 'drafts/a.md', '**Bold lead.** Body text follows here.\n', /bold-lead pattern/],
-  ['econ/constraints/writing-anchored-numbers.py', 'drafts/a.md', '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.\n', /un-anchored subsection/],
+  ['econ/constraints/writing-anchored-numbers.py', 'drafts/a.md', '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.\n\n## B. Data\n\n| Year | Rate |\n|---|---|\n| 2020 | 1.2 |\n', /un-anchored subsection/],
 ]
 for (const [rel, file, bad, why] of TABLES) {
   test(`${rel}: a violating draft fails at its line, a clean draft passes`, () => {
@@ -87,6 +86,80 @@ test('writing-anchored-numbers: the same number with a Table reference in its su
   const p = project({ 'drafts/a.md': '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period (Table 1).\n' })
   const r = constraint('econ/constraints/writing-anchored-numbers.py', p, 'drafts/a.md')
   expect(r.status, r.stdout + r.stderr).toBe(0)
+})
+
+// The rule applies only to a document that has exhibits; a footnote or a citation anchors a number as well as a Table
+// reference does. Incident: a comment letter whose figures were footnoted to sources and which had no exhibits drew 14
+// findings in one day.
+const EXHIBIT = '\n\n## B. Data\n\n| Year | Rate |\n|---|---|\n| 2020 | 1.2 |\n'
+test('writing-anchored-numbers: a document with no table or figure is out of scope, even with an unsourced number', () => {
+  const p = project({ 'drafts/a.md': '# Letter\n\n## 1. Costs\n\nCompliance costs reach $618.3 million and 58% of revenue.\n' })
+  const r = constraint('econ/constraints/writing-anchored-numbers.py', p, 'drafts/a.md')
+  expect(r.status, r.stdout + r.stderr).toBe(0)
+  expect(r.stdout).toMatch(/^writing-anchored-numbers: 0 .*nothing in scope \(no file with a table or figure/m)
+})
+for (const [kind, ex] of [['markdown table', EXHIBIT], ['image', '\n\n![Rates by year](fig1.png)\n'], ['crossref figure', '\n\n## B. Figures\n\nSee the plot.{#fig:rates}\n']] as const) {
+  test(`writing-anchored-numbers: a document with a ${kind} is in scope; a footnote or citation anchors, a bare number fails`, () => {
+    const p = project({
+      'drafts/bare.md': `# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.${ex}`,
+      'drafts/fn.md': `# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.[^1]${ex}\n[^1]: Agency data at 4.\n`,
+      'drafts/cite.md': `# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period [@smith2020, p. 4].${ex}`,
+    })
+    const bare = constraint('econ/constraints/writing-anchored-numbers.py', p, 'drafts/bare.md')
+    expect(bare.status, bare.stdout + bare.stderr).toBe(1)
+    expect(bare.stdout).toMatch(/^drafts\/bare\.md:3: writing-anchored-numbers un-anchored subsection 'A\. Setup'/m)
+    for (const f of ['drafts/fn.md', 'drafts/cite.md']) {
+      const r = constraint('econ/constraints/writing-anchored-numbers.py', p, f)
+      expect(r.status, `${f}\n${r.stdout}${r.stderr}`).toBe(0)
+      expect(r.stdout).toMatch(/^writing-anchored-numbers: 1 /m)
+    }
+  })
+}
+
+// Placeholders: advisory during a drafting round, a failure only on a final pass, and never for a placeholder the plan
+// (or the farm row) declares. Incident: a draft letter's deliberate `[Name]` signature lines drew 14 hard findings.
+const TPL = 'constraints/wikipedia-template-artifacts.py'
+const SIGNED = 'We urge the Department to withdraw the proposal.\n\nRespectfully submitted,\n\n[Name]\n[Title]\n'
+const planWith = (extra: string) => `# Plan\n\n## Writing Intent\n\n- **Thesis:** t\n- **Domain:** general\n${extra}\n## Claims\n\n- **CLAIM-01**: c\n`
+const tpl = (p: string, file: string, opts: { plan?: string, env?: Record<string, string> } = {}) => {
+  const r = spawnSync('python3', [join(CON, TPL), '--project-dir', p, ...(opts.plan ? ['--plan', join(p, opts.plan)] : []), '--files', join(p, file)],
+    { encoding: 'utf8', timeout: 100_000, env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('WRITING_'))), ...(opts.env ?? {}) } })
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
+}
+test('wikipedia-template-artifacts: in a drafting round a placeholder is a warning, never a finding', () => {
+  const p = project({ 'drafts/a.md': SIGNED + 'Fill in [Insert name here] and TODO.\n', 'plan.md': planWith('- **Stage:** draft\n') })
+  for (const plan of [undefined, 'plan.md']) {
+    const r = tpl(p, 'drafts/a.md', { plan })
+    expect(r.status, r.stdout + r.stderr).toBe(0)
+    expect(r.stdout).not.toMatch(/^drafts\/a\.md:\d+:/m)
+    expect(r.stdout).toMatch(/^warning: wikipedia-template-artifacts advisory \(drafting round\) at drafts\/a\.md line 5: placeholder: '\[Name\]'/m)
+    expect(r.stdout).toMatch(/line 7: placeholder: in-text TODO\/FIXME marker/)
+  }
+})
+test('wikipedia-template-artifacts: on a final pass (plan Stage: final, or WRITING_FINAL=1) a placeholder fails at its line', () => {
+  const p = project({ 'drafts/a.md': SIGNED, 'drafts/ok.md': GOOD, 'plan.md': planWith('- **Stage:** final\n') })
+  for (const opts of [{ plan: 'plan.md' }, { env: { WRITING_FINAL: '1' } }]) {
+    const r = tpl(p, 'drafts/a.md', opts)
+    expect(r.status, r.stdout + r.stderr).toBe(1)
+    expect(r.stdout).toMatch(/^drafts\/a\.md:5: wikipedia-template-artifacts placeholder: '\[Name\]'/m)
+    expect(r.stdout).toMatch(/^drafts\/a\.md:6: wikipedia-template-artifacts placeholder: '\[Name\]'/m)
+    const ok = tpl(p, 'drafts/ok.md', opts)
+    expect(ok.status, ok.stdout + ok.stderr).toBe(0)
+  }
+})
+test('wikipedia-template-artifacts: a final pass allows the placeholders the plan or the row declares, and only those', () => {
+  const p = project({ 'drafts/a.md': SIGNED + 'Dated [Date].\n', 'plan.md': planWith('- **Stage:** final\n- **Placeholders:** `[Name]`, [Title]\n') })
+  for (const opts of [{ plan: 'plan.md' }, { env: { WRITING_FINAL: '1', WRITING_PLACEHOLDERS: '["[Name]","[Title]"]' } }]) {
+    const r = tpl(p, 'drafts/a.md', opts)
+    expect(r.status, r.stdout + r.stderr).toBe(1)
+    expect(r.stdout).not.toMatch(/^drafts\/a\.md:[56]:/m)
+    expect(r.stdout).toMatch(/^drafts\/a\.md:7: wikipedia-template-artifacts placeholder: '\[Name\]'-style/m)
+  }
+})
+test('wikipedia-template-artifacts: an unreadable WRITING_PLACEHOLDERS or a bad plan Stage is could-not-run, not a pass', () => {
+  const p = project({ 'drafts/a.md': SIGNED, 'plan.md': planWith('- **Stage:** polished\n') })
+  expect(tpl(p, 'drafts/a.md', { plan: 'plan.md' }).status).toBe(2)
+  expect(tpl(p, 'drafts/a.md', { env: { WRITING_FINAL: '1', WRITING_PLACEHOLDERS: '[Name]' } }).status).toBe(2)
 })
 
 test('writing-shortjournal: an @article with no or blank shortjournal fails, one with it passes, an SSRN one is exempt', () => {
@@ -194,7 +267,7 @@ for (const wf of ['writing', 'writing/general', 'writing/legal']) {
 
 test('writing/econ: runs writing-anchored-numbers and flags an un-anchored number', () => {
   expect(wc(['writing/econ', '--list']).stdout).toContain('writing-anchored-numbers')
-  const p = project({ 'drafts/a.md': '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.\n' })
+  const p = project({ 'drafts/a.md': '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.\n' + EXHIBIT })
   const r = wc(['writing/econ', '--project-dir', p, '--files', join(p, 'drafts/a.md'), '--constraints-only'])
   expect(r.status, r.stdout + r.stderr).toBe(1)
   expect(r.stdout).toMatch(/un-anchored subsection/)

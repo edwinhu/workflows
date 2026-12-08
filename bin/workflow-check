@@ -2,7 +2,7 @@
 """The one runner for a workflow's checks: every constraint and every Jev rule under checks/<workflow>/.
 
     workflow-check <wf> --project-dir P [--plan X] [--files F ...|--changed] [--constraints-only|--rules-only] [--since TREE]
-    workflow-check <wf> --cwd DIR --stamp FILE --log FILE [--expect P ...] [--plan X] [...]   # a farmed row
+    workflow-check <wf> --cwd DIR --stamp FILE --log FILE [--expect P ...] [--deliverable P ...] [--plan X] [...]   # a farmed row
     workflow-check <wf> --plan-only --plan X [--project-dir P]                                # plan-reading constraints
     workflow-check <wf> --list                                                                # what it reaches, JSON
 
@@ -16,7 +16,9 @@ constraint at one checks/-relative path in two roots runs once, from the first r
 SCOPE. --files names it; --changed is the git tree's changed and untracked files since the run's baseline
 (WORK_RUN_BASELINE or --since), every file when there is no git. With --project-dir alone it is --changed inside a
 run (a baseline is set) and the whole tree outside one; a farmed row is the union of the files under --cwd modified after
---stamp, the Write/Edit paths in its stream --log and its --expect paths, the last two only where they resolve under --cwd. In a git repo, a farmed row's outer-group
+--stamp, the Write/Edit paths in its stream --log and its --expect paths, the last two only where they resolve under --cwd.
+A writing row (chain root `writing`) is graded on its declared deliverables alone: the --deliverable paths, else the
+--expect paths, that exist under --cwd; one declaring neither falls back to the touched files. In a git repo, a farmed row's outer-group
 constraints and Jev rules are further scoped to the lines the row added since --since (or HEAD), with whole-file scope
 for new or ignored files. Every constraint runs on that scope
 and decides its own relevance (the contract: checks/ds/constraints/_contract.py). The rules are scored on it
@@ -310,6 +312,13 @@ def touched(cwd: Path, stamp: Path, log: Path, expects: list[str]) -> list[Path]
     named |= {Path(e) if os.path.isabs(e) else cwd / e for e in expects}
     found |= {p for p in named if p.resolve().is_relative_to(root)}  # a path outside the project is not the row's deliverable
     return kept(found)
+
+
+def deliverables(cwd: Path, declared: list[str]) -> list[Path]:
+    """The declared paths, resolved against `cwd`, that exist under it."""
+    root = cwd.resolve()
+    paths = {Path(d) if os.path.isabs(d) else cwd / d for d in declared}
+    return kept(p for p in paths if p.resolve().is_relative_to(root))
 
 
 def changed(project: Path, since: str | None = None) -> tuple[list[Path], bool]:
@@ -620,6 +629,7 @@ def main() -> int:
     ap.add_argument("--stamp")
     ap.add_argument("--log")
     ap.add_argument("--expect", action="append", default=[])
+    ap.add_argument("--deliverable", action="append", default=[])
     ap.add_argument("--constraints-only", action="store_true")
     ap.add_argument("--rules-only", action="store_true")
     ap.add_argument("--plan-only", action="store_true")
@@ -662,8 +672,15 @@ def main() -> int:
         print(f"workflow-check: no directory {project}", file=sys.stderr)
         return 2
     notes, by_git = [], False
-    if not a.project_dir:
+    if not a.project_dir and lay["chain"][0] == "writing" and (a.deliverable or a.expect):
+        # a writing row's notes, scratch reports and dummy files are not what it delivers: grade the declared files
+        declared = a.deliverable or a.expect
+        files = deliverables(project, declared)
+        notes.append(f"deliverables only: {len(declared)} declared")
+    elif not a.project_dir:
         files = touched(project, Path(a.stamp), Path(a.log), a.expect)
+        if lay["chain"][0] == "writing":
+            notes.append("no declared deliverable: every touched file")
     elif a.files is None and not a.changed and not baseline(a.since):  # out of a run: no delta exists to scope by
         files = kept(walk(project))
         notes.append("no run baseline: whole tree")
