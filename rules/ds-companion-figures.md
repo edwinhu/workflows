@@ -47,18 +47,20 @@ Venue: journal
 
 | Exhibit | Role | Result |
 |---|---|---|
-| Table 1 | sample | — |
+| Table 1 | summary | — |
 | Table 2 | univariate | R1 |
 | Table 3 | panel | R1 |
 | Table 4 | identification | R1 |
 | Table 5 | channel | R1 |
 | Table 6 | robustness | — |
 | Figure 1 | binscatter | R1 |
+| Appendix Table 1 | selection | — |
 ```
 
 - **Mode** — `paper` or `exploratory`. Under `exploratory` nothing below is checked.
 - **Venue** — `journal` (the default when the line is absent) or `law-review`. A law-review empirical paper is simpler in design: at most 5 tables and at most 5 figures, and no panel or identification table is required. Everything else below holds for both.
-- **Table roles, in this order:** `sample` (summary statistics showing how each selection step changes the sample's characteristics), `univariate` (the main result as summary statistics; univariate differences are fine), `panel` (pooled or panel regressions), `identification` (the main multivariate regression that identifies the effect: difference-in-differences or IV), `channel` (alternative specifications, cross-sections), `robustness`. Table 1 is always `sample`. A role may repeat or be skipped, but never come before an earlier one.
+- **Table roles, in this order:** `summary` (summary statistics of the paper's main covariates: mean, median, standard deviation, Q1, Q3, min, max and N), `univariate` (the main result as summary statistics; univariate differences are fine), `panel` (pooled or panel regressions), `identification` (the main multivariate regression that identifies the effect: difference-in-differences or IV), `channel` (alternative specifications, cross-sections), `robustness`. Table 1 is always `summary`. A role may repeat or be skipped, but never come before an earlier one.
+- **The sample-selection table** (each filter step and how it changes the sample) is `Appendix Table 1` with role `selection` when present, never a main table. Appendix tables are numbered from 1 with no gap, do not count toward the caps and take no part in the role order.
 - **At most 10 tables and at most 10 figures** for a journal (5 and 5 for a law review), usually fewer figures. Each kind is numbered from 1 with no gap.
 - **Result** — the main result a row establishes or shows (`R1`, `R2`, …; `—` for none). Every Result id on a table row is a main result, a journal paper needs an identification table that names one, and every main result needs at least one figure, even one that only restates the table simply.
 - **A figure's Role is its chart form:** `line`, `bar`, `binscatter`, `beeswarm`, `coefplot`, `event-study` or `other`.

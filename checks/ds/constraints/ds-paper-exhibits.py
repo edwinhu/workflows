@@ -3,9 +3,13 @@
 
 Reads the plan's `## Exhibits` section (rules/ds-companion-figures.md, "Paper exhibits"). No section, or
 `Mode: exploratory`, is out of scope and passes: exploratory work has no exhibit limits. Under
-`Mode: paper` it fails when Table 1 is not the sample table, tables leave role order, a main result (a Result
-id on any table row) has no figure, or the venue's caps are exceeded: `Venue: journal` (the default) allows
-10 tables and 10 figures and needs an identification table; `Venue: law-review` allows 5 and 5 and needs none.
+`Mode: paper` it fails when Table 1 is not the summary-statistics table (role `summary`: mean, median, SD,
+Q1, Q3, min, max and N of the main covariates), tables leave role order, a main result (a Result id on any
+main table row) has no figure, or the venue's caps are exceeded: `Venue: journal` (the default) allows 10
+tables and 10 figures and needs an identification table; `Venue: law-review` allows 5 and 5 and needs none.
+The sample-selection table (role `selection`), when present, is `Appendix Table 1` and never a main table.
+Appendix tables are numbered from 1, are not counted toward the caps, take no part in role order, and their
+Result ids are not main results.
 """
 
 from __future__ import annotations
@@ -19,7 +23,8 @@ CONSTRAINT = "ds-paper-exhibits"
 SEVERITY = "hard"
 INPUTS = "plan"
 
-TABLE_ROLES = ["sample", "univariate", "panel", "identification", "channel", "robustness"]
+TABLE_ROLES = ["summary", "univariate", "panel", "identification", "channel", "robustness"]
+APPENDIX_ROLES = ["selection", *TABLE_ROLES]
 FIGURE_FORMS = ["line", "bar", "binscatter", "beeswarm", "coefplot", "event-study", "other"]
 MODES = ["paper", "exploratory"]
 # venue -> (most tables, most figures, identification table required)
@@ -29,7 +34,7 @@ NONE_RESULT = {"", "—", "-", "–", "n/a", "none"}
 SECTION = re.compile(r"^##\s+Exhibits\s*$", re.IGNORECASE | re.MULTILINE)
 MODE = re.compile(r"^Mode:\s*(\S+)\s*$", re.IGNORECASE)
 VENUE = re.compile(r"^Venue:\s*(\S+)\s*$", re.IGNORECASE)
-EXHIBIT = re.compile(r"^(Table|Figure)\s+(\d+)$", re.IGNORECASE)
+EXHIBIT = re.compile(r"^(Appendix\s+Table|Table|Figure)\s+(\d+)$", re.IGNORECASE)
 
 
 def _cells(line: str) -> list[str]:
@@ -75,6 +80,7 @@ def check(context: dict) -> list[tuple[int, str]]:
     cols: dict[str, int] | None = None
     tables: list[tuple[int, int, str, list[str]]] = []   # (number, line, role, results)
     figures: list[tuple[int, int, str, list[str]]] = []
+    appendix: list[tuple[int, int, str, list[str]]] = []
     for off, line in enumerate(lines):
         at = head + 1 + off
         if not line.strip().startswith("|"):
@@ -92,12 +98,27 @@ def check(context: dict) -> list[tuple[int, str]]:
         results = [r.strip() for r in get("result").split(",") if r.strip().lower() not in NONE_RESULT]
         m = EXHIBIT.match(name)
         if not m:
-            out.append((at, f"exhibit `{name}` is not `Table N` or `Figure N`"))
+            out.append((at, f"exhibit `{name}` is not `Table N`, `Figure N` or `Appendix Table N`"))
             continue
-        kind, num = m.group(1).lower(), int(m.group(2))
-        if kind == "table":
-            if role not in TABLE_ROLES:
-                out.append((at, f"Table {num} has unknown role `{role}`; one of {', '.join(TABLE_ROLES)}"))
+        kind, num = " ".join(m.group(1).lower().split()), int(m.group(2))
+        if kind == "appendix table":
+            if role not in APPENDIX_ROLES:
+                out.append((at, f"Appendix Table {num} has unknown role `{role}`; "
+                                f"one of {', '.join(APPENDIX_ROLES)}"))
+                continue
+            if role == "selection" and num != 1:
+                out.append((at, f"Appendix Table {num} is the selection table: the sample-selection table must be "
+                                "Appendix Table 1"))
+            appendix.append((num, at, role, results))
+        elif kind == "table":
+            if role == "selection":
+                out.append((at, f"Table {num} is the sample-selection table, which belongs in Appendix Table 1, "
+                                "not among the main tables"))
+            elif role not in TABLE_ROLES:
+                retired = ("; `sample` is retired: Table 1 is `summary` and the sample-selection table is "
+                           "`selection` in Appendix Table 1") if role == "sample" else ""
+                out.append((at, f"Table {num} has unknown role `{role}`; "
+                                f"one of {', '.join(TABLE_ROLES)}{retired}"))
                 continue
             tables.append((num, at, role, results))
         else:
@@ -105,8 +126,9 @@ def check(context: dict) -> list[tuple[int, str]]:
                 out.append((at, f"Figure {num} has unknown chart form `{role}`; one of {', '.join(FIGURE_FORMS)}"))
             figures.append((num, at, role, results))
 
-    for label, rows, cap in (("tables", tables, max_tables), ("figures", figures, max_figures)):
-        if len(rows) > cap:
+    for label, rows, cap in (("tables", tables, max_tables), ("figures", figures, max_figures),
+                             ("appendix tables", appendix, None)):
+        if cap is not None and len(rows) > cap:
             out.append((rows[cap][1], f"a {venue} paper allows at most {cap} {label}; the manifest has "
                                       f"{len(rows)} (more than {cap} {label})"))
         nums = sorted(n for n, *_ in rows)
@@ -114,11 +136,12 @@ def check(context: dict) -> list[tuple[int, str]]:
             out.append((head, f"{label} must be numbered 1..{len(nums)} with no gap or repeat; got {nums}"))
 
     tables.sort()
-    if not tables or tables[0][0] != 1 or tables[0][2] != "sample":
+    if not tables or tables[0][0] != 1 or tables[0][2] != "summary":
         out.append((tables[0][1] if tables else head,
-                    "Table 1 must be the sample table (summary statistics showing how sample selection "
-                    "changes the characteristics)"))
-    for (pn, _, prole, _), (n, at, role, _) in zip(tables, tables[1:]):
+                    "Table 1 must be the summary-statistics table (mean, median, SD, Q1, Q3, min, max and N of "
+                    "the main covariates); the sample-selection table, when present, is Appendix Table 1"))
+    ordered = [t for t in tables if t[2] in TABLE_ROLES]   # a misplaced selection row is reported above
+    for (pn, _, prole, _), (n, at, role, _) in zip(ordered, ordered[1:]):
         if TABLE_ROLES.index(role) < TABLE_ROLES.index(prole):
             out.append((at, f"Table {n} ({role}) comes after Table {pn} ({prole}): tables follow the role order "
                             f"{' < '.join(TABLE_ROLES)}"))

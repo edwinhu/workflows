@@ -197,7 +197,7 @@ def test_external_skill_discovery_still_flags_skill_references(tmp_path, snippet
 # ds-paper-exhibits: the plan's `## Exhibits` manifest, decided only in paper mode.
 EXHIBITS_HEAD = "# Plan\n\n## Exhibits\n\nMode: {mode}\n\n| Exhibit | Role | Result |\n|---|---|---|\n"
 PAPER_TABLES = [
-    ("Table 1", "sample", "—"),
+    ("Table 1", "summary", "—"),
     ("Table 2", "univariate", "R1"),
     ("Table 3", "panel", "R1"),
     ("Table 4", "identification", "R1"),
@@ -205,6 +205,7 @@ PAPER_TABLES = [
     ("Table 6", "robustness", "—"),
 ]
 PAPER_FIGURES = [("Figure 1", "binscatter", "R1")]
+APPENDIX_SELECTION = [("Appendix Table 1", "selection", "—")]
 
 
 def _exhibits(rows, mode="paper", tail=""):
@@ -250,7 +251,7 @@ def _swap(rows, a, b):
     ([row for row in PAPER_TABLES if row[1] != "identification"] + PAPER_FIGURES, "identification"),
     (PAPER_TABLES + [("Table 7", "robustness", "R2")] + PAPER_FIGURES, "R2 has no figure"),
     (PAPER_TABLES, "R1 has no figure"),
-    ([("Table 1", "summary", "—")] + PAPER_TABLES[1:] + PAPER_FIGURES, "unknown role"),
+    ([("Table 1", "sample", "—")] + PAPER_TABLES[1:] + PAPER_FIGURES, "unknown role"),
     (PAPER_TABLES + [("Figure 1", "binscatter", "R9")], "R9"),
     (PAPER_TABLES + [("Figure 1", "pie", "R1")], "unknown chart form"),
     ([row for row in PAPER_TABLES if row[0] != "Table 3"] + PAPER_FIGURES, "numbered"),
@@ -263,7 +264,7 @@ def test_paper_exhibits_flags_a_bad_paper_manifest(tmp_path, rows, fragment):
 
 
 @pytest.mark.parametrize("text,fragment", [
-    ("# Plan\n\n## Exhibits\n\n| Exhibit | Role | Result |\n|---|---|---|\n| Table 1 | sample | — |\n", "Mode"),
+    ("# Plan\n\n## Exhibits\n\n| Exhibit | Role | Result |\n|---|---|---|\n| Table 1 | summary | — |\n", "Mode"),
     (_exhibits(PAPER_TABLES + PAPER_FIGURES, mode="final"), "Mode"),
 ], ids=["no-mode-line", "unknown-mode"])
 def test_paper_exhibits_refuses_an_undeclared_mode(tmp_path, text, fragment):
@@ -273,14 +274,14 @@ def test_paper_exhibits_refuses_an_undeclared_mode(tmp_path, text, fragment):
 
 
 # Venue: journal (the default when absent) keeps the 10/10 rule; law-review allows 5/5 and needs no
-# panel or identification table, but still a sample Table 1 and a figure per main result.
+# panel or identification table, but still a summary Table 1 and a figure per main result.
 def _venue_exhibits(rows, venue):
     head = EXHIBITS_HEAD.format(mode="paper").replace("Mode: paper\n", f"Mode: paper\nVenue: {venue}\n")
     return head + "".join(f"| {e} | {r} | {res} |\n" for e, r, res in rows)
 
 
 LAW_TABLES = [
-    ("Table 1", "sample", "—"),
+    ("Table 1", "summary", "—"),
     ("Table 2", "univariate", "R1"),
     ("Table 3", "channel", "R1"),
 ]
@@ -303,12 +304,12 @@ def test_paper_exhibits_passes_a_well_formed_venue_manifest(tmp_path, text):
     (LAW_TABLES + [(f"Figure {i}", "line", "R1") for i in range(1, 7)], "law-review", "more than 5 figures"),
     (LAW_TABLES + [("Table 4", "robustness", "R2")] + LAW_FIGURES, "law-review", "R2 has no figure"),
     ([("Table 1", "univariate", "R1"), ("Table 2", "channel", "R1")] + LAW_FIGURES,
-     "law-review", "Table 1 must be the sample table"),
+     "law-review", "Table 1 must be the summary-statistics table"),
     ([("Table 1", "univariate", "R1"), ("Table 2", "panel", "R1"), ("Table 3", "identification", "R1")]
-     + PAPER_FIGURES, "journal", "Table 1 must be the sample table"),
+     + PAPER_FIGURES, "journal", "Table 1 must be the summary-statistics table"),
     (LAW_TABLES + LAW_FIGURES, "workshop", "Venue"),
-], ids=["law-tables>5", "law-figures>5", "law-result-without-figure", "law-no-sample-first",
-        "journal-no-sample-first", "unknown-venue"])
+], ids=["law-tables>5", "law-figures>5", "law-result-without-figure", "law-no-summary-first",
+        "journal-no-summary-first", "unknown-venue"])
 def test_paper_exhibits_flags_a_bad_venue_manifest(tmp_path, rows, venue, fragment):
     r = _run_plan(tmp_path, _venue_exhibits(rows, venue))
     assert r.returncode == 1, f"expected a finding ({fragment}):\n{r.stdout}{r.stderr}"
@@ -318,3 +319,46 @@ def test_paper_exhibits_flags_a_bad_venue_manifest(tmp_path, rows, venue, fragme
 def test_paper_exhibits_law_review_needs_no_identification_but_journal_does(tmp_path):
     r = _run_plan(tmp_path, _venue_exhibits(LAW_TABLES + LAW_FIGURES, "journal"))
     assert r.returncode == 1 and "identification" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("text", [
+    _venue_exhibits(PAPER_TABLES + APPENDIX_SELECTION + PAPER_FIGURES, "journal"),
+    _exhibits(PAPER_TABLES + APPENDIX_SELECTION + PAPER_FIGURES),
+    _venue_exhibits(LAW_TABLES + APPENDIX_SELECTION + LAW_FIGURES, "law-review"),
+    _venue_exhibits(
+        LAW_TABLES + [("Table 4", "robustness", "—"), ("Table 5", "robustness", "—")]
+        + APPENDIX_SELECTION + LAW_FIGURES,
+        "law-review",
+    ),
+], ids=["journal-explicit", "default-venue", "law-review", "law-review-5-tables-plus-appendix"])
+def test_paper_exhibits_passes_with_a_selection_appendix(tmp_path, text):
+    r = _run_plan(tmp_path, text)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _examined(r) == 1, r.stdout
+
+
+def _selection_rows(venue, case):
+    tables, figures = (PAPER_TABLES, PAPER_FIGURES) if venue == "journal" else (LAW_TABLES, LAW_FIGURES)
+    if case == "selection-as-table-1":
+        return [("Table 1", "selection", "—")] + tables[1:] + figures
+    if case == "selection-as-main-table-2":
+        rest = [(f"Table {i}", role, res) for i, (_, role, res) in enumerate(tables[1:], start=3)]
+        return [tables[0], ("Table 2", "selection", "—")] + rest + figures
+    if case == "selection-as-appendix-2":
+        return tables + [("Appendix Table 1", "robustness", "—"), ("Appendix Table 2", "selection", "—")] + figures
+    if case == "appendix-gap":
+        return tables + [("Appendix Table 2", "selection", "—")] + figures
+    raise ValueError(case)
+
+
+@pytest.mark.parametrize("venue", ["journal", "law-review"])
+@pytest.mark.parametrize("case,fragment", [
+    ("selection-as-table-1", "Table 1 must be the summary-statistics table"),
+    ("selection-as-main-table-2", "belongs in Appendix Table 1"),
+    ("selection-as-appendix-2", "the sample-selection table must be Appendix Table 1"),
+    ("appendix-gap", "numbered"),
+], ids=["selection-as-table-1", "selection-as-main-table-2", "selection-as-appendix-2", "appendix-gap"])
+def test_paper_exhibits_places_the_selection_table_in_the_appendix(tmp_path, venue, case, fragment):
+    r = _run_plan(tmp_path, _venue_exhibits(_selection_rows(venue, case), venue))
+    assert r.returncode == 1, f"expected a finding ({fragment}):\n{r.stdout}{r.stderr}"
+    assert _examined(r) == 1 and "ds-paper-exhibits" in r.stdout and fragment in r.stdout, r.stdout

@@ -140,7 +140,7 @@ Eight domain requirements on the plan:
     the column is optional only when exactly one date column exists; an ambiguous window is a `FAIL`,
     not a pass.
 
-- **A `## Exhibits` section when CLARIFY answered `paper`** — `Mode: paper`, a `Venue:` line and the `Exhibit | Role | Result` manifest in `${CLAUDE_PLUGIN_ROOT}/rules/ds-companion-figures.md` (*Paper exhibits*). `checks/ds/constraints/ds-paper-exhibits.py` reads it at plan-lint and at the gate; an exploratory run writes no section, or `Mode: exploratory`, and nothing is checked.
+- **A `## Exhibits` section when CLARIFY answered `paper`** — `Mode: paper`, a `Venue:` line and the `Exhibit | Role | Result` manifest in `${CLAUDE_PLUGIN_ROOT}/rules/ds-companion-figures.md` (*Paper exhibits*). Table 1 is the summary-statistics table (`summary`); the sample-selection table, when present, is `Appendix Table 1` (`selection`). `checks/ds/constraints/ds-paper-exhibits.py` reads it at plan-lint and at the gate; an exploratory run writes no section, or `Mode: exploratory`, and nothing is checked.
 - **Parallel exhibit tasks.** When a plan produces several tables or figures, structure the waves as a
   master-data task first; then one task per table or figure group, each writing only its own files (its
   script and outputs, so `writablePaths` do not overlap) and listing the data task's output in `inputs`;
