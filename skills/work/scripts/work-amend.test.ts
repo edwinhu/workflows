@@ -5,12 +5,15 @@
  * The narrow AUTO set is the whole point. Three of the four defect classes the brief named —
  * an acceptance clause naming no command, a redCommand that cannot go red, a writablePath that
  * denied a write — are fixed by AUTHORING a criterion or WIDENING a permission, and both are scope
- * decisions. An amender that invented those would launder a broken brief past the gate. So exactly
- * two plan-lint rules are auto-amendable, and everything else escalates:
+ * decisions. An amender that invented those would launder a broken brief past the gate. So only
+ * three plan-lint rules are auto-amendable, and everything else escalates:
  *
  *   work-accretion            collapse the work cell to its LATEST round marker (by REPLACEMENT,
  *                             which is what the doctrine already mandates for a round amendment)
  *   redcommand-relative-path  rewrite the relative gate path against projectDir
+ *   data-outputs-undeclared   when carrying autoDeclare (writable output, passes once declared, no
+ *                             task-owned gap), update Data Outputs cells, add a note under the
+ *                             table, and append to block.amendments so the spec hash moves
  *
  * Exit codes: 0 an AUTO set exists (and was applied under --apply), 7 something escalates,
  * 1 there are no blocking findings at all.
@@ -230,5 +233,236 @@ describe('argument handling', () => {
       } catch (e: any) { code = e.status ?? -1 }
       expect(code).toBe(2)
     }
+  })
+})
+
+describe('the third AUTO rule — data-outputs-undeclared (R23)', () => {
+  const DISPATCH = `${import.meta.dir}/work-dispatch.sh`
+
+  function specHash(plan: string): string {
+    return execFileSync('bash', [DISPATCH, '--spec-hash', plan], { encoding: 'utf8', timeout: 60_000 }).trim()
+  }
+
+  function dataOutputsFixture(opts: {
+    tasks?: Record<string, unknown>[]
+    rows?: string
+  } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'work-amend-r23-'))
+    scratch.push(dir)
+    mkdirSync(join(dir, 'data'), { recursive: true })
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    writeFileSync(
+      join(dir, 'data/table.csv'),
+      'statistic,group,event_date,value,numerator,denominator\n' +
+        'share,a,2022-01-01,0.1,1,10\nshare,b,2022-01-02,0.2,4,20\n' +
+        ['median', 'se', 'diff', 'n']
+          .flatMap((s, i) => [`${s},a,2022-01-0${i + 3},1.0,,`, `${s},b,2022-01-0${i + 3},2.0,,`])
+          .join('\n') + '\n',
+    )
+    const plan = join(dir, 'plan.md')
+    const argsPath = join(dir, 'args.json')
+    const tasks = opts.tasks ?? [{
+      id: 'T1',
+      name: 'table',
+      work: 'Build data/table.csv.',
+      writablePaths: ['data/'],
+      refs: [],
+      redCommand: 'bash /abs/scripts/check.sh',
+      acceptance: '`bash /abs/scripts/check.sh` exits 0',
+    }]
+    const args: Record<string, unknown> = {
+      projectDir: dir,
+      goal: 'produce summary table',
+      planPath: plan,
+      mechanicalChecks: [],
+      reviewLenses: [{ key: 'k', agentType: 'Explore', refs: [], prompt: 'raise MAJOR when the work is wrong' }],
+      tasks,
+    }
+    const rows = opts.rows ??
+      '| data/table.csv | one row per statistic x group | statistic, group | event_date: 2020-01-01..2025-12-31 |\n'
+    writeFileSync(
+      plan,
+      '# Plan\n\n## Data Outputs\n\n' +
+        '| Path | Grain | Key Columns | Required Window |\n' +
+        '|---|---|---|---|\n' +
+        rows +
+        '\n## Run sizing\n\nnothing parked\n\n' +
+        `<!-- work:dispatch\n${JSON.stringify({ runId: 'r23-run', args }, null, 2)}\n-->\n`,
+    )
+    writeFileSync(argsPath, JSON.stringify(args, null, 2))
+    return { dir, plan, argsPath }
+  }
+
+  test('R23 findings with autoDeclare classify AUTO, --apply rewrites table/note/block, moves spec hash, and clears on re-run', () => {
+    const f = dataOutputsFixture()
+    const hashBefore = specHash(f.plan)
+
+    // Classify only: exit 0, plan untouched
+    const beforePlan = readFileSync(f.plan, 'utf8')
+    const cls = amend(f)
+    expect(cls.code).toBe(0)
+    expect(cls.out).toContain('data-outputs-undeclared')
+    expect(cls.out).toMatch(/AUTO/)
+    expect(readFileSync(f.plan, 'utf8')).toBe(beforePlan)
+
+    // Apply: exit 0, prints AUTO-DECLARED before diff, rewrites table + note + block.amendments
+    const app = amend(f, '--apply')
+    expect(app.code).toBe(0)
+    const autoLine = 'AUTO-DECLARED data/table.csv: Key Columns "statistic, group" -> "pk: statistic, group; sparse: numerator, denominator"; Required Window "event_date: 2020-01-01..2025-12-31" -> "n/a"'
+    expect(app.out).toContain(autoLine)
+    expect(app.out.indexOf(autoLine)).toBeLessThan(app.out.indexOf('--- '))
+
+    const afterPlan = readFileSync(f.plan, 'utf8')
+    expect(afterPlan).toContain(
+      '| data/table.csv | one row per statistic x group | pk: statistic, group; sparse: numerator, denominator | n/a |',
+    )
+    expect(afterPlan).toMatch(
+      /\| data\/table\.csv \|[^\n]*\|\n\nAmended by work-amend \(\d{4}-\d{2}-\d{2}\): auto-declared Key Columns\/Required Window for data\/table\.csv; the computed declaration cures every ds-dq check it raised\. Recorded in the dispatch block's amendments\.\n/,
+    )
+
+    // Block carries top-level amendments entry
+    const m = /<!--\s*work:dispatch\s*([\s\S]*?)-->/.exec(afterPlan)
+    expect(m).not.toBeNull()
+    const block = JSON.parse(m![1])
+    expect(Array.isArray(block.amendments)).toBe(true)
+    expect(block.amendments.length).toBe(1)
+    expect(block.amendments[0].rule).toBe('data-outputs-undeclared')
+    expect(block.amendments[0].date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(block.amendments[0].declared).toEqual([{
+      path: 'data/table.csv',
+      keyColumns: 'pk: statistic, group; sparse: numerator, denominator',
+      requiredWindow: 'n/a',
+      was: {
+        keyColumns: 'statistic, group',
+        requiredWindow: 'event_date: 2020-01-01..2025-12-31',
+      },
+    }])
+
+    // Spec hash moved so redispatch archives the amended snapshot
+    const hashAfter = specHash(f.plan)
+    expect(hashAfter).not.toBe(hashBefore)
+
+    // Re-run of work-amend on the amended plan reports no blocking finding
+    const rerun = amend(f)
+    expect(rerun.code).toBe(1)
+    expect(rerun.out).toContain('nothing to amend')
+  }, 360_000)
+
+  test('an undeclared output outside writablePaths escalates (exit 7) and --apply leaves the plan byte-identical', () => {
+    const f = dataOutputsFixture({
+      tasks: [{
+        id: 'T1',
+        name: 'code',
+        work: 'Edit src/app.py.',
+        writablePaths: ['src/'],
+        refs: [],
+        redCommand: 'bash /abs/scripts/check.sh',
+        acceptance: '`bash /abs/scripts/check.sh` exits 0',
+      }],
+    })
+    const before = readFileSync(f.plan, 'utf8')
+    const cls = amend(f)
+    expect(cls.code).toBe(7)
+    expect(cls.out).toMatch(/ESCALATE/)
+    expect(cls.out).toContain('data-outputs-undeclared')
+
+    const app = amend(f, '--apply')
+    expect(app.code).toBe(7)
+    expect(readFileSync(f.plan, 'utf8')).toBe(before)
+  }, 180_000)
+
+  test('R23 autoDeclare findings alongside an escalating blocking finding exit 7 and amend nothing', () => {
+    const f = dataOutputsFixture({
+      tasks: [{
+        id: 'T1',
+        name: 'table',
+        work: 'Build data/table.csv.',
+        writablePaths: ['data/'],
+        refs: [],
+        // Missing redCommand & redDisposition -> redcommand-missing (major, escalating)
+        acceptance: 'table is built',
+      }],
+    })
+    const before = readFileSync(f.plan, 'utf8')
+    const cls = amend(f)
+    expect(cls.code).toBe(7)
+    expect(cls.out).toMatch(/ESCALATE/)
+    expect(cls.out).toContain('redcommand-missing')
+
+    const app = amend(f, '--apply')
+    expect(app.code).toBe(7)
+    expect(readFileSync(f.plan, 'utf8')).toBe(before)
+  }, 180_000)
+
+  test('R23 autoDeclare and work-accretion apply together in one --apply pass', () => {
+    const f = dataOutputsFixture({
+      tasks: [{
+        id: 'T1',
+        name: 'table',
+        work: 'ROUND 1 build data/table.csv. ROUND 2 rebuild data/table.csv cleanly.',
+        writablePaths: ['data/'],
+        refs: [],
+        redCommand: 'bash /abs/scripts/check.sh',
+        acceptance: '`bash /abs/scripts/check.sh` exits 0',
+      }],
+    })
+    const r = amend(f, '--apply')
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('AUTO-DECLARED data/table.csv:')
+    const work: string = taskInPlan(f.plan).work
+    expect((work.match(ROUND_MARKER) ?? []).length).toBe(1)
+    expect(work).toContain('rebuild data/table.csv cleanly')
+    expect(readFileSync(f.plan, 'utf8')).toContain(
+      '| data/table.csv | one row per statistic x group | pk: statistic, group; sparse: numerator, denominator | n/a |',
+    )
+  }, 180_000)
+
+  test('R23 --apply exits 2 and leaves the plan byte-identical when the table row or header column is missing', () => {
+    const f = dataOutputsFixture()
+    // Stub plan-lint emitting an autoDeclare for a path absent from the Data Outputs table
+    const stub = join(f.dir, 'stub-lint.ts')
+    writeFileSync(
+      stub,
+      `console.log(JSON.stringify({ findings: [{ rule: 'data-outputs-undeclared', severity: 'major', where: 'data output data/missing.csv', message: 'm', autoDeclare: { path: 'data/missing.csv', keyColumns: 'pk: id', requiredWindow: 'n/a' } }] }))\n`,
+    )
+    const before = readFileSync(f.plan, 'utf8')
+    let code = 0
+    let out = ''
+    try {
+      out = execFileSync('bash', [SCRIPT, '--plan', f.plan, '--args', f.argsPath, '--apply'], {
+        encoding: 'utf8',
+        timeout: 30_000,
+        env: { ...process.env, WORK_PLAN_LINT: stub },
+      })
+    } catch (e: any) {
+      code = e.status ?? -1
+      out = (e.stdout ?? '') + (e.stderr ?? '')
+    }
+    expect(code).toBe(2)
+    expect(out).toMatch(/work-amend:/)
+    expect(readFileSync(f.plan, 'utf8')).toBe(before)
+
+    // Missing required header column (Required Window omitted)
+    const badHeaderPlan = join(f.dir, 'bad-header.md')
+    const raw = readFileSync(f.plan, 'utf8').replace(
+      '| Path | Grain | Key Columns | Required Window |\n|---|---|---|---|\n| data/table.csv | one row per statistic x group | statistic, group | event_date: 2020-01-01..2025-12-31 |',
+      '| Path | Grain | Key Columns |\n|---|---|---|\n| data/missing.csv | one row | id |',
+    )
+    writeFileSync(badHeaderPlan, raw)
+    code = 0
+    out = ''
+    try {
+      out = execFileSync('bash', [SCRIPT, '--plan', badHeaderPlan, '--args', f.argsPath, '--apply'], {
+        encoding: 'utf8',
+        timeout: 30_000,
+        env: { ...process.env, WORK_PLAN_LINT: stub },
+      })
+    } catch (e: any) {
+      code = e.status ?? -1
+      out = (e.stdout ?? '') + (e.stderr ?? '')
+    }
+    expect(code).toBe(2)
+    expect(out).toMatch(/work-amend:/)
+    expect(readFileSync(badHeaderPlan, 'utf8')).toBe(raw)
   })
 })

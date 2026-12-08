@@ -108,3 +108,85 @@ test('a plan with no Data Outputs section is untouched', async () => {
   const p = { ...plan(''), planText: '# p\n\n## Tasks\n' }
   expect(await dq(p)).toEqual([])
 })
+
+const makeTask = (overrides: Partial<Plan['tasks'][number]> = {}): Plan['tasks'][number] => ({
+  id: 'T1',
+  name: 'build-table',
+  work: 'Build data/table.csv from raw inputs.',
+  writablePaths: ['data/table.csv'],
+  acceptance: '`bash check.sh` exits 0',
+  redCommand: null,
+  redDisposition: null,
+  dependsOn: [],
+  refs: [],
+  ...overrides,
+})
+
+test('autoDeclare is set when output is in task writablePaths, passes once declared, and has no task-owned gap', async () => {
+  const f = await dq(plan('| data/table.csv | one row per statistic x group | statistic, group | n/a |\n', [makeTask()]))
+  expect(f.length).toBe(2)
+  expect(f.every(x => x.severity === 'major')).toBe(true)
+  expect(f.every(x => x.autoDeclare !== undefined)).toBe(true)
+  expect(f[0].autoDeclare).toEqual({
+    path: 'data/table.csv',
+    keyColumns: 'pk: statistic, group; sparse: numerator, denominator',
+    requiredWindow: 'n/a',
+  })
+  expect(f[1].autoDeclare).toEqual(f[0].autoDeclare)
+})
+
+test('autoDeclare resolves relative Data Outputs paths against absolute projectDir writablePaths', async () => {
+  const absTask = makeTask({ writablePaths: [join(root, 'data') + '/'] })
+  const f = await dq(plan('| data/table.csv | one row per statistic x group | statistic, group | n/a |\n', [absTask]))
+  expect(f.length).toBe(2)
+  expect(f[0].autoDeclare).toEqual({
+    path: 'data/table.csv',
+    keyColumns: 'pk: statistic, group; sparse: numerator, denominator',
+    requiredWindow: 'n/a',
+  })
+})
+
+test('autoDeclare is absent when the output is outside every task writablePaths', async () => {
+  const otherTask = makeTask({ writablePaths: ['src/'] })
+  const f = await dq(plan('| data/table.csv | one row per statistic x group | statistic, group | n/a |\n', [otherTask]))
+  expect(f.length).toBe(2)
+  expect(f.every(x => x.severity === 'major')).toBe(true)
+  expect(f.every(x => x.autoDeclare === undefined)).toBe(true)
+})
+
+test('autoDeclare is absent when any gap on the output is task-owned (minor)', async () => {
+  // All gaps owned
+  const fullOwner = makeTask({
+    work: 'Rebuild data/table.csv; fixes DQ2 on numerator and denominator by computing them for every row.',
+  })
+  const fAll = await dq(plan('| data/table.csv | one row per statistic x group | statistic, group | n/a |\n', [fullOwner]))
+  expect(fAll.length).toBe(2)
+  expect(fAll.every(x => x.severity === 'minor')).toBe(true)
+  expect(fAll.every(x => x.autoDeclare === undefined)).toBe(true)
+
+  // Partial ownership: one gap minor, one major on the same output -> neither gets autoDeclare
+  // because the computed cell would declare away the gap the task claims to fix as data.
+  const partialOwner = makeTask({
+    work: 'Rebuild data/table.csv; fixes DQ2 on numerator by computing it for every row.',
+  })
+  const fPart = await dq(plan('| data/table.csv | one row per statistic x group | statistic, group | n/a |\n', [partialOwner]))
+  expect(fPart.length).toBe(2)
+  expect(fPart.some(x => x.severity === 'minor')).toBe(true)
+  expect(fPart.some(x => x.severity === 'major')).toBe(true)
+  expect(fPart.every(x => x.autoDeclare === undefined)).toBe(true)
+})
+
+test('autoDeclare is absent when passes_once_declared is false', async () => {
+  // Duplicate PK fails DQ3a even after sparse columns are declared -> passes_once_declared is false.
+  writeFileSync(
+    join(root, 'data/broken.csv'),
+    'id,val,sparse_col\n' +
+      '1,10,x\n1,20,\n2,30,\n3,40,\n4,50,\n',
+  )
+  const t = makeTask({ writablePaths: ['data/broken.csv'] })
+  const f = await dq(plan('| data/broken.csv | one row per id | id | n/a |\n', [t]))
+  expect(f.length).toBe(1)
+  expect(f[0].rule).toBe('data-outputs-undeclared')
+  expect(f[0].severity).toBe('major')
+  expect(f[0].autoDeclare).toBeUndefined()
+})

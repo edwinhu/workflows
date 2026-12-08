@@ -102,6 +102,7 @@ type Finding = {
   where: string
   message: string
   evidence?: string
+  autoDeclare?: { path: string; keyColumns: string; requiredWindow: string }
 }
 
 // ---------------------------------------------------------------- parsing
@@ -606,7 +607,8 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
     where: string,
     message: string,
     evidence?: string,
-  ) => f.push({ rule, severity, where, message, evidence })
+    autoDeclare?: Finding['autoDeclare'],
+  ) => f.push({ rule, severity, where, message, evidence, ...(autoDeclare ? { autoDeclare } : {}) })
 
   const byId = new Map(p.tasks.map(t => [t.id, t]))
   const mechCmds = new Set(p.mechanicalChecks.map(m => m.cmd.replace(/\s+/g, ' ').trim()))
@@ -1040,12 +1042,25 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
     })
 
   // R23 — ds-dq FAILs that only a `## Data Outputs` declaration can cure, on artifacts already on
-  // disk. nevada stage1 round 2 (2026-10-07) spent a 1-2.7 h round on exactly these and passed on
-  // the same files once declared. A task whose work cites the check id and the column claims the
-  // fix is data, not declaration: reported, not blocking.
+  // disk. A task whose work cites the check id and the column claims the fix is data, not
+  // declaration: reported, not blocking. An output inside some task's writablePaths that passes
+  // every computed check once declared and has no task-owned gap carries `autoDeclare`.
   if (p.planText && /^##\s+Data Outputs\s*$/m.test(p.planText)) {
+    const pathMod = require('node:path')
+    const dqRoot = pathMod.resolve(dataOutputRoot(p))
+    const absOut = (raw: string) => {
+      const clean = raw.trim().replace(/^`|`$/g, '')
+      return pathMod.isAbsolute(clean) ? pathMod.resolve(clean) : pathMod.resolve(dqRoot, clean)
+    }
+    const normGlob = (g: string) => {
+      const trimmed = g.trim().replace(/^`|`$/g, '').replace(/\*+$/, '').replace(/\/+$/, '')
+      if (!trimmed) return g.trim().startsWith('/') ? '/' : ''
+      return pathMod.isAbsolute(trimmed) ? pathMod.resolve(trimmed) : pathMod.resolve(dqRoot, trimmed)
+    }
+    const inWritable = (path: string, globs: string[]) =>
+      coveredBy(absOut(path), globs.map(normGlob).filter(Boolean))
     const owned = (path: string, check: string, col: string) =>
-      p.tasks.some(t => coveredBy(path, t.writablePaths) && new RegExp(`\\b${check}\\b`).test(t.work) &&
+      p.tasks.some(t => inWritable(path, t.writablePaths) && new RegExp(`\\b${check}\\b`).test(t.work) &&
         new RegExp(`\\b${col.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(t.work))
     const r = await dataOutputGaps(p)
     if ('error' in r)
@@ -1053,7 +1068,13 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
         r.unchecked ? `nothing checked the declared artifacts: ${r.error}`
           : `ds-dq cannot read this table, so the ds gate will exit 2 at the end of the round: ${r.error}`)
     else
-      for (const o of r.outputs)
+      for (const o of r.outputs) {
+        const anyOwned = o.gaps.some(g => owned(o.path, g.check, g.column))
+        const inTaskWritable = p.tasks.some(t => inWritable(o.path, t.writablePaths))
+        const autoDeclare =
+          inTaskWritable && o.passes_once_declared === true && !anyOwned
+            ? { path: o.path, keyColumns: o.key_columns, requiredWindow: o.required_window }
+            : undefined
         for (const g of o.gaps)
           add(
             'data-outputs-undeclared',
@@ -1063,7 +1084,9 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
               (o.passes_once_declared ? '; declared, it passes every computed check' : '') +
               `. If it is by design, declare it; if it is a defect a task fixes this round, cite ${g.check} and \`${g.column}\` in that task's work`,
             `Key Columns: ${o.key_columns} | Required Window: ${o.required_window}`,
+            autoDeclare,
           )
+      }
   }
 
   // R24 — the plan's `workflow:` (frontmatter; none is `work`, which has no checks) decides which
@@ -1356,14 +1379,18 @@ type DataOutputGaps =
       }[]
     }
 
+const dataOutputRoot = (p: Plan): string => {
+  const dsCmd = p.mechanicalChecks.find(m => /--project-dir\s/.test(m.cmd))?.cmd
+  return p.projectDir ?? dsCmd?.match(/--project-dir\s+(\S+)/)?.[1] ?? process.cwd()
+}
+
 /**
  * `ds-dq.py --declarations` over the plan text — the ds runner itself, so the Key Columns grammar
  * has one parser. Out of process for the same reason as hold-lint, and fails closed the same way.
  */
 const dataOutputGaps = async (p: Plan): Promise<DataOutputGaps> => {
   const dq = require('node:path').join(PLUGIN_ROOT, 'checks', 'ds', 'constraints', 'ds-dq.py')
-  const dsCmd = p.mechanicalChecks.find(m => /--project-dir\s/.test(m.cmd))?.cmd
-  const root = p.projectDir ?? dsCmd?.match(/--project-dir\s+(\S+)/)?.[1] ?? process.cwd()
+  const root = dataOutputRoot(p)
   const r = await spawn(['uv', 'run', '--quiet', '--no-project', '--with', 'polars', 'python3', dq, '--declarations', '--plan', '-', '--project-dir', root],
     { input: p.planText, timeoutMs: 120_000 })
   try {

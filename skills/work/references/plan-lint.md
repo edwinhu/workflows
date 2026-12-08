@@ -47,7 +47,12 @@ work was never started".
 reports each DQ1/DQ2/DQ5/COV FAIL a declaration alone would cure, with the Key Columns cell to paste. It
 sits here because plan-lint is the gate both dispatch and redispatch run, and a round-2 dispatch over
 round-1 artifacts is where it pays. A task whose `work` cites the check id and the column claims the fix
-is data, not declaration, and the finding drops to `minor`. Unparseable table: `data-outputs-unparseable`.
+is data, not declaration, and the finding drops to `minor`. When an output sits inside a task's
+`writablePaths`, passes every computed check once declared, and has no task-owned gap, the finding
+carries `autoDeclare` and `work-amend.sh` auto-declares its table cells (otherwise a `major` finding
+still escalates). The amendment appends to the dispatch block's top-level `amendments` key so the spec
+hash moves and redispatch archives an amended snapshot for the gates while keeping the approved snapshot.
+Unparseable table: `data-outputs-unparseable`.
 
 `plan-only-check-fails` (R29, `major`) also reads the tree. A constraint that declares
 `INPUTS = "plan"` reads nothing but the plan, and no task may edit the plan, so once it fails it fails

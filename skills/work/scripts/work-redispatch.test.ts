@@ -2649,6 +2649,80 @@ describe('round baseline stamping and frozen plan refs on redispatch', () => {
     expect(r2.out).toContain('plan edited since it was frozen')
     expect(r2.out).toContain('NOT in effect')
   }, 240_000)
+
+  test('[round-baseline] amending block.amendments + Data Outputs archives a new snapshot, preserves the old one, and re-points mechanical --plan', () => {
+    const f = selFixture()
+    const live = `bun test --plan ${f.plan}`
+    for (const p of [f.plan, f.args]) {
+      writeFileSync(p, readFileSync(p, 'utf8').replace('"cmd": "bun test"', `"cmd": ${JSON.stringify(live)}`))
+    }
+    const oldRow = '| data/table.csv | one row per statistic x group | statistic, group | event_date: 2020-01-01..2025-12-31 |'
+    const newRow = '| data/table.csv | one row per statistic x group | pk: statistic, group; sparse: numerator, denominator | n/a |'
+    writeFileSync(
+      f.plan,
+      readFileSync(f.plan, 'utf8').replace(
+        '# Plan\n',
+        '# Plan\n\n## Data Outputs\n\n| Path | Grain | Key Columns | Required Window |\n|---|---|---|---|\n' + oldRow + '\n',
+      ),
+    )
+
+    selResult(f.dir, ['T1'])
+    const r1 = redispatch(f.plan, f.args)
+    expect(r1.code, r1.out).toBe(0)
+    const a1 = readArgs(f.args)
+    const h1 = a1.specHash.slice(0, 12)
+    const snap1 = join(f.dir, `plan-${h1}.md`)
+    expect(a1.mechanicalChecks[0].cmd).toBe(`bun test --plan ${snap1}`)
+    const snap1Before = readFileSync(snap1, 'utf8')
+    expect(snap1Before).toContain(oldRow)
+
+    // Simulate work-amend --apply for data-outputs-undeclared (R23):
+    // rewrite the Data Outputs row, add the note, and append block.amendments so the spec hash moves.
+    const liveSrc = readFileSync(f.plan, 'utf8')
+    const m = /<!--\s*work:dispatch\s*([\s\S]*?)-->/.exec(liveSrc)
+    expect(m).not.toBeNull()
+    const block = JSON.parse(m![1])
+    block.amendments = [
+      {
+        rule: 'data-outputs-undeclared',
+        date: '2026-12-07',
+        declared: [
+          {
+            path: 'data/table.csv',
+            keyColumns: 'pk: statistic, group; sparse: numerator, denominator',
+            requiredWindow: 'n/a',
+            was: {
+              keyColumns: 'statistic, group',
+              requiredWindow: 'event_date: 2020-01-01..2025-12-31',
+            },
+          },
+        ],
+      },
+    ]
+    const amendedPlan = liveSrc
+      .replace(
+        oldRow,
+        newRow +
+          '\n\nAmended by work-amend (2026-12-07): auto-declared Key Columns/Required Window for data/table.csv; the computed declaration cures every ds-dq check it raised. Recorded in the dispatch block\'s amendments.',
+      )
+      .replace(/<!--\s*work:dispatch\s*[\s\S]*?-->/, `<!-- work:dispatch\n${JSON.stringify(block, null, 2)}\n-->`)
+    writeFileSync(f.plan, amendedPlan)
+
+    selResult(f.dir, ['T1'])
+    const r2 = redispatch(f.plan, f.args)
+    expect(r2.code, r2.out).toBe(0)
+    const a2 = readArgs(f.args)
+    const h2 = a2.specHash.slice(0, 12)
+    expect(h2).not.toBe(h1)
+    const snap2 = join(f.dir, `plan-${h2}.md`)
+
+    // (a) new snapshot archived with the amended Data Outputs row
+    expect(readFileSync(snap2, 'utf8')).toContain(newRow)
+    // (b) previous snapshot left byte-identical
+    expect(readFileSync(snap1, 'utf8')).toBe(snap1Before)
+    // (c) mechanical --plan re-pointed from old snapshot to new snapshot in args.json
+    expect(a2.mechanicalChecks[0].cmd).toBe(`bun test --plan ${snap2}`)
+  }, 240_000)
 })
 
 
