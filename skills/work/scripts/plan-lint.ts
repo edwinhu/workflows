@@ -153,6 +153,44 @@ const sectionText = (md: string, heading: RegExp): string => {
   return lines.slice(start + 1, end < 0 ? lines.length : end).join('\n')
 }
 
+/**
+ * Data rows of the first markdown table under `## <heading>` whose header contains every column in
+ * `requiredCols` (case-insensitive), keyed by lowercase header name. Ignores fenced blocks and
+ * separator rows (`|---|---|`).
+ */
+const sectionTableRows = (md: string, heading: RegExp, requiredCols: string[]): Record<string, string>[] => {
+  const sec = sectionText(md, heading)
+  if (!sec) return []
+  let headers: string[] | null = null
+  const rows: Record<string, string>[] = []
+  let inFence = false
+  for (const line of sec.split('\n')) {
+    const t = line.trim()
+    if (t.startsWith('```')) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    if (!t.startsWith('|')) {
+      if (headers) break
+      continue
+    }
+    const cells = splitRow(line)
+    if (!headers) {
+      const lower = cells.map(c => c.toLowerCase())
+      if (requiredCols.every(c => lower.includes(c))) headers = lower
+      continue
+    }
+    if (cells.every(c => /^:?-+:?$/.test(c) || !c)) continue
+    const row: Record<string, string> = {}
+    headers.forEach((h, i) => {
+      row[h] = (cells[i] ?? '').trim()
+    })
+    rows.push(row)
+  }
+  return rows
+}
+
 /** The fenced block under `## Run sizing`, which carries lenses, mechanical checks and test-first. */
 const runSizing = (md: string): string => {
   const m = md.match(/##\s*Run sizing[^\n]*\n+```[^\n]*\n([\s\S]*?)```/)
@@ -473,6 +511,25 @@ const pathOverlap = (a: string, b: string): boolean => {
 
 const coveredBy = (path: string, globs: string[]): boolean =>
   globs.some(g => pathOverlap(path, g.replace(/\*+$/, '').replace(/\/+$/, '')))
+
+/** Resolve a declared Data Output path against `root`, stripping surrounding backticks. */
+const absOut = (root: string, raw: string): string => {
+  const pathMod = require('node:path')
+  const clean = raw.trim().replace(/^`|`$/g, '')
+  return pathMod.isAbsolute(clean) ? pathMod.resolve(clean) : pathMod.resolve(root, clean)
+}
+
+/** Resolve a writablePaths entry against `root`, stripping backticks, trailing wildcards and slashes. */
+const normGlob = (root: string, g: string): string => {
+  const pathMod = require('node:path')
+  const trimmed = g.trim().replace(/^`|`$/g, '').replace(/\*+$/, '').replace(/\/+$/, '')
+  if (!trimmed) return g.trim().startsWith('/') ? '/' : ''
+  return pathMod.isAbsolute(trimmed) ? pathMod.resolve(trimmed) : pathMod.resolve(root, trimmed)
+}
+
+/** True when `path` (resolved against `root`) falls inside any entry of `globs` (likewise resolved). */
+const inWritable = (root: string, path: string, globs: string[]): boolean =>
+  coveredBy(absOut(root, path), globs.map(g => normGlob(root, g)).filter(Boolean))
 
 /**
  * M1. A finding's `file` is written by a model reading a diff, so it routinely carries a location:
@@ -933,7 +990,8 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
 
   // R17 — a cycle is unschedulable: workflow.js throws on it after the run is already dispatched,
   // so it is worth refusing here, where the run is still armed.
-  const cycle = taskGraph(p.tasks).cycle
+  const graph = taskGraph(p.tasks)
+  const cycle = graph.cycle
   if (cycle)
     add(
       'dependson-cycle',
@@ -1046,21 +1104,9 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
   // declaration: reported, not blocking. An output inside some task's writablePaths that passes
   // every computed check once declared and has no task-owned gap carries `autoDeclare`.
   if (p.planText && /^##\s+Data Outputs\s*$/m.test(p.planText)) {
-    const pathMod = require('node:path')
-    const dqRoot = pathMod.resolve(dataOutputRoot(p))
-    const absOut = (raw: string) => {
-      const clean = raw.trim().replace(/^`|`$/g, '')
-      return pathMod.isAbsolute(clean) ? pathMod.resolve(clean) : pathMod.resolve(dqRoot, clean)
-    }
-    const normGlob = (g: string) => {
-      const trimmed = g.trim().replace(/^`|`$/g, '').replace(/\*+$/, '').replace(/\/+$/, '')
-      if (!trimmed) return g.trim().startsWith('/') ? '/' : ''
-      return pathMod.isAbsolute(trimmed) ? pathMod.resolve(trimmed) : pathMod.resolve(dqRoot, trimmed)
-    }
-    const inWritable = (path: string, globs: string[]) =>
-      coveredBy(absOut(path), globs.map(normGlob).filter(Boolean))
+    const dqRoot = require('node:path').resolve(dataOutputRoot(p))
     const owned = (path: string, check: string, col: string) =>
-      p.tasks.some(t => inWritable(path, t.writablePaths) && new RegExp(`\\b${check}\\b`).test(t.work) &&
+      p.tasks.some(t => inWritable(dqRoot, path, t.writablePaths) && new RegExp(`\\b${check}\\b`).test(t.work) &&
         new RegExp(`\\b${col.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(t.work))
     const r = await dataOutputGaps(p)
     if ('error' in r)
@@ -1070,7 +1116,7 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
     else
       for (const o of r.outputs) {
         const anyOwned = o.gaps.some(g => owned(o.path, g.check, g.column))
-        const inTaskWritable = p.tasks.some(t => inWritable(o.path, t.writablePaths))
+        const inTaskWritable = p.tasks.some(t => inWritable(dqRoot, o.path, t.writablePaths))
         const autoDeclare =
           inTaskWritable && o.passes_once_declared === true && !anyOwned
             ? { path: o.path, keyColumns: o.key_columns, requiredWindow: o.required_window }
@@ -1142,6 +1188,37 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
       add('provenance-gate-no-reject-policy', 'major', `task ${t.id}`,
         'a model batch rarely verifies every record, so exit 0 under a one-job limit cannot be met without a plan change; declare a reject disposition (rejected or unfound records excluded, listed or reported), a threshold (at least k of n verified), or permission for a second job',
         gate.length > 300 ? gate.slice(0, 297) + '…' : gate)
+  }
+
+  // R31 — a ds plan with >= 2 exhibits whose tasks bundle multiple Data Outputs or serialize into
+  // 1-task waves cannot parallelize in `work`'s wave runner. Advisory (`minor`), never blocking.
+  if (wf === 'ds' && p.planText && p.tasks.length > 0) {
+    const exhibitRows = sectionTableRows(p.planText, /^##\s+Exhibits\s*$/i, ['exhibit', 'role', 'result'])
+      .filter(r => r.exhibit)
+    const dataOutputRows = sectionTableRows(p.planText, /^##\s+Data Outputs\s*$/i, ['path'])
+      .map(r => r.path.replace(/^`|`$/g, '').trim())
+      .filter(Boolean)
+    const exhibitCount = exhibitRows.length > 0 ? exhibitRows.length : dataOutputRows.length
+    if (exhibitCount >= 2) {
+      const dqRoot = require('node:path').resolve(dataOutputRoot(p))
+      const uniqueOutputs = [...new Set(dataOutputRows.map(raw => absOut(dqRoot, raw)))]
+      const bundlers = p.tasks
+        .map(t => ({ id: t.id, count: uniqueOutputs.filter(out => inWritable(dqRoot, out, t.writablePaths)).length }))
+        .filter(x => x.count >= 2)
+      const serial = graph.widestWave !== null && graph.widestWave < 2
+      if (bundlers.length > 0 || serial) {
+        const bundledDesc = bundlers.length === 1
+          ? `task ${bundlers[0].id} covers ${bundlers[0].count} Data Outputs`
+          : `${bundlers.map(b => `${b.id} (${b.count} outputs)`).join(', ')} each cover multiple Data Outputs`
+        const reasons = [...(bundlers.length ? [bundledDesc] : []), ...(serial ? ['every wave holds one task'] : [])]
+        add(
+          'exhibits-bundled',
+          'minor',
+          'tasks',
+          `plan declares ${exhibitCount} exhibits but ${reasons.join(' and ')}, so work cannot parallelize them. Split into a master-data task, one task per table/figure group writing only its own files and depending only on the data task, and a final assembly task.`,
+        )
+      }
+    }
   }
 
   // R22 — `goalCheck` is the string the dispatch ARMS A HOLD ON, so it is linted by the linter that

@@ -54,6 +54,13 @@ still escalates). The amendment appends to the dispatch block's top-level `amend
 hash moves and redispatch archives an amended snapshot for the gates while keeping the approved snapshot.
 Unparseable table: `data-outputs-unparseable`.
 
+`exhibits-bundled` (R31, `minor`, advisory) applies only to `workflow: ds` plans with at least two
+exhibits — counted from the data rows of `## Exhibits` (regardless of `Mode:`), or `## Data Outputs`
+when no manifest table is present. It fires once at `tasks` when any single task's `writablePaths`
+cover at least two Data Outputs paths or when `taskGraph` has no wave with two or more tasks, and
+recommends splitting into a master-data task, parallel per-exhibit tasks with disjoint outputs, and an
+assembly task.
+
 `plan-only-check-fails` (R29, `major`) also reads the tree. A constraint that declares
 `INPUTS = "plan"` reads nothing but the plan, and no task may edit the plan, so once it fails it fails
 every round. For a plan whose `workflow:` is not `work`, plan-lint writes the plan text to a temp file,
