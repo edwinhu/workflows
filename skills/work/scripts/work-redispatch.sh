@@ -1379,8 +1379,15 @@ if (seed.length === 0)
 
 const unknown = flagged.filter((id: string) => !byId.has(id))
 if (unknown.length) fullRun(`the previous verdict flags ${unknown.join(", ")}, absent from tasks[]`)
-if (taskGraph(tasks).cycle)
-  fullRun(`dependsOn cycle among ${taskGraph(tasks).cycle!.join(", ")} — dependents cannot be closed`)
+const graph = taskGraph(tasks, args.projectDir)
+if (graph.cycle)
+  fullRun(`dependency cycle among ${graph.cycle.join(", ")} — dependents cannot be closed`)
+const depsById = new Map<string, string[]>()
+for (const e of graph.edges) {
+  const ds = depsById.get(e.to) ?? []
+  ds.push(e.from)
+  depsById.set(e.to, ds)
+}
 
 const has = (k: string, id: string) => rec(k).some((r: any) => r && r.id === id)
 /** A carried task must be PROVEN settled by the previous verdict, or it is not independent. */
@@ -1395,7 +1402,7 @@ for (;;) {
   // is about to change, so its carried verdict is stale.
   let grew = false
   for (const t of tasks)
-    if (!selected.has(t.id) && t.dependsOn.some(d => selected.has(d))) {
+    if (!selected.has(t.id) && (depsById.get(t.id) ?? []).some(d => selected.has(d))) {
       selected.add(t.id); why.set(t.id, "dependent"); grew = true
     }
   if (grew) continue

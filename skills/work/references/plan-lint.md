@@ -14,13 +14,16 @@ review*. What a reader would catch belongs here as a rule instead.
 ## Running them
 
 ```bash
-bun ~/.claude/skills/workflows/skills/work/scripts/plan-lint.ts      <plan.md|args.json> [--json]
+bun ~/.claude/skills/workflows/skills/work/scripts/plan-lint.ts      <plan.md|args.json> [--json] [--graph]
 bun ~/.claude/skills/workflows/skills/work/scripts/plan-preflight.ts <plan.md|args.json> --cwd <repo> [--json] \
     [--only redCommand|mechanical|acceptance] [--skip <key,key>] [--timeout N] [--unsafe]
 ```
 
 Both accept a plan file or a `work` args object. Exit 0 clean, 1 findings, 2 unparseable. Fix
-everything they report before dispatching Phase 4.
+everything they report before dispatching Phase 4. `--graph` prints the derived IMPLEMENT wave
+summary (hand `dependsOn` plus data edges from `refs`/`inputs` overlapping `writablePaths`) and a
+generated Mermaid diagram, exiting 0; `--json` includes `graph.edges`. R17 (`dependson-cycle`,
+critical) refuses cycles across hand and derived edges with each edge's source in evidence.
 
 **Severity is the precision claim.** Tier 1's `major` rules are the ones whose verdict is
 unambiguous — measured 13/13 true positives across three real plans. `acceptance-clause-uncommanded`

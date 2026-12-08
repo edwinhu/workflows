@@ -114,21 +114,124 @@ for (const t of taskList) {
     }
     if (t.dependsOn.includes(t.id)) throw new Error(`work: task ${t.id}: dependsOn cannot include itself`)
   }
+  if (t.inputs !== undefined && t.inputs !== null) {
+    if (!Array.isArray(t.inputs) || t.inputs.some(p => typeof p !== 'string' || !p.trim())) {
+      throw new Error(`work: task ${t.id}: inputs must be an array of non-empty path strings: ${JSON.stringify(t.inputs)}`)
+    }
+  }
 }
 
-// A dependency edge is a READ ordering: task B declares dependsOn:['A'] when B's refs, tests or
-// inputs are files A writes. Absent dependsOn everywhere, every task lands in one wave and IMPLEMENT
-// runs exactly as it always did — sequential in array order — so existing callers are byte-identical.
+// ── task-graph:begin (pure; plan-lint.ts compiles exactly these lines) ──
+const normPath = p => String(p).replace(/\/+$/, '')
+const pathsOverlap = (a, b) => a === b || a.startsWith(b + '/') || b.startsWith(a + '/')
+
+function deriveTaskGraph(tasks, projectDir) {
+  const list = Array.isArray(tasks) ? tasks : []
+  const pd = projectDir ? normPath(projectDir) : ''
+  const normRel = p => {
+    let s = normPath(p).replace(/^\.\//, '')
+    if (pd && s.startsWith(pd + '/')) s = s.slice(pd.length + 1)
+    return normPath(s).replace(/^\.\//, '')
+  }
+  const stemOf = r => {
+    const i = r.indexOf('*')
+    return i >= 0 ? normPath(r.slice(0, i)) : r
+  }
+  const ids = new Set(list.map(t => t.id))
+  const writesByIdx = list.map(t =>
+    (Array.isArray(t.writablePaths) ? t.writablePaths : []).map(w => stemOf(normRel(w)))
+  )
+  const deps = {}
+  const edges = []
+  for (let bi = 0; bi < list.length; bi++) {
+    const b = list[bi]
+    const handList = Array.isArray(b.dependsOn) ? b.dependsOn : []
+    const handSet = new Set(handList)
+    const reads = [
+      ...(Array.isArray(b.refs) ? b.refs : []),
+      ...(Array.isArray(b.inputs) ? b.inputs : []),
+    ]
+      .filter(r => typeof r === 'string' && r.trim())
+      .map(r => {
+        const normRead = normRel(r)
+        return { normRead, stem: stemOf(normRead) }
+      })
+      .filter(r => r.normRead && !r.normRead.startsWith('/'))
+
+    const bDeps = []
+    for (let ai = 0; ai < list.length; ai++) {
+      const a = list[ai]
+      if (handSet.has(a.id)) {
+        bDeps.push({ id: a.id, via: 'dependsOn', path: null })
+        edges.push({ from: a.id, to: b.id, via: 'dependsOn', path: null })
+        continue
+      }
+      if (a.id === b.id) continue
+      const wStems = writesByIdx[ai]
+      if (!wStems.length || !reads.length) continue
+      let matched = null
+      for (const r of reads) {
+        const hit = wStems.some(w => {
+          if (w.startsWith('/')) return false
+          if (w === '' || w === '.' || r.stem === '' || r.stem === '.') return true
+          return pathsOverlap(r.stem, w)
+        })
+        if (hit) { matched = r.normRead; break }
+      }
+      if (matched !== null) {
+        bDeps.push({ id: a.id, via: 'data', path: matched })
+        edges.push({ from: a.id, to: b.id, via: 'data', path: matched })
+      }
+    }
+    const seenUnknown = new Set()
+    for (const d of handList) {
+      if (!ids.has(d) && !seenUnknown.has(d)) {
+        seenUnknown.add(d)
+        bDeps.push({ id: d, via: 'dependsOn', path: null })
+      }
+    }
+    deps[b.id] = bDeps
+  }
+  return { deps, edges }
+}
+
+function layerTaskGraph(list, deps, activeIds) {
+  const active = activeIds instanceof Set ? activeIds : new Set(activeIds || list.map(t => t.id))
+  const depIdsOf = id => {
+    const ds = deps && deps[id]
+    if (!Array.isArray(ds)) return []
+    return ds.map(d => (typeof d === 'string' ? d : d.id)).filter(d => active.has(d))
+  }
+  const pending = new Map(list.map(t => [t.id, depIdsOf(t.id)]))
+  const hasEdges = [...pending.values()].some(ds => ds.length > 0)
+  if (!hasEdges) return { waves: list.length ? [list] : [], cycle: null }
+  const waves = []
+  const done = new Set()
+  while (pending.size) {
+    const ready = [...pending].filter(([, ds]) => ds.every(d => done.has(d))).map(([id]) => id)
+    if (!ready.length) return { waves: null, cycle: [...pending.keys()] }
+    const readySet = new Set(ready)
+    waves.push(list.filter(t => readySet.has(t.id)))
+    for (const id of ready) { done.add(id); pending.delete(id) }
+  }
+  return { waves, cycle: null }
+}
+// ── task-graph:end ──
+
+// Edges are derived from data flow (B's refs/inputs overlapping A's writablePaths, prefix-aware)
+// plus hand-written dependsOn (for ordering with no file behind it). With no edges at all, every
+// task lands in one wave in tasks[] order.
 const taskIds = new Set(taskList.map(t => t.id))
-const depsOf = t => (Array.isArray(t.dependsOn) ? t.dependsOn : [])
-const HAS_DEPS = taskList.some(t => depsOf(t).length > 0)
 for (const t of taskList) {
-  for (const d of depsOf(t)) {
+  for (const d of Array.isArray(t.dependsOn) ? t.dependsOn : []) {
     // Unknown ids are refused rather than ignored: a typo'd dependency would silently drop the
     // ordering it was written to enforce, and the implementer would read a file that is not there yet.
     if (!taskIds.has(d)) throw new Error(`work: task ${t.id}: dependsOn names unknown task id ${JSON.stringify(d)}`)
   }
 }
+const TASK_GRAPH = deriveTaskGraph(taskList, projectDir)
+const depsOf = t => (TASK_GRAPH.deps[t.id] || []).map(d => d.id)
+const HAS_DEPS = TASK_GRAPH.edges.length > 0
 // ── the carried finding set ──────────────────────────────────────────────────
 // ONE pool, two doors. `carriedFindings` is what a previous round of THIS run left open and the
 // redispatcher hands back; `priorFindings` is the same shape arriving from OUTSIDE the run (an agent
@@ -545,8 +648,6 @@ const provenRedById = new Map(
 )
 
 const activeTasks = onlyTasks ? taskList.filter(t => onlyTasks.has(t.id)) : taskList
-const normPath = p => String(p).replace(/\/+$/, '')
-const pathsOverlap = (a, b) => a === b || a.startsWith(b + '/') || b.startsWith(a + '/')
 // Scored carry-forward (the M1 pattern, for advisory scores): a prior MEASURED score is reused only
 // when its check, item and input bytes are unchanged. The bytes are hashed by the shell
 // (work-dispatch.sh --scored-fingerprints), because this file has no fs; the engine only compares.
@@ -639,29 +740,25 @@ if (onlyTasks && activeTasks.length === 0) {
 }
 
 // ── IMPLEMENT waves ──────────────────────────────────────────────────────────
-// Tasks within a wave run CONCURRENTLY; waves run in order. An edge to a task outside `activeTasks`
-// is treated as ALREADY SATISFIED: under onlyTasks that dependency was implemented by an earlier run
-// and its output is on disk, so refusing it would make every scoped re-run unschedulable.
+// Tasks within a wave run CONCURRENTLY; waves run in derived + hand-dependsOn order. Edges to tasks
+// outside `activeTasks` are satisfied when their carried verdict passed (checked below).
 const activeIds = new Set(activeTasks.map(t => t.id))
 function implementWaves(list) {
-  if (!HAS_DEPS) return [list]           // no declared order => today's single sequential pass
-  const pending = new Map(list.map(t => [t.id, depsOf(t).filter(d => activeIds.has(d))]))
-  const waves = []
-  const done = new Set()
-  while (pending.size) {
-    const ready = [...pending].filter(([, ds]) => ds.every(d => done.has(d))).map(([id]) => id)
-    if (!ready.length) {
-      // Kahn leftover: the remaining ids are exactly the cycle. Naming them beats "invalid graph".
-      throw new Error(
-        `work: dependsOn contains a cycle among ${JSON.stringify([...pending.keys()])} — ` +
-        'IMPLEMENT cannot be ordered. A dependency is a read ordering, so a cycle means two tasks each need the other\'s output.'
-      )
-    }
-    // Wave order follows tasks[] order, so a run with no real concurrency to gain reads identically.
-    waves.push(list.filter(t => ready.includes(t.id)))
-    for (const id of ready) { done.add(id); pending.delete(id) }
+  const layered = layerTaskGraph(list, TASK_GRAPH.deps, activeIds)
+  if (layered.cycle) {
+    const cycleSet = new Set(layered.cycle)
+    const edgeNotes = TASK_GRAPH.edges
+      .filter(e => cycleSet.has(e.from) && cycleSet.has(e.to))
+      .map(e => (e.via === 'dependsOn'
+        ? `${e.to} dependsOn ${e.from}`
+        : `${e.to} reads ${e.path} (written by ${e.from})`))
+    throw new Error(
+      `work: dependency graph contains a cycle among ${JSON.stringify(layered.cycle)}` +
+      (edgeNotes.length ? ` (${edgeNotes.join('; ')})` : '') +
+      ' — IMPLEMENT cannot be ordered. A dependency is a read ordering, so a cycle means two tasks each need the other\'s output.'
+    )
   }
-  return waves
+  return layered.waves
 }
 // "Already satisfied" holds only for a carried dependency that PASSED: a carried failing or unverified
 // one would hand the active task its unfixed output, and the active task would take the blame.
@@ -1052,7 +1149,14 @@ const checkPlan = {
   mechanical: mechanicalChecks.map(c => ({ name: c.name, cmd: c.cmd })),
   rules: ruleChecks ? [{ name: ruleChecks.name, cmd: ruleChecks.cmd }] : [],
 }
-if (round && round.plan === true) return { stage: 'plan', checkPlan, fanOut }
+if (round && round.plan === true) {
+  return {
+    stage: 'plan',
+    checkPlan,
+    fanOut,
+    graph: { waves: IMPLEMENT_WAVES.map(w => w.map(t => t.id)), edges: TASK_GRAPH.edges },
+  }
+}
 
 // ---------------------------------------------------------------- Implement (sequential: shared working tree)
 // Skipped ENTIRELY under readOnly: the phase is not opened and no implementer agent is dispatched.
@@ -1079,6 +1183,7 @@ for (const wave of staged ? [] : IMPLEMENT_WAVES) {
       `You are the IMPLEMENTER for task ${t.id}: ${t.name}.`,
       `Work: ${t.work}`,
       `Writable paths (hard boundary — touch nothing outside them): ${(t.writablePaths || []).join(', ') || 'as specified in the plan for this task'}`,
+      ...(Array.isArray(t.inputs) && t.inputs.length ? [`Inputs (files this task reads; produced before this wave): ${t.inputs.join(', ')}`] : []),
       `Acceptance: ${t.acceptance}`,
       ...refLines(t.refs, IMPL_REFS),
       // M3: what last round's review said this task must fix. Before this the carried findings

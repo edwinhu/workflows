@@ -685,6 +685,34 @@ describe('work-redispatch.sh derives the selective re-run from the previous verd
     expect(r.out).toMatch(/dependent/i)
   })
 
+  test('SOUNDNESS: a task whose inputs read a flagged task\'s writes is selected as a dependent', () => {
+    const dir = mkTmp('work-redispatch-derived-dep-')
+    scratch.push(dir)
+    const plan = join(dir, 'plan.md')
+    const args = join(dir, 'args.json')
+    for (const i of [1, 2, 3]) redScript(dir, `red${i}.sh`, 'echo "1 failed"\nexit 1')
+    const tasks = [
+      { id: 'T1', name: 'task 1', work: 'w1', writablePaths: ['out/t1.csv'], refs: [], redCommand: 'bash scripts/red1.sh', acceptance: '`bash scripts/red1.sh` exits 0' },
+      { id: 'T2', name: 'task 2', work: 'w2', writablePaths: ['out/book.pdf'], inputs: ['out/t1.csv'], refs: [], redCommand: 'bash scripts/red2.sh', acceptance: '`bash scripts/red2.sh` exits 0' },
+      { id: 'T3', name: 'task 3', work: 'w3', writablePaths: ['src/other'], refs: [], redCommand: 'bash scripts/red3.sh', acceptance: '`bash scripts/red3.sh` exits 0' },
+    ]
+    const clean = {
+      projectDir: dir,
+      goal: 'make the thing correct',
+      tasks,
+      mechanicalChecks: [{ name: 'tests', cmd: 'bun test' }],
+      lens: { agentType: 'Explore', refs: [], prompt: 'raise MAJOR when the work is wrong' },
+    }
+    writeFileSync(plan, `# Plan\n\n## Run sizing\n\nnothing parked\n\n<!-- work:dispatch\n${JSON.stringify({ runId: 'derived-dep', args: clean }, null, 2)}\n-->\n`)
+    writeFileSync(args, JSON.stringify({ ...clean, planPath: plan, specHash: '0'.repeat(64), rounds: 1 }, null, 2) + '\n')
+    selResult(dir, ['T1'], { settled: ['T2', 'T3'] })
+    const r = redispatch(plan, args)
+    expect(r.code).toBe(0)
+    expect(only(args)).toEqual(['T1', 'T2'])
+    expect(carriedIds(args, 'verified')).toEqual(['T3'])
+    expect(r.out).toMatch(/dependent/i)
+  })
+
   test('a carried task keeps its `red` adjudication — dropping it re-reads as redUnproven', () => {
     const f = selFixture()
     selResult(f.dir, ['T5'])

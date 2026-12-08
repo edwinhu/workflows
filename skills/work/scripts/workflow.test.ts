@@ -698,6 +698,116 @@ test('a redCommand still brackets its OWN implementer inside a concurrent wave',
   expect(r.result.scoreTable.redProven).toBe(1)
 })
 
+// ---------------------------------------------------------------- derived edges (data flow)
+// B depends on A when B reads (`refs` or `inputs`) a path A writes, prefix-aware like the overlap
+// check. Derived edges are ADDED to hand-written dependsOn; a cycle across the two is refused.
+
+const implOrder = (r: any) => r.dispatched.filter((l: string) => l.startsWith('implement:')).map((l: string) => l.split(':')[1])
+
+test('derived: a task whose inputs are another task\'s writes runs in a later wave, with no dependsOn', async () => {
+  // Array order is the REVERSE of data order, so one wave cannot produce this order.
+  const r = await run({ ...baseArgs, tasks: [
+    task({ id: 'T2', writablePaths: ['out/book.pdf'], inputs: ['out/tables/t1.tex'] }),
+    task({ id: 'T1', writablePaths: ['out/tables/t1.tex'] }),
+  ] }, replies())
+  expect(implOrder(r)).toEqual(['T1', 'T2'])
+  expect(r.result.scoreTable.implementedDone).toBe(2)
+})
+
+test('derived: an absolute ref under projectDir is matched against relative writablePaths', async () => {
+  const r = await run({ ...baseArgs, tasks: [
+    task({ id: 'T2', writablePaths: ['b'], refs: [`${baseArgs.projectDir}/out/t1.csv`] }),
+    task({ id: 'T1', writablePaths: ['out/t1.csv'] }),
+  ] }, replies())
+  expect(implOrder(r)).toEqual(['T1', 'T2'])
+})
+
+test('derived: prefix-aware — a directory or glob write orders a reader of a file under it', async () => {
+  for (const w of ['out/tables', 'out/tables/', 'out/tables/*.tex']) {
+    const r = await run({ ...baseArgs, tasks: [
+      task({ id: 'T2', writablePaths: ['book'], inputs: ['out/tables/t1.tex'] }),
+      task({ id: 'T1', writablePaths: [w] }),
+    ] }, replies())
+    expect(implOrder(r)).toEqual(['T1', 'T2'])
+  }
+})
+
+test('derived: a task reading its own writes, or refs outside the project, adds no edge', async () => {
+  const r = await run({ ...baseArgs, tasks: [
+    task({ id: 'T1', writablePaths: ['a'], inputs: ['a/x.csv'], refs: ['/opt/rules/style.md'] }),
+    task({ id: 'T2', writablePaths: ['b'], refs: ['/opt/rules/style.md'] }),
+  ] }, replies())
+  expect(implOrder(r)).toEqual(['T1', 'T2'])
+})
+
+test('derived: a hand dependsOn contradicting the data flow is refused as a cycle naming both edges', async () => {
+  const r = await runCatching({ ...baseArgs, tasks: [
+    task({ id: 'T1', writablePaths: ['out/t1.csv'], dependsOn: ['T2'] }),
+    task({ id: 'T2', writablePaths: ['out/book'], inputs: ['out/t1.csv'] }),
+  ] }, replies())
+  expect(r.threw).toBe(true)
+  expect(String(r.error)).toContain('cycle')
+  expect(String(r.error)).toContain('dependsOn')
+  expect(String(r.error)).toContain('out/t1.csv')
+  expect(r.dispatched.length).toBe(0)
+})
+
+test('derived: a hand edge with no file behind it still orders (non-file ordering stays allowed)', async () => {
+  const r = await run({ ...baseArgs, tasks: [
+    task({ id: 'T2', writablePaths: ['b'], dependsOn: ['T1'] }),
+    task({ id: 'T1', writablePaths: ['a'] }),
+  ] }, replies())
+  expect(implOrder(r)).toEqual(['T1', 'T2'])
+})
+
+test('derived: a data edge makes overlapping writablePaths legal, as a hand edge does', async () => {
+  const r = await run({ ...baseArgs, tasks: [
+    task({ id: 'T1', writablePaths: ['out'] }),
+    task({ id: 'T2', writablePaths: ['out/book.pdf'], inputs: ['out/t1.csv'] }),
+  ] }, replies())
+  expect(r.result.overallPass).toBe(true)
+})
+
+test('derived: a carried data dependency whose verdict is not pass is refused, like a hand edge', async () => {
+  const r = await runCatching({ ...baseArgs,
+    tasks: [task({ id: 'T1', writablePaths: ['out/t1.csv'] }), task({ id: 'T2', writablePaths: ['b'], inputs: ['out/t1.csv'] })],
+    onlyTasks: ['T2'],
+    priorResults: { implemented: [{ id: 'T1', done: true, changedFiles: ['out/t1.csv'], evidence: 'e' }], verified: [{ id: 'T1', pass: false, evidence: 'e', failures: ['x'] }] },
+  }, replies())
+  expect(r.threw).toBe(true)
+  expect(String(r.error)).toMatch(/T2.*depends on carried.*T1/s)
+})
+
+test('inputs must be an array of non-empty path strings', async () => {
+  for (const bad of ['a.csv', 42, [1], ['']]) {
+    const r = await runCatching({ ...baseArgs, tasks: [task({ inputs: bad as any })] }, replies())
+    expect(r.threw).toBe(true)
+    expect(r.dispatched.length).toBe(0)
+  }
+})
+
+test('the implementer is shown its inputs; a task without inputs gets no inputs line', async () => {
+  const r = await run({ ...baseArgs, tasks: [
+    task({ id: 'T1', writablePaths: ['out/t1.csv'] }),
+    task({ id: 'T2', writablePaths: ['b'], inputs: ['out/t1.csv'] }),
+  ] }, replies())
+  expect(r.prompts.get('implement:T2')).toContain('out/t1.csv')
+  expect(r.prompts.get('implement:T1')).not.toMatch(/^Inputs/m)
+})
+
+test('the plan stage reports the waves it will run, edges labelled by source', async () => {
+  const r = await run({ ...baseArgs, round: { plan: true }, tasks: [
+    task({ id: 'T1', writablePaths: ['out/t1.csv'] }),
+    task({ id: 'T2', writablePaths: ['b'], inputs: ['out/t1.csv'] }),
+    task({ id: 'T3', writablePaths: ['c'], dependsOn: ['T2'] }),
+  ] }, replies())
+  expect(r.result.graph.waves).toEqual([['T1'], ['T2'], ['T3']])
+  expect(r.result.graph.edges).toEqual([
+    { from: 'T1', to: 'T2', via: 'data', path: 'out/t1.csv' },
+    { from: 'T2', to: 'T3', via: 'dependsOn', path: null },
+  ])
+})
+
 // ---------------------------------------------------------------- scoredChecks (ADVISORY, counts in / scores computed here)
 // The agent returns RAW COUNTS and work computes every score, because an agent that reports its own
 // score inflates it and one that never sees the formula cannot. Nothing below may reach overallPass.

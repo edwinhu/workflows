@@ -143,8 +143,9 @@ Eight domain requirements on the plan:
 - **A `## Exhibits` section when CLARIFY answered `paper`** — `Mode: paper`, a `Venue:` line and the `Exhibit | Role | Result` manifest in `${CLAUDE_PLUGIN_ROOT}/rules/ds-companion-figures.md` (*Paper exhibits*). `checks/ds/constraints/ds-paper-exhibits.py` reads it at plan-lint and at the gate; an exploratory run writes no section, or `Mode: exploratory`, and nothing is checked.
 - **Parallel exhibit tasks.** When a plan produces several tables or figures, structure the waves as a
   master-data task first; then one task per table or figure group, each writing only its own files (its
-  script and outputs, so `writablePaths` do not overlap) and depending only on the data task; then a
-  book-assembly task depending on those — `work` runs a wave's tasks concurrently.
+  script and outputs, so `writablePaths` do not overlap) and listing the data task's output in `inputs`;
+  then a book-assembly task listing the exhibit files it reads in `inputs` — the graph is derived from
+  those, so the exhibit tasks run in one wave.
 - **A `## Review Surfaces` section** naming the concrete tables, figures, notebook exports,
   diagnostics, or decisions the user will inspect during human review.
 - **`refs` on every task row and on the lens** — required, may be empty. `work`'s spine does not validate it;

@@ -477,7 +477,7 @@ test('the mixed-case dashed form counts, and ordinary prose about rounds does no
 // ------------------------------------------------- the rules, through work-dispatch.sh
 
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, chmodSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, chmodSync, readFileSync } from 'node:fs'
 
 /**
  * work-dispatch.sh EXECUTES every task's `redCommand` before dispatching and refuses one that
@@ -519,7 +519,7 @@ import * as planLint from './plan-lint.ts'
 
 const LINT = `${import.meta.dir}/plan-lint.ts`
 /** Called through the namespace so a missing export fails these tests, not the whole file. */
-const taskGraph = (tasks: Plan['tasks']) => (planLint as any).taskGraph(tasks)
+const taskGraph = (tasks: Plan['tasks'], projectDir?: string) => (planLint as any).taskGraph(tasks, projectDir)
 
 const chain = (ids: string[], deps: (i: number) => string[]) =>
   base({ tasks: ids.map((id, i) => task({ id, writablePaths: [`src/${id}/`], dependsOn: deps(i) })) })
@@ -619,6 +619,159 @@ test('--json carries the graph so a consumer need not recompute it', () => {
   expect(j.graph.waves).toEqual([['T1'], ['T2']])
   expect(j.graph.criticalPath).toBe(2)
   expect(j.graph.widestWave).toBe(1)
+})
+
+// ---------------------------------------------------------------- derived edges & Mermaid
+
+import { run as runWorkflow, baseArgs as wfBaseArgs, task as wfTask, replies as wfReplies } from './workflow-harness.mjs'
+
+test('derived: data edge via inputs layers into two waves and records the data edge', () => {
+  const tasks = [
+    task({ id: 'T1', writablePaths: ['out/t1.csv'] }),
+    task({ id: 'T2', writablePaths: ['out/book.pdf'], inputs: ['out/t1.csv'] } as any),
+  ]
+  const g = taskGraph(tasks)
+  expect(g.waves).toEqual([['T1'], ['T2']])
+  expect(g.edges).toEqual([{ from: 'T1', to: 'T2', via: 'data', path: 'out/t1.csv' }])
+})
+
+test('derived: absolute ref under projectDir is matched against relative writablePaths', () => {
+  const tasks = [
+    task({ id: 'T2', writablePaths: ['b'], refs: ['/proj/out/t1.csv'] }),
+    task({ id: 'T1', writablePaths: ['out/t1.csv'] }),
+  ]
+  const g = taskGraph(tasks, '/proj')
+  expect(g.waves).toEqual([['T1'], ['T2']])
+  expect(g.edges).toEqual([{ from: 'T1', to: 'T2', via: 'data', path: 'out/t1.csv' }])
+})
+
+test('derived: ref outside the project gives no edge', () => {
+  const tasks = [
+    task({ id: 'T1', writablePaths: ['.'], refs: ['/opt/rules/style.md'] }),
+    task({ id: 'T2', writablePaths: ['b'], refs: ['/opt/rules/style.md'] }),
+  ]
+  const g = taskGraph(tasks, '/proj')
+  expect(g.waves).toEqual([['T1', 'T2']])
+  expect(g.edges).toEqual([])
+})
+
+test('derived: mixed hand/data cycle is a critical dependson-cycle whose evidence names the path', async () => {
+  const p = base({
+    tasks: [
+      task({ id: 'T1', writablePaths: ['out/t1.csv'], dependsOn: ['T2'] }),
+      task({ id: 'T2', writablePaths: ['out/book'], inputs: ['out/t1.csv'] } as any),
+    ],
+  })
+  const findings = await lint(p)
+  const cyc = findings.find(x => x.rule === 'dependson-cycle')
+  expect(cyc).toBeDefined()
+  expect(cyc!.severity).toBe('critical')
+  expect(cyc!.evidence).toContain('out/t1.csv')
+  expect(cyc!.evidence).toContain('dependsOn')
+})
+
+test('derived: writable-paths-overlap is NOT reported when a data edge orders the two tasks', async () => {
+  const p = base({
+    tasks: [
+      task({ id: 'T1', writablePaths: ['out'] }),
+      task({ id: 'T2', writablePaths: ['out/book.pdf'], inputs: ['out/t1.csv'] } as any),
+    ],
+  })
+  expect(await rules(p)).not.toContain('writable-paths-overlap')
+})
+
+test('derived: dependson-missing is cleared when the artifact is listed in inputs, and reported without it', async () => {
+  const withInputs = base({
+    tasks: [
+      task({ id: 'A', work: 'create `scripts/assert-x.sh`', writablePaths: ['scripts/'], redCommand: 'true' }),
+      task({ id: 'B', inputs: ['scripts/assert-x.sh'], acceptance: '`bash scripts/assert-x.sh` exits 0', redCommand: 'true' } as any),
+    ],
+  })
+  expect(await rules(withInputs)).not.toContain('dependson-missing')
+
+  const withoutInputs = base({
+    tasks: [
+      task({ id: 'A', work: 'create `scripts/assert-x.sh`', writablePaths: ['scripts/'], redCommand: 'true' }),
+      task({ id: 'B', acceptance: '`bash scripts/assert-x.sh` exits 0', redCommand: 'true' }),
+    ],
+  })
+  const findings = await lint(withoutInputs)
+  const miss = findings.find(x => x.rule === 'dependson-missing')
+  expect(miss).toBeDefined()
+  expect(miss!.message).toContain('no edge orders B after A')
+  expect(miss!.message).toContain('inputs')
+})
+
+test('derived: parseMarkdown reads an inputs column', () => {
+  const md = [
+    '| id | name | work | writablePaths | inputs | acceptance |',
+    '| --- | --- | --- | --- | --- | --- |',
+    '| T1 | build | build table | `out/t1.csv` | — | `bun test` exits 0 |',
+    '| T2 | assemble | assemble book | `out/book.pdf` | `out/t1.csv`, `out/t2.csv` | `bun test` exits 0 |',
+  ].join('\n')
+  const p = parseMarkdown(md)
+  expect((p.tasks[0] as any).inputs).toEqual([])
+  expect((p.tasks[1] as any).inputs).toEqual(['out/t1.csv', 'out/t2.csv'])
+})
+
+test('derived: formatGraph / --graph emits Mermaid with wave subgraphs, data edge and dotted dependsOn edge', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'work-graph-mermaid-'))
+  dirs.push(dir)
+  const a = join(dir, 'args.json')
+  writeFileSync(a, JSON.stringify({
+    projectDir: dir,
+    tasks: [
+      { id: 'T1', name: 'build table', work: 'w', writablePaths: ['out/t1.csv'], refs: [], acceptance: '`bun test` passes', redCommand: 'bun test' },
+      { id: 'T2', name: 'assemble', work: 'w', writablePaths: ['out/book.pdf'], inputs: ['out/t1.csv'], refs: [], acceptance: '`bun test` passes', redCommand: 'bun test' },
+      { id: 'T3', name: 'publish', work: 'w', writablePaths: ['dist/'], dependsOn: ['T2'], refs: [], acceptance: '`bun test` passes', redCommand: 'bun test' },
+    ],
+  }))
+  const out = execFileSync('bun', [LINT, a, '--graph'], { timeout: 120_000, encoding: 'utf8' })
+  expect(out).toContain('```mermaid')
+  expect(out).toContain('flowchart LR')
+  expect(out).toContain('subgraph W1')
+  expect(out).toContain('T1 -->|out/t1.csv| T2')
+  expect(out).toContain('T2 -.->|dependsOn| T3')
+  expect(typeof (planLint as any).mermaidOf).toBe('function')
+})
+
+test('derived: a no-edge plan --graph keeps its first two lines byte-identical to today', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'work-graph-noedge-'))
+  dirs.push(dir)
+  const a = join(dir, 'args.json')
+  writeFileSync(a, JSON.stringify({
+    tasks: [
+      { id: 'T1', name: 'T1', work: 'w', writablePaths: ['a/'], refs: [], acceptance: '`bun test` passes', redCommand: 'bun test' },
+      { id: 'T2', name: 'T2', work: 'w', writablePaths: ['b/'], refs: [], acceptance: '`bun test` passes', redCommand: 'bun test' },
+    ],
+  }))
+  const out = execFileSync('bun', [LINT, a, '--graph'], { timeout: 120_000, encoding: 'utf8' })
+  const lines = out.split('\n')
+  expect(lines[0]).toBe('  waves 1: T1,T2')
+  expect(lines[1]).toBe('  critical path 1 of 2 tasks — widest wave 2')
+})
+
+test('derived: single source of truth — plan-lint.ts has no pending.size Kahn loop and workflow.js carries both markers', () => {
+  const lintSrc = readFileSync(join(import.meta.dir, 'plan-lint.ts'), 'utf8')
+  const wfSrc = readFileSync(join(import.meta.dir, '..', 'workflow.js'), 'utf8')
+  expect(lintSrc).not.toContain('pending.size')
+  expect(wfSrc).toContain('// ── task-graph:begin (pure; plan-lint.ts compiles exactly these lines) ──')
+  expect(wfSrc).toContain('// ── task-graph:end ──')
+})
+
+test('derived: parity — plan-lint taskGraph waves equal workflow.js plan-stage graph.waves on a mixed diamond', async () => {
+  const rawTasks = [
+    wfTask({ id: 'T1', writablePaths: ['out/base.parquet'] }),
+    wfTask({ id: 'T2', writablePaths: ['out/t1.tex'], inputs: ['out/base.parquet'] }),
+    wfTask({ id: 'T3', writablePaths: ['out/t2.tex'], dependsOn: ['T1'] }),
+    wfTask({ id: 'T4', writablePaths: ['out/book.pdf'], inputs: ['out/t1.tex'], refs: [`${wfBaseArgs.projectDir}/out/t2.tex`] }),
+  ]
+  const wfRes = await runWorkflow({ ...wfBaseArgs, round: { plan: true }, tasks: rawTasks }, wfReplies())
+  const parsed = parseArgs({ projectDir: wfBaseArgs.projectDir, tasks: rawTasks })
+  const lintGraph = taskGraph(parsed.tasks, parsed.projectDir)
+  expect(lintGraph.waves).toEqual([['T1'], ['T2', 'T3'], ['T4']])
+  expect(lintGraph.waves).toEqual(wfRes.result.graph.waves)
+  expect(lintGraph.edges).toEqual(wfRes.result.graph.edges)
 })
 
 // ------------------------------------------------- the same shape, printed by work-dispatch.sh

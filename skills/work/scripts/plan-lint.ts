@@ -35,6 +35,7 @@ type Task = {
   redDisposition: string | null
   dependsOn: string[]
   refs: string[]
+  inputs?: string[]
   /** This task's own implement-leg agent; overrides the run-level `implementerAgentType`. */
   agentType?: string | null
 }
@@ -89,12 +90,19 @@ type Plan = {
  * The shape IMPLEMENT will run. `waves`/`criticalPath`/`widestWave` are null exactly when `cycle`
  * is not: a partial layering of an unschedulable graph would read as a plan that runs.
  */
+type TaskEdge = {
+  from: string
+  to: string
+  via: 'dependsOn' | 'data'
+  path: string | null
+}
 type TaskGraph = {
   tasks: number
   waves: string[][] | null
   criticalPath: number | null
   widestWave: number | null
   cycle: string[] | null
+  edges: TaskEdge[]
 }
 type Finding = {
   rule: string
@@ -267,6 +275,7 @@ const parseMarkdown = (md: string): Plan => {
       redDisposition: cellText(at('reddisposition', 'disposition')),
       dependsOn: dep && dep !== '—' && dep !== '-' ? splitList(dep) : [],
       refs: splitList(at('refs')),
+      inputs: splitList(at('inputs')),
     })
   }
 
@@ -349,6 +358,7 @@ const parseArgs = (j: any): Plan => ({
     redDisposition: typeof t.redDisposition === 'string' ? t.redDisposition : null,
     dependsOn: t.dependsOn == null ? [] : Array.isArray(t.dependsOn) ? t.dependsOn : [t.dependsOn],
     refs: t.refs ?? [],
+    inputs: Array.isArray(t.inputs) ? t.inputs : [],
     agentType: typeof t.agentType === 'string' ? t.agentType : null,
   })),
   agentFields: [
@@ -541,45 +551,95 @@ const inWritable = (root: string, path: string, globs: string[]): boolean =>
  */
 const stripLineSuffix = (file: string): string => String(file ?? '').replace(/:\d+(?:-\d+)?(?::\d+)?$/, '')
 
+const TASK_GRAPH_BEGIN = '// ── task-graph:begin (pure; plan-lint.ts compiles exactly these lines) ──'
+const TASK_GRAPH_END = '// ── task-graph:end ──'
+
+type TaskDep = { id: string; via: 'dependsOn' | 'data'; path: string | null }
+type DerivedTaskGraph = { deps: Record<string, TaskDep[]>; edges: TaskEdge[] }
+type LayeredTaskGraph<T> = { waves: T[][] | null; cycle: string[] | null }
+
+/** Compile the pure task-graph block straight out of workflow.js so there is one implementation. */
+const { deriveTaskGraph, layerTaskGraph } = ((): {
+  deriveTaskGraph: (tasks: Task[], projectDir?: string) => DerivedTaskGraph
+  layerTaskGraph: <T extends { id: string }>(
+    list: T[],
+    deps: Record<string, TaskDep[]>,
+    activeIds?: Set<string>,
+  ) => LayeredTaskGraph<T>
+} => {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const srcPath = path.join(import.meta.dir, '..', 'workflow.js')
+  const src = fs.readFileSync(srcPath, 'utf8')
+  const start = src.indexOf(TASK_GRAPH_BEGIN)
+  if (start < 0) throw new Error(`plan-lint: missing marker "${TASK_GRAPH_BEGIN}" in ${srcPath}`)
+  const afterStart = start + TASK_GRAPH_BEGIN.length
+  const end = src.indexOf(TASK_GRAPH_END, afterStart)
+  if (end < 0) throw new Error(`plan-lint: missing marker "${TASK_GRAPH_END}" in ${srcPath}`)
+  const block = src.slice(afterStart, end)
+  return new Function(`${block}\n; return { deriveTaskGraph, layerTaskGraph }`)()
+})()
+
 /**
- * Layered the way `workflow.js implementWaves` layers: Kahn rounds, tasks[] order within a wave,
- * edges to ids not in the list dropped (workflow.js treats those as already satisfied). Deriving it
- * a second way would print a shape that is not the one dispatched. A self-edge is left in, so it
- * surfaces as the cycle it is.
+ * Derived + hand-dependsOn task graph, compiled from workflow.js so lint, dispatch and execution
+ * share one layering. Hand edges to unknown ids are dropped; a self-edge stays and surfaces as a cycle.
  */
-const taskGraph = (tasks: Task[]): TaskGraph => {
+const taskGraph = (tasks: Task[], projectDir?: string): TaskGraph => {
   const ids = new Set(tasks.map(t => t.id))
-  const pending = new Map(tasks.map(t => [t.id, t.dependsOn.filter(d => ids.has(d))]))
-  const waves: string[][] = []
-  const done = new Set<string>()
-  while (pending.size) {
-    const ready = [...pending].filter(([, ds]) => ds.every(d => done.has(d))).map(([id]) => id)
-    if (!ready.length)
-      return { tasks: tasks.length, waves: null, criticalPath: null, widestWave: null, cycle: [...pending.keys()] }
-    waves.push(tasks.filter(t => ready.includes(t.id)).map(t => t.id))
-    for (const id of ready) {
-      done.add(id)
-      pending.delete(id)
-    }
+  const derived = deriveTaskGraph(tasks, projectDir)
+  const edges = derived.edges.filter(e => ids.has(e.from) && ids.has(e.to))
+  const layered = layerTaskGraph(tasks, derived.deps, ids)
+  if (layered.cycle) {
+    return { tasks: tasks.length, waves: null, criticalPath: null, widestWave: null, cycle: layered.cycle, edges }
   }
+  const waves = layered.waves!.map(w => w.map(t => t.id))
   return {
     tasks: tasks.length,
     waves,
     criticalPath: waves.length,
     widestWave: waves.reduce((m, w) => Math.max(m, w.length), 0),
     cycle: null,
+    edges,
   }
 }
 
-/** The two lines work-dispatch.sh prints; `null` when there is nothing to lay out. */
-const formatGraph = (g: TaskGraph): string | null => {
+const escMermaid = (s: string): string =>
+  s.replace(/\r?\n/g, ' ').replace(/"/g, '#quot;').replace(/\|/g, '#124;')
+
+/** Generated Mermaid wave diagram for an acyclic non-empty task graph; null otherwise. */
+const mermaidOf = (g: TaskGraph, tasks: Pick<Task, 'id' | 'name'>[] = []): string | null => {
+  if (!g.tasks || g.cycle || !g.waves) return null
+  const byId = new Map(tasks.map(t => [t.id, t]))
+  const taskLabel = (id: string): string => {
+    const raw = (byId.get(id)?.name ?? '').trim()
+    if (!raw || raw === id) return escMermaid(id)
+    const clipped = raw.length > 40 ? raw.slice(0, 40) : raw
+    return `${escMermaid(id)}: ${escMermaid(clipped)}`
+  }
+  const lines: string[] = ['```mermaid', 'flowchart LR']
+  g.waves.forEach((wave, i) => {
+    lines.push(`  subgraph W${i + 1}["wave ${i + 1}"]`)
+    for (const id of wave) lines.push(`    ${id}["${taskLabel(id)}"]`)
+    lines.push('  end')
+  })
+  for (const e of g.edges ?? []) {
+    if (e.via === 'data') lines.push(`  ${e.from} -->|${escMermaid(e.path ?? '')}| ${e.to}`)
+    else lines.push(`  ${e.from} -.->|dependsOn| ${e.to}`)
+  }
+  lines.push('```')
+  return lines.join('\n')
+}
+
+/** The two summary lines plus a generated Mermaid block when acyclic; `null` when there is nothing to lay out. */
+const formatGraph = (g: TaskGraph, tasks: Pick<Task, 'id' | 'name'>[] = []): string | null => {
   if (!g.tasks) return null
   if (g.cycle)
-    return `  waves: NONE — dependsOn cycle among ${g.cycle.join(', ')}; IMPLEMENT cannot be ordered`
-  return (
+    return `  waves: NONE — dependency cycle among ${g.cycle.join(', ')}; IMPLEMENT cannot be ordered`
+  const header =
     `  waves ${g.waves!.length}: ${g.waves!.map(w => w.join(',')).join(' | ')}\n` +
     `  critical path ${g.criticalPath} of ${g.tasks} tasks — widest wave ${g.widestWave}`
-  )
+  const diagram = mermaidOf(g, tasks)
+  return diagram ? `${header}\n${diagram}` : header
 }
 
 /** Case-insensitive: LENS_SCHEMA's enum is lowercase, so a lens instructing ``major`` is naming
@@ -684,6 +744,14 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
       for (const form of forms)
         if (coveredBy(form, t.writablePaths) && !deliverer.has(form)) deliverer.set(form, t.id)
     }
+
+  const graph = taskGraph(p.tasks, p.projectDir)
+  const depsById = new Map<string, string[]>()
+  for (const e of graph.edges) {
+    const ds = depsById.get(e.to) ?? []
+    ds.push(e.from)
+    depsById.set(e.to, ds)
+  }
 
   // R0 — scaffoldPaths is a hole in the write guard, so a scaffold that swallows a whole task's
   // writable surface is a blanket disarm wearing a declaration. The legitimate shape is narrow: the
@@ -877,15 +945,15 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
         selfGated.join(', '),
       )
 
-    // R7 — a gate that depends on another task's artifact without declaring the edge.
+    // R7 — a gate that depends on another task's artifact without an edge (hand or derived) ordering them.
     for (const a of new Set(gateArtifacts)) {
       const d = deliverer.get(a)
-      if (d && d !== t.id && !t.dependsOn.includes(d))
+      if (d && d !== t.id && !graph.edges.some(e => e.from === d && e.to === t.id))
         add(
           'dependson-missing',
           'major',
           where,
-          `gate runs \`${a}\`, delivered by ${d}, but dependsOn does not include ${d}`,
+          `gate runs \`${a}\`, delivered by ${d}, but no edge orders ${t.id} after ${d} — list \`${a}\` in inputs, or add dependsOn`,
           a,
         )
     }
@@ -990,25 +1058,28 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
 
   // R17 — a cycle is unschedulable: workflow.js throws on it after the run is already dispatched,
   // so it is worth refusing here, where the run is still armed.
-  const graph = taskGraph(p.tasks)
-  const cycle = graph.cycle
-  if (cycle)
+  if (graph.cycle) {
+    const cycleSet = new Set(graph.cycle)
+    const edgeNotes = graph.edges
+      .filter(e => cycleSet.has(e.from) && cycleSet.has(e.to))
+      .map(e => (e.via === 'dependsOn' ? `${e.to} dependsOn ${e.from}` : `${e.to} reads ${e.path} (written by ${e.from})`))
     add(
       'dependson-cycle',
       'critical',
-      `tasks ${cycle.join(' + ')}`,
-      'dependsOn contains a cycle, so IMPLEMENT cannot be ordered — a dependency is a read ordering, and a cycle means two tasks each need the other\'s output',
-      cycle.join(' → '),
+      `tasks ${graph.cycle.join(' + ')}`,
+      'dependency graph contains a cycle, so IMPLEMENT cannot be ordered — a dependency is a read ordering, and a cycle means two tasks each need the other\'s output',
+      edgeNotes.length ? edgeNotes.join('; ') : graph.cycle.join(' → '),
     )
+  }
 
   // R6 — two tasks that may run concurrently must not write the same paths.
-  /** Does `from` transitively depend on `target`? Cycles terminate via the visited set. */
-  const reaches = (from: Task | undefined, target: string, seen = new Set<string>()): boolean => {
-    if (!from || seen.has(from.id)) return false
-    seen.add(from.id)
-    return from.dependsOn.some(d => d === target || reaches(byId.get(d), target, seen))
+  /** Does `from` transitively depend on `target` (derived or hand)? Cycles terminate via the visited set. */
+  const reaches = (from: string, target: string, seen = new Set<string>()): boolean => {
+    if (seen.has(from)) return false
+    seen.add(from)
+    return (depsById.get(from) ?? []).some(d => d === target || reaches(d, target, seen))
   }
-  const related = (a: Task, b: Task): boolean => reaches(a, b.id) || reaches(b, a.id)
+  const related = (a: Task, b: Task): boolean => reaches(a.id, b.id) || reaches(b.id, a.id)
   for (let i = 0; i < p.tasks.length; i++)
     for (let j = i + 1; j < p.tasks.length; j++) {
       const a = p.tasks[i]
@@ -1215,7 +1286,7 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
           'exhibits-bundled',
           'minor',
           'tasks',
-          `plan declares ${exhibitCount} exhibits but ${reasons.join(' and ')}, so work cannot parallelize them. Split into a master-data task, one task per table/figure group writing only its own files and depending only on the data task, and a final assembly task.`,
+          `plan declares ${exhibitCount} exhibits but ${reasons.join(' and ')}, so work cannot parallelize them. Split into a master-data task, one task per table/figure group writing only its own files and listing the data task's output in \`inputs\` (the edge is derived), and a final assembly task.`,
         )
       }
     }
@@ -1594,7 +1665,7 @@ const main = async () => {
     process.exit(2)
   }
   if (asGraph) {
-    const line = formatGraph(taskGraph(plan.tasks))
+    const line = formatGraph(taskGraph(plan.tasks, plan.projectDir), plan.tasks)
     if (line) console.log(line)
     process.exit(0)
   }
@@ -1609,7 +1680,7 @@ const main = async () => {
   const findings = await lint(plan)
   if (asJson) {
     console.log(
-      JSON.stringify({ path, tasks: plan.tasks.length, graph: taskGraph(plan.tasks), findings }, null, 2),
+      JSON.stringify({ path, tasks: plan.tasks.length, graph: taskGraph(plan.tasks, plan.projectDir), findings }, null, 2),
     )
   } else {
     const order = { critical: 0, major: 1, minor: 2 }
@@ -1628,4 +1699,4 @@ const main = async () => {
 
 if (import.meta.main) main()
 
-export { lint, parseMarkdown, parsePlanMarkdown, parseArgs, runContext, taskGraph, formatGraph, commandsIn, coveredBy, stripLineSuffix, workflowOf, covers, runnerTargets, scriptReaches, type Plan, type Finding, type TaskGraph }
+export { lint, parseMarkdown, parsePlanMarkdown, parseArgs, runContext, taskGraph, formatGraph, mermaidOf, commandsIn, coveredBy, stripLineSuffix, workflowOf, covers, runnerTargets, scriptReaches, type Plan, type Finding, type TaskGraph, type TaskEdge }
