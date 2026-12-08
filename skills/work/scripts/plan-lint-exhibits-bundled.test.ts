@@ -103,13 +103,15 @@ test('(i-b) bundling task detected even when widest wave >= 2 and when writableP
   expect(f[0].message).not.toContain('every wave holds one task')
 })
 
-test('(ii) Exhibits manifest with 4 rows and two serial tasks fires exhibits-bundled', async () => {
+test('(ii) paper-mode Exhibits manifest with 4 rows and two serial tasks fires a blocking (major) exhibits-bundled', async () => {
   const t1 = makeTask({ id: 'T1', writablePaths: ['scripts/estimates.py'] })
   const t2 = makeTask({ id: 'T2', dependsOn: ['T1'], writablePaths: ['paper/book.typ'] })
   const f = await bundled(makePlan(EXHIBITS_4, [t1, t2]))
   expect(f.length).toBe(1)
   expect(f[0].rule).toBe('exhibits-bundled')
-  expect(f[0].severity).toBe('minor')
+  expect(f[0].severity).toBe('major')
+  expect(f[0].message).toContain('paper-mode')
+  expect(f[0].message).toContain('serially')
   expect(f[0].where).toBe('tasks')
   expect(f[0].message).toContain('every wave holds one task')
 })
@@ -176,4 +178,63 @@ test('(vi) exhibits-bundled severity is minor so it does not count as blocking',
   expect(ex[0].severity).toBe('minor')
   const blocking = ex.filter(f => f.severity === 'critical' || f.severity === 'major')
   expect(blocking).toEqual([])
+})
+
+// Paper-mode serial clause is blocking (major); every other case stays advisory (minor).
+const serialTasks = () => [
+  makeTask({ id: 'T1', writablePaths: ['scripts/estimates.py'] }),
+  makeTask({ id: 'T2', dependsOn: ['T1'], writablePaths: ['paper/book.typ'] }),
+]
+
+test('(R31-a) paper-mode + 2 manifest exhibits + serial plan is major and names the split recipe', async () => {
+  const two = EXHIBITS_4.replace('| Table 3 | robustness | — |\n| Figure 1 | line | R1 |', '').trimEnd()
+  const f = await bundled(makePlan(two, serialTasks()))
+  expect(f.length).toBe(1)
+  expect(f[0].severity).toBe('major')
+  expect(f[0].message).toContain('every exhibit serially')
+  expect(f[0].message).toContain('one task per table/figure group')
+})
+
+test('(R31-b) same serial plan without Mode: paper stays minor', async () => {
+  for (const mode of ['Mode: exploratory', '']) {
+    const body = EXHIBITS_4.replace('Mode: paper', mode)
+    const f = await bundled(makePlan(body, serialTasks()))
+    expect(f.length).toBe(1)
+    expect(f[0].severity).toBe('minor')
+  }
+})
+
+test('(R31-c) paper-mode with a 2-wide exhibit wave but a task covering 2 Data Outputs stays minor', async () => {
+  const tasks = [
+    makeTask({ id: 'T1', name: 'master-data', writablePaths: ['scripts/build_data.py', 'data/processed/panel.parquet'] }),
+    makeTask({ id: 'T2', name: 'tables', dependsOn: ['T1'], writablePaths: ['scripts/t12.py', 'data/output/table1.csv', 'data/output/table2.csv'] }),
+    makeTask({ id: 'T3', name: 'table3', dependsOn: ['T1'], writablePaths: ['scripts/t3.py', 'data/output/table3.csv'] }),
+  ]
+  const f = await bundled(makePlan(`${EXHIBITS_4}\n\n${DATA_OUTPUTS_3}`, tasks))
+  expect(f.length).toBe(1)
+  expect(f[0].severity).toBe('minor')
+  expect(f[0].message).not.toContain('every wave holds one task')
+})
+
+test('(R31-d) paper-mode with a single manifest exhibit and a serial plan has no finding', async () => {
+  const one = [
+    '## Exhibits',
+    '',
+    'Mode: paper',
+    '',
+    '| Exhibit | Role | Result |',
+    '|---|---|---|',
+    '| Table 1 | sample | — |',
+  ].join('\n')
+  expect(await bundled(makePlan(one, serialTasks()))).toEqual([])
+})
+
+test('(R31-e) a paper-mode plan that both bundles and serializes is major, exactly one finding', async () => {
+  const t1 = makeTask({
+    id: 'T1',
+    writablePaths: ['scripts/all_tables.py', 'data/output/table1.csv', 'data/output/table2.csv', 'data/output/table3.csv'],
+  })
+  const f = await bundled(makePlan(`${EXHIBITS_4}\n\n${DATA_OUTPUTS_3}`, [t1]))
+  expect(f.length).toBe(1)
+  expect(f[0].severity).toBe('major')
 })

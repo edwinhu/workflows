@@ -57,12 +57,20 @@ still escalates). The amendment appends to the dispatch block's top-level `amend
 hash moves and redispatch archives an amended snapshot for the gates while keeping the approved snapshot.
 Unparseable table: `data-outputs-unparseable`.
 
-`exhibits-bundled` (R31, `minor`, advisory) applies only to `workflow: ds` plans with at least two
+`exhibits-bundled` (R31) applies only to `workflow: ds` plans with at least two
 exhibits — counted from the data rows of `## Exhibits` (regardless of `Mode:`), or `## Data Outputs`
 when no manifest table is present. It fires once at `tasks` when any single task's `writablePaths`
 cover at least two Data Outputs paths or when `taskGraph` has no wave with two or more tasks, and
 recommends splitting into a master-data task, parallel per-exhibit tasks with disjoint outputs, and an
-assembly task.
+assembly task. The serial clause is `major` (blocks dispatch) when `## Exhibits` declares `Mode: paper`
+with at least two manifest rows; the bundler clause, and every exploratory or no-`Mode` plan, stays `minor`.
+
+`scripts/plan-eval.ts` is an advisory measurement tool, not a gate or a tier: nothing dispatches or blocks on it.
+`metrics <plan.md>` computes a plan's wave count and widest wave, which tasks own which `## Exhibits` rows
+(read from task names and `writablePaths` only), the multi-exhibit tasks, the R31 count and the blocking-finding
+count. `run --project D --goal G --venue V --out O` has a read-only headless planner write the plan, measures it,
+asks one no-tools reviewer for a split, and measures the split with the same function; `table <root>` tabulates
+the runs. It refuses an `--out` inside the project and records any project change as `project-diff.txt`.
 
 `plan-only-check-fails` (R29, `major`) also reads the tree. A constraint that declares
 `INPUTS = "plan"` reads nothing but the plan, and no task may edit the plan, so once it fails it fails
