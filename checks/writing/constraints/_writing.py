@@ -8,6 +8,8 @@ A nested register's constraints (writing/legal, writing/econ, writing/general) i
 from __future__ import annotations
 
 import fnmatch
+import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -20,8 +22,10 @@ for _d in (PLUGIN / "checks" / "ds" / "constraints", PLUGIN / "scripts"):
 import prose_extract
 from _contract import emit, expand, files_main, parse, rel
 
-__all__ = ["PLUGIN", "emit", "expand", "guarded", "main", "markdown", "parse", "prose", "prose_extract",
-           "rel", "table_main"]
+__all__ = ["PLUGIN", "declared_placeholders", "emit", "expand", "guarded", "main", "markdown", "parse", "plan_intent",
+           "prose", "prose_extract", "rel", "table_main", "writing_stage"]
+STAGES = ("draft", "final")
+_INTENT = re.compile(r"(?ms)^##\s+Writing Intent\s*$(.*?)(?=^##\s|\Z)")
 
 
 def markdown(path: Path) -> bool:
@@ -59,3 +63,45 @@ def table_main(name, table, ignore_case=True) -> int:
         return out
 
     return main(name, check, prose)
+
+
+def plan_intent(plan) -> dict[str, str]:
+    """The plan's `## Writing Intent` labeled fields (keys lower-cased), parsed by writing_section_index's own reader;
+    {} with no plan or no such section. A `- **Stage:** final` line's bold is stripped from the value."""
+    if not plan:
+        return {}
+    m = _INTENT.search(Path(plan).read_text(encoding="utf-8", errors="replace"))
+    if not m:
+        return {}
+    scripts = str(PLUGIN / "skills" / "writing" / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from writing_section_index import _labeled_values
+    return {k: v.lstrip("*").strip() for k, v in _labeled_values(m.group(1), "Writing Intent", []).items()}
+
+
+def writing_stage(plan) -> str:
+    """"final" when env WRITING_FINAL=1 or the plan's Writing Intent says `Stage: final`, else "draft" (also when
+    absent). ValueError on any other Stage: an unreadable stage is could-not-run, never a guess."""
+    stage = plan_intent(plan).get("stage", "draft").lower()
+    if stage not in STAGES:
+        raise ValueError(f"Writing Intent `Stage:` must be draft or final, not {stage!r}")
+    return "final" if os.environ.get("WRITING_FINAL") == "1" else stage
+
+
+def declared_placeholders(plan) -> set[str]:
+    """The placeholders left on purpose: the plan's Writing Intent `Placeholders:` (comma-separated, backticks
+    stripped, `none` for none) and env WRITING_PLACEHOLDERS, a JSON array of strings (ValueError otherwise)."""
+    raw = plan_intent(plan).get("placeholders", "")
+    out = {s.strip().strip("`").strip() for s in raw.split(",")}
+    out = {s for s in out if s and s.lower() != "none"}
+    env = os.environ.get("WRITING_PLACEHOLDERS", "")
+    if env:
+        try:
+            v = json.loads(env)
+        except ValueError:
+            v = None
+        if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+            raise ValueError(f"WRITING_PLACEHOLDERS must be a JSON array of strings, not {env!r}")
+        out |= set(v)
+    return out

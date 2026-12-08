@@ -15,6 +15,10 @@ list and blocks only on `severity == "hard"`, so a soft advisory can never fail 
 
 Unparsed is UNCHECKED, never clean — every one of those paths exits non-zero.
 
+A placeholder span (system `wikipedia-template-artifacts`) follows that constraint's own rule: dropped when the
+plan's `Placeholders:` or env WRITING_PLACEHOLDERS declares its text, advisory in a drafting round, hard only on a
+final pass (`Stage: final` or WRITING_FINAL=1); a malformed stage or declaration is a gate defect.
+
 `--with lxml --with pyyaml` is not decoration: the engine reaches lxml through
 prose_extract.py and PyYAML through diction.yaml, and raises SystemExit without them.
 
@@ -26,6 +30,7 @@ Exit codes: 0 clean · 1 blocked (a hard span) · 2 gate defect.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import subprocess
@@ -39,6 +44,20 @@ ENGINE = Path(os.environ.get("WRITING_PROSE_ENGINE")
 RUNNER = ["uv", "run", "--with", "lxml", "--with", "pyyaml", "python3"]
 
 INDEX = Path(__file__).resolve().parent / "writing_section_index.py"
+CONSTRAINTS = Path(__file__).resolve().parents[3] / "checks" / "writing" / "constraints"
+sys.path.insert(0, str(CONSTRAINTS))
+from _writing import declared_placeholders, writing_stage  # noqa: E402  the constraints' one stage/declaration parser
+
+
+def _placeholder_system() -> str:
+    """The AUDIT_SYSTEM prose-audit files the placeholder table under, read from the constraint that declares it."""
+    spec = importlib.util.spec_from_file_location("wta", CONSTRAINTS / "wikipedia-template-artifacts.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.AUDIT_SYSTEM
+
+
+PLACEHOLDER_SYSTEM = _placeholder_system()
 
 EXIT_CLEAN = 0
 EXIT_BLOCKED = 1
@@ -49,8 +68,8 @@ class GateDefect(Exception):
     """The engine could not be run, or its output could not be read for severity."""
 
 
-def draft_paths(project: Path) -> list[Path]:
-    """The `draftFile` of every section the canonical section index reads from the project's plan."""
+def draft_paths(project: Path) -> tuple[list[Path], str]:
+    """(the `draftFile` of every section the canonical section index reads, the plan path it selected)."""
     proc = subprocess.run(
         [sys.executable, str(INDEX), str(project)], capture_output=True, text=True, timeout=120)
     try:
@@ -61,7 +80,35 @@ def draft_paths(project: Path) -> list[Path]:
     if not out:
         raise GateDefect(f"the section index read no section from {project}: "
                          + "; ".join(index.get("violations") or ["no violation reported"]))
-    return out
+    return out, index.get("planPath") or ""
+
+
+def placeholder_rule(plan: str) -> tuple[bool, set[str]]:
+    """(final pass?, declared placeholders) from the plan and env, through the constraint's own helpers."""
+    try:
+        return writing_stage(plan or None) == "final", declared_placeholders(plan or None)
+    except (ValueError, OSError) as error:
+        raise GateDefect(f"cannot read the writing stage or declared placeholders: {error}") from error
+
+
+def apply_placeholder_rule(hard, soft, final: bool, declared: set[str]):
+    """Drop declared placeholder spans; demote the rest to soft unless this is a final pass.
+    Only a span whose every contributor is the placeholder system qualifies: a merged span keeps its severity."""
+    def placeholder(span: dict) -> bool:
+        return set(span.get("systems") or [span.get("system")]) == {PLACEHOLDER_SYSTEM}
+
+    keep_hard, keep_soft = [], []
+    for pairs, is_hard in ((hard, True), (soft, False)):
+        for name, span in pairs:
+            if not placeholder(span):
+                (keep_hard if is_hard else keep_soft).append((name, span))
+            elif span.get("quote") in declared:
+                continue
+            elif is_hard and final:
+                keep_hard.append((name, span))
+            else:
+                keep_soft.append((name, {**span, "severity": "soft"}))
+    return keep_hard, keep_soft
 
 
 def run_engine(drafts: list[Path], style: str, engine: Path) -> tuple[str, str, int]:
@@ -131,7 +178,8 @@ def _show(kind: str, pairs: list[tuple[str, dict]], out) -> None:
 
 def gate(project: Path, style: str, engine: Path = ENGINE, out=sys.stdout) -> int:
     try:
-        drafts = draft_paths(project)
+        drafts, plan = draft_paths(project)
+        final, declared = placeholder_rule(plan)
         present = [d for d in drafts if d.is_file()]
         absent = [d for d in drafts if not d.is_file()]
         if absent:
@@ -140,7 +188,7 @@ def gate(project: Path, style: str, engine: Path = ENGINE, out=sys.stdout) -> in
             raise GateDefect("no draft named by `## Section Outputs` exists on disk")
         stdout, stderr, returncode = run_engine(present, style, engine)
         results = parse_results(stdout)
-        hard, soft = split_spans(results)
+        hard, soft = apply_placeholder_rule(*split_spans(results), final, declared)
     except GateDefect as defect:
         print(f"PROSE-HARD GATE DEFECT: {defect}", file=out)
         print("An unparseable or unrunnable prose audit is UNCHECKED, never clean.", file=out)

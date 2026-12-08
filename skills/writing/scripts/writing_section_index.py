@@ -535,6 +535,9 @@ def build_index(project_or_planning: Path) -> IndexResult:
     result.style = intent.get("domain", "unspecified").lower()
     if result.style not in {"legal", "econ", "general"}:
         result.violations.append("Writing Intent `Domain:` must be legal, econ, or general.")
+    stage = intent.get("stage")
+    if stage is not None and stage.lstrip("*").strip().lower() not in {"draft", "final"}:
+        result.violations.append("Writing Intent `Stage:` must be draft or final.")
 
     noncanonical_claims = sorted(
         {
