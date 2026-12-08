@@ -145,7 +145,8 @@ Eight domain requirements on the plan:
   master-data task first; then one task per table or figure group, each writing only its own files (its
   script and outputs, so `writablePaths` do not overlap) and listing the data task's output in `inputs`;
   then a book-assembly task listing the exhibit files it reads in `inputs` — the graph is derived from
-  those, so the exhibit tasks run in one wave.
+  those, so the exhibit tasks run in one wave. A serial `Mode: paper` plan with two or more exhibits is
+  refused at plan-lint (`exhibits-bundled`, `major`).
 - **A `## Review Surfaces` section** naming the concrete tables, figures, notebook exports,
   diagnostics, or decisions the user will inspect during human review.
 - **`refs` on every task row and on the lens** — required, may be empty. `work`'s spine does not validate it;

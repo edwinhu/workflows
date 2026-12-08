@@ -1262,7 +1262,8 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
   }
 
   // R31 — a ds plan with >= 2 exhibits whose tasks bundle multiple Data Outputs or serialize into
-  // 1-task waves cannot parallelize in `work`'s wave runner. Advisory (`minor`), never blocking.
+  // 1-task waves cannot parallelize in `work`'s wave runner. Advisory (`minor`), except the serial
+  // clause of a `Mode: paper` plan with >= 2 manifest exhibits, which blocks (`major`).
   if (wf === 'ds' && p.planText && p.tasks.length > 0) {
     const exhibitRows = sectionTableRows(p.planText, /^##\s+Exhibits\s*$/i, ['exhibit', 'role', 'result'])
       .filter(r => r.exhibit)
@@ -1282,11 +1283,16 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
           ? `task ${bundlers[0].id} covers ${bundlers[0].count} Data Outputs`
           : `${bundlers.map(b => `${b.id} (${b.count} outputs)`).join(', ')} each cover multiple Data Outputs`
         const reasons = [...(bundlers.length ? [bundledDesc] : []), ...(serial ? ['every wave holds one task'] : [])]
+        const paperMode = sectionText(p.planText, /^##\s+Exhibits\s*$/i).split('\n').some(l => /^\s*Mode:\s*paper\s*$/i.test(l))
+        const blocking = serial && paperMode && exhibitRows.length >= 2
+        const recipe = `Split into a master-data task, one task per table/figure group writing only its own files and listing the data task's output in \`inputs\` (the edge is derived), and a final assembly task.`
         add(
           'exhibits-bundled',
-          'minor',
+          blocking ? 'major' : 'minor',
           'tasks',
-          `plan declares ${exhibitCount} exhibits but ${reasons.join(' and ')}, so work cannot parallelize them. Split into a master-data task, one task per table/figure group writing only its own files and listing the data task's output in \`inputs\` (the edge is derived), and a final assembly task.`,
+          blocking
+            ? `paper-mode plan declares ${exhibitCount} exhibits but ${reasons.join(' and ')}, so work runs every exhibit serially. ${recipe}`
+            : `plan declares ${exhibitCount} exhibits but ${reasons.join(' and ')}, so work cannot parallelize them. ${recipe}`,
         )
       }
     }
@@ -1699,4 +1705,4 @@ const main = async () => {
 
 if (import.meta.main) main()
 
-export { lint, parseMarkdown, parsePlanMarkdown, parseArgs, runContext, taskGraph, formatGraph, mermaidOf, commandsIn, coveredBy, stripLineSuffix, workflowOf, covers, runnerTargets, scriptReaches, type Plan, type Finding, type TaskGraph, type TaskEdge }
+export { lint, parseMarkdown, parsePlanMarkdown, parseArgs, runContext, taskGraph, formatGraph, mermaidOf, commandsIn, coveredBy, stripLineSuffix, workflowOf, covers, runnerTargets, scriptReaches, sectionTableRows, type Task, type Plan, type Finding, type TaskGraph, type TaskEdge }
