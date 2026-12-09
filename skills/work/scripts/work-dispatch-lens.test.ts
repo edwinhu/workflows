@@ -108,6 +108,8 @@ function env(dir: string, extra: Record<string, string> = {}): Record<string, st
     WORK_HOLD_JUDGE_TOKEN: 'test-token',
     FARM_OUTCOMES: join(dir, 'farm-outcomes.jsonl'),
     WORK_FARM: '/bin/false',
+    // reviewProvider falls back to the user's plugin option; never read the real settings.json
+    WORKFLOWS_USER_SETTINGS: join(dir, 'no-user-settings.json'),
     ...extra,
   }
 }
@@ -448,6 +450,199 @@ describe('work-redispatch.sh refuses a bad lensProvider and spends nothing', () 
     expect(r.code).not.toBe(0)
     expect(r.stderr).toMatch(/lensProvider/)
     expect(r.stderr).toMatch(/review/)
+    await expectSpentNothing(f, before)
+  })
+})
+
+// ------------------------------------------------- reviewProvider, the folder-level reviewer setting
+/**
+ * `.claude-workflows.json` `reviewProvider` P, found by walking up from projectDir: the lens is
+ * resolved as if the plan said lensProvider P, and args.verifierModel takes the model of a review row
+ * with provider P, recorded as routing.verifier. A plan's lensProvider / lens.model / lensModel /
+ * verifierModel always wins over the config. No config: the args are exactly as without this feature.
+ */
+
+const GEMINI_REVIEW = 'gemini-3.8-flash-tiered'
+
+function reviewConfig(dir: string, value: unknown) {
+  const p = join(dir, '.claude-workflows.json')
+  writeFileSync(p, JSON.stringify({ farmOutOnly: true, reviewProvider: value }))
+  return p
+}
+
+const reviewersLine = (model: string, cfg: string, provider = 'gemini') =>
+  `reviewers: ${provider} ${model} (from ${cfg})`
+
+describe('work-dispatch.sh, reviewProvider in .claude-workflows.json', () => {
+  test('config gemini: lens and verifiers are the gemini review candidate; one line names them', async () => {
+    const f = dispatchFixture()
+    const cfg = reviewConfig(f.dir, 'gemini')
+    const r = await dispatch(f)
+    expect({ code: r.code, stderr: r.code === 0 ? '' : r.stderr }).toEqual({ code: 0, stderr: '' })
+    const review = expectRoundCalls(calls(f.log), 'gemini')
+    const a = readJson(f.argsPath)
+    expect(a.routing.kindModels.review).toBe(GEMINI_REVIEW)
+    expectConstrained(a.routing.decisions.review, LENS.gemini)
+    expect(a.verifierModel).toBe(GEMINI_REVIEW)
+    expect(a.routing.verifier).toEqual({ model: GEMINI_REVIEW, provider: 'gemini', source: 'config', file: cfg })
+    expect(JSON.parse(review.stdout).model).toBe(GEMINI_REVIEW)
+    expect('lensProvider' in a).toBe(false)
+    expect('model' in a.lens).toBe(false)
+    expect(r.stdout.split('\n').filter(l => l.startsWith('reviewers:'))).toEqual([reviewersLine(GEMINI_REVIEW, cfg)])
+  })
+
+  test('config gemini under --provider codex: one route.ts call; lens.model and verifierModel are gemini', async () => {
+    const f = dispatchFixture()
+    const cfg = reviewConfig(f.dir, 'gemini')
+    const r = await dispatch(f, ['--provider', 'codex'])
+    expect({ code: r.code, stderr: r.code === 0 ? '' : r.stderr }).toEqual({ code: 0, stderr: '' })
+    const log = calls(f.log)
+    expect(log).toHaveLength(1)
+    expect(log[0].row).toMatchObject({ kind: 'review', provider: 'gemini' })
+    const decision = JSON.parse(log[0].stdout)
+    const a = readJson(f.argsPath)
+    expect(a.routing).toEqual({
+      source: 'flag', provider: 'codex', lens: decision,
+      verifier: { model: GEMINI_REVIEW, provider: 'gemini', source: 'config', file: cfg },
+    })
+    expect(a.lens).toEqual({ ...PLAN_LENS, model: GEMINI_REVIEW })
+    expect(a.verifierModel).toBe(GEMINI_REVIEW)
+    expect('lensModel' in a).toBe(false)
+    expect(r.stdout).toContain(reviewersLine(GEMINI_REVIEW, cfg))
+  })
+
+  test('a config in a parent of projectDir is found by the walk', async () => {
+    const parent = tmp('review-parent-')
+    const cfg = reviewConfig(parent, 'gemini')
+    const dir = join(parent, 'proj')
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    redScript(dir)
+    const f = { dir, plan: planFile(dir, 'lens-run', cleanArgs(dir)), argsPath: join(dir, '.work', 'lens-run', 'args.preview.json') }
+    const r = await dispatch(f)
+    expect(r.code).toBe(0)
+    expect(readJson(f.argsPath).verifierModel).toBe(GEMINI_REVIEW)
+    expect(r.stdout).toContain(reviewersLine(GEMINI_REVIEW, cfg))
+  })
+
+  test('explicit plan lensProvider codex wins for the lens; verifiers still take the config gemini', async () => {
+    const f = dispatchFixture({ lensProvider: 'codex' })
+    const cfg = reviewConfig(f.dir, 'gemini')
+    const r = await dispatch(f)
+    expect({ code: r.code, stderr: r.code === 0 ? '' : r.stderr }).toEqual({ code: 0, stderr: '' })
+    const a = readJson(f.argsPath)
+    expect(a.lensProvider).toBe('codex')
+    expect(a.routing.kindModels.review).toBe('gpt-6.1-sol')
+    expect(a.verifierModel).toBe(GEMINI_REVIEW)
+    expect(a.routing.verifier).toEqual({ model: GEMINI_REVIEW, provider: 'gemini', source: 'config', file: cfg })
+    const rows = calls(f.log).map(c => c.row).filter(row => 'provider' in row)
+    expect(rows.map(row => row.provider).sort()).toEqual(['codex', 'gemini'])
+  })
+
+  test('explicit plan verifierModel wins; the lens still takes the config', async () => {
+    const f = dispatchFixture({ verifierModel: 'claude-opus-5-5' })
+    reviewConfig(f.dir, 'gemini')
+    const r = await dispatch(f)
+    expect(r.code).toBe(0)
+    const a = readJson(f.argsPath)
+    expect(a.verifierModel).toBe('claude-opus-5-5')
+    expect('verifier' in a.routing).toBe(false)
+    expect(a.routing.kindModels.review).toBe(GEMINI_REVIEW)
+  })
+
+  test('explicit lens.model and verifierModel: the config changes nothing and calls no extra route', async () => {
+    const lens = { ...PLAN_LENS, model: 'claude-opus-5-5' }
+    const f = dispatchFixture({ lens, verifierModel: 'claude-sonnet-5-5' })
+    reviewConfig(f.dir, 'gemini')
+    const r = await dispatch(f)
+    expect(r.code).toBe(0)
+    const a = readJson(f.argsPath)
+    expect(a.lens).toEqual(lens)
+    expect(a.verifierModel).toBe('claude-sonnet-5-5')
+    expect('verifier' in a.routing).toBe(false)
+    expect(calls(f.log).filter(c => 'provider' in c.row)).toEqual([])
+  })
+
+  test('no config: args carry no verifierModel or routing.verifier, no reviewers line, no provider on any row', async () => {
+    const f = dispatchFixture()
+    const r = await dispatch(f)
+    expect(r.code).toBe(0)
+    const a = readJson(f.argsPath)
+    expect('verifierModel' in a).toBe(false)
+    expect(Object.keys(a.routing).sort()).toEqual(['decisions', 'kindModels', 'source'])
+    expect(r.stdout).not.toContain('reviewers:')
+    expect(calls(f.log).filter(c => 'provider' in c.row)).toEqual([])
+  })
+
+  test('a bad reviewProvider: exit 3, stderr names the file and the key, no args.json', async () => {
+    const f = dispatchFixture()
+    const cfg = reviewConfig(f.dir, 'openai')
+    const r = await dispatch(f)
+    expect(r.code).toBe(3)
+    expect(r.stderr).toContain(cfg)
+    expect(r.stderr).toContain('reviewProvider')
+    expect(existsSync(f.argsPath)).toBe(false)
+  })
+
+  test('a route.ts refusal for the config provider: exit 3, no args.json', async () => {
+    const f = dispatchFixture()
+    reviewConfig(f.dir, 'codex')
+    const r = await dispatch(f, [], { ROUTING_TABLE: codexRefuses() })
+    expect(r.code).toBe(3)
+    expect(r.stderr).toMatch(/reviewProvider codex/)
+    expect(existsSync(f.argsPath)).toBe(false)
+  })
+})
+
+describe('work-redispatch.sh, reviewProvider in .claude-workflows.json', () => {
+  test('config gemini: round 2 re-resolves; a previous config verifierModel is replaced, not taken as explicit', async () => {
+    const f = redispatchFixture()
+    const cfg = reviewConfig(f.dir, 'gemini')
+    const prior = readJson(f.args)
+    writeFileSync(f.args, JSON.stringify({
+      ...prior, verifierModel: 'stale-v',
+      routing: { ...prior.routing, verifier: { model: 'stale-v', provider: 'gemini', source: 'config', file: cfg } },
+    }, null, 2) + '\n')
+    const r = await redispatch(f)
+    expect({ code: r.code, stderr: r.code === 0 ? '' : r.stderr }).toEqual({ code: 0, stderr: '' })
+    expectRoundCalls(calls(f.log), 'gemini')
+    const a = readJson(f.args)
+    expect(a.routing.kindModels.review).toBe(GEMINI_REVIEW)
+    expect(a.verifierModel).toBe(GEMINI_REVIEW)
+    expect(a.routing.verifier).toEqual({ model: GEMINI_REVIEW, provider: 'gemini', source: 'config', file: cfg })
+    expect(r.stdout).toContain(reviewersLine(GEMINI_REVIEW, cfg))
+  })
+
+  test('config removed: a previous round\'s config verifierModel does not survive', async () => {
+    const f = redispatchFixture()
+    const prior = readJson(f.args)
+    writeFileSync(f.args, JSON.stringify({
+      ...prior, verifierModel: 'stale-v',
+      routing: { ...prior.routing, verifier: { model: 'stale-v', provider: 'gemini', source: 'config', file: '/gone' } },
+    }, null, 2) + '\n')
+    const r = await redispatch(f)
+    expect(r.code).toBe(0)
+    const a = readJson(f.args)
+    expect('verifierModel' in a).toBe(false)
+    expect('verifier' in a.routing).toBe(false)
+  })
+
+  test('explicit plan verifierModel survives round 2 under a config', async () => {
+    const f = redispatchFixture({ verifierModel: 'claude-opus-5-5' })
+    reviewConfig(f.dir, 'gemini')
+    const r = await redispatch(f)
+    expect(r.code).toBe(0)
+    const a = readJson(f.args)
+    expect(a.verifierModel).toBe('claude-opus-5-5')
+    expect(a.routing.kindModels.review).toBe(GEMINI_REVIEW)
+  })
+
+  test('a bad reviewProvider: exit 3, nothing spent', async () => {
+    const f = redispatchFixture()
+    reviewConfig(f.dir, 'openai')
+    const before = readFileSync(f.args, 'utf8')
+    const r = await redispatch(f)
+    expect(r.code).toBe(3)
+    expect(r.stderr).toContain('reviewProvider')
     await expectSpentNothing(f, before)
   })
 })

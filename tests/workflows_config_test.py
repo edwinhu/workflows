@@ -161,3 +161,72 @@ def test_surface_settings_raises_value_error_on_invalid(world, monkeypatch):
         mod.surface_settings(world["start"])
     assert str(repo_file) in str(exc.value)
     assert "surface" in str(exc.value)
+
+
+# ------------------------------------------------------------------ reviewProvider (`get`)
+
+
+def get_cli(world, key="reviewProvider"):
+    return subprocess.run(
+        [sys.executable, str(CONFIG), "get", key, "--start", str(world["start"])],
+        capture_output=True, text=True, env=world["env"], check=False, timeout=30,
+    )
+
+
+def test_review_provider_absent_is_null(world):
+    r = get_cli(world)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {"key": "reviewProvider", "value": None, "source": "default", "file": None}
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex", "gemini"])
+def test_review_provider_from_the_nearest_repo_file(world, provider):
+    repo_file = world["home"] / "proj" / ".claude-workflows.json"
+    repo_file.write_text(json.dumps({"farmOutOnly": True, "reviewProvider": provider}))
+    (world["home"] / "proj" / "sub" / ".claude-workflows.json").write_text(json.dumps({"surface": "m365"}))
+    r = get_cli(world)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {"key": "reviewProvider", "value": provider, "source": "repo",
+                                    "file": str(repo_file)}
+
+
+@pytest.mark.parametrize("bad", ["openai", "Gemini", None, 3])
+def test_review_provider_invalid_exits_2_naming_file_and_key(world, bad):
+    repo_file = world["home"] / "proj" / ".claude-workflows.json"
+    repo_file.write_text(json.dumps({"reviewProvider": bad}))
+    r = get_cli(world)
+    assert r.returncode == 2, f"exit {r.returncode}: {r.stderr}"
+    assert str(repo_file) in r.stderr
+    assert "reviewProvider" in r.stderr
+    assert r.stdout.strip() == ""
+
+
+def test_get_refuses_an_unknown_key(world):
+    r = get_cli(world, "colour")
+    assert r.returncode == 2
+    assert "colour" in r.stderr
+
+
+def test_surface_output_is_unchanged_by_review_provider(world):
+    """`surface` callers parse exactly these keys; reviewProvider, valid or not, never reaches them."""
+    repo_file = world["home"] / "proj" / ".claude-workflows.json"
+    repo_file.write_text(json.dumps({"reviewProvider": "gemini"}))
+    out = settings_ok(world)
+    assert set(out) == {"surface", "reviewPlan", "source"}
+    assert set(out["source"]) == {"surface", "reviewPlan"}
+    repo_file.write_text(json.dumps({"reviewProvider": "openai"}))
+    assert set(settings_ok(world)) == {"surface", "reviewPlan", "source"}
+
+
+def test_review_provider_function(world, monkeypatch):
+    monkeypatch.setenv("HOME", str(world["home"]))
+    monkeypatch.setenv("WORKFLOWS_USER_SETTINGS", str(world["settings"]))
+    mod = load_module()
+    assert mod.setting(world["start"], "reviewProvider") == (None, "default", None)
+    repo_file = world["home"] / "proj" / ".claude-workflows.json"
+    repo_file.write_text(json.dumps({"reviewProvider": "gemini"}))
+    assert mod.setting(world["start"], "reviewProvider") == ("gemini", "repo", repo_file)
+    repo_file.write_text(json.dumps({"reviewProvider": "nope"}))
+    with pytest.raises(ValueError) as exc:
+        mod.setting(world["start"], "reviewProvider")
+    assert str(repo_file) in str(exc.value) and "reviewProvider" in str(exc.value)

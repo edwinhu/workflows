@@ -897,11 +897,17 @@ PY
 # A route.ts failure for any kind, or a refused lensProvider, exits 3 with the args file untouched:
 # nothing may launch on a partial map. The row reaches route.ts as ONE argv element, built by
 # json.dumps — never a shell string.
+# reviewProvider P in .claude-workflows.json (workflows_config.py, walked up from projectDir) stands in
+# for the plan on both reviewers: the lens takes P as lensProvider unless the plan names lensProvider,
+# lens.model or lensModel; the verifiers take the model of a review row with provider P as
+# args.verifierModel, recorded as routing.verifier, unless the plan names verifierModel. A verifierModel
+# matching last round's routing.verifier is this dispatcher's own and is re-resolved, never kept as the
+# plan's. A bad value or a route.ts refusal for P exits 3; no config leaves the args as they were.
 resolve_routing() {
-  python3 - "$1" "$2" "${3:-}" "$PLUGIN_ROOT/scripts/lib/route.ts" <<'PY'
-import json, os, subprocess, sys
+  python3 - "$1" "$2" "${3:-}" "$PLUGIN_ROOT/scripts/lib/route.ts" "$PLUGIN_ROOT/scripts/lib/workflows_config.py" <<'PY'
+import importlib.util, json, os, subprocess, sys
 
-args_path, run_id, provider, route_ts = sys.argv[1:5]
+args_path, run_id, provider, route_ts, config_py = sys.argv[1:6]
 try:
     with open(args_path) as fh:
         a = json.load(fh)
@@ -934,14 +940,49 @@ if "lensProvider" in a:
                "both name the lens's model. Drop one from the plan.")
     lens_provider = lp
 
+# The folder's reviewProvider, consulted only where the plan is silent.
+review_provider = review_file = None
+try:
+    spec = importlib.util.spec_from_file_location("workflows_config", config_py)
+    wc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wc)
+    start = a["projectDir"] if isinstance(a.get("projectDir"), str) and a["projectDir"] else os.getcwd()
+    review_provider, _, cfg_path = wc.setting(start, "reviewProvider")
+    review_file = str(cfg_path) if cfg_path else None
+except ValueError as exc:
+    refuse(str(exc))
+except (OSError, ImportError, AttributeError) as exc:
+    refuse(f"cannot read the reviewProvider setting through {config_py} ({exc})")
+prior_v = a["routing"].get("verifier") if isinstance(a.get("routing"), dict) else None
+if (isinstance(prior_v, dict) and prior_v.get("source") == "config"
+        and "verifierModel" in a and a["verifierModel"] == prior_v.get("model")):
+    del a["verifierModel"]
+lens_from_config = False
+verifier_provider = None
+if review_provider:
+    lens = a.get("lens")
+    if (lens_provider is None and "lensModel" not in a
+            and (lens is None or (isinstance(lens, dict) and "model" not in lens))):
+        lens_provider, lens_from_config = review_provider, True
+    if "verifierModel" not in a:
+        verifier_provider = review_provider
+# The verifiers share the lens's call when both are P; otherwise they get one review row of their own.
+verifier_call = ["verifier"] if verifier_provider and verifier_provider != lens_provider else []
+cfg_tag = f"reviewProvider {review_provider} (from {review_file})"
+
+
+def row_provider(k):
+    return verifier_provider if k == "verifier" else (lens_provider if k == "review" else None)
+
 
 def resolve(kinds):
-    """One route.ts call per kind, in parallel. Returns ({kind: decision}, [(kind, code, why)])."""
+    """One route.ts call per kind, in parallel. Returns ({kind: decision}, [(kind, code, why)]).
+    The pseudo-kind `verifier` is a review row constrained to the config's provider."""
     procs, failed, decisions = {}, [], {}
     for k in kinds:
-        row = {"kind": k, "label": f"work:{run_id}:{k}"}
-        if k == "review" and lens_provider:
-            row["provider"] = lens_provider
+        row = {"kind": "review" if k == "verifier" else k, "label": f"work:{run_id}:{k}"}
+        if row_provider(k):
+            row["provider"] = row_provider(k)
         try:
             procs[k] = subprocess.Popen(["bun", route_ts, "--row", json.dumps(row)], stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, text=True, errors="replace")
@@ -966,26 +1007,34 @@ def resolve(kinds):
         if not (isinstance(d, dict) and isinstance(d.get("model"), str) and d["model"]):
             # A provider absent from the review chain passes through with a null model.
             why = "route.ts exited 0 without a decision naming a model"
-            if k == "review" and lens_provider:
-                why += f" (kinds.review's chain holds no {lens_provider} candidate)"
+            if row_provider(k):
+                why += f" (kinds.review's chain holds no {row_provider(k)} candidate)"
             failed.append((k, 0, why))
             continue
-        if k == "review" and lens_provider and d.get("provider") != lens_provider:
-            failed.append((k, 0, f"route.ts answered provider {d.get('provider')!r}, not {lens_provider}"))
+        if row_provider(k) and d.get("provider") != row_provider(k):
+            failed.append((k, 0, f"route.ts answered provider {d.get('provider')!r}, not {row_provider(k)}"))
             continue
         decisions[k] = d
     return decisions, failed
 
 
 def blocked(failed):
+    config_failed = False
     for k, code, why in failed:
-        tag = f"lensProvider {lens_provider}: " if k == "review" and lens_provider else ""
+        tag = ""
+        if k == "verifier" or (k == "review" and lens_from_config):
+            tag, config_failed = f"{cfg_tag}: ", True
+        elif k == "review" and lens_provider:
+            tag = f"lensProvider {lens_provider}: "
         print(f"routing: {tag}route.ts could not route kind {k} (exit {code}):", file=w)
         print("  " + why.replace("\n", "\n  "), file=w)
     names = ", ".join(k for k, _, _ in failed)
     fix = ("Fix the routing table (bun scripts/lib/route.ts --refresh re-derives availability), or\n"
            "override the whole run with --provider claude|codex|gemini.")
-    if lens_provider and any(k == "review" for k, _, _ in failed):
+    if config_failed:
+        fix = ("Fix the routing table (bun scripts/lib/route.ts --refresh re-derives availability), or\n"
+               f"change reviewProvider in {review_file}.")
+    elif lens_provider and any(k == "review" for k, _, _ in failed):
         fix = ("Fix the routing table (bun scripts/lib/route.ts --refresh re-derives availability), or\n"
                f"drop lensProvider {lens_provider} from the plan.")
     print(f"\nBLOCKED: no model for kind(s) {names}. Nothing dispatched; the args file is unchanged.\n{fix}",
@@ -993,8 +1042,9 @@ def blocked(failed):
     raise SystemExit(3)
 
 
+lens_label = f"reviewProvider {lens_provider}" if lens_from_config else f"lensProvider {lens_provider}"
 if provider and lens_provider:
-    decisions, failed = resolve(["review"])
+    decisions, failed = resolve(["review"] + verifier_call)
     if failed:
         blocked(failed)
     d = decisions["review"]
@@ -1002,15 +1052,22 @@ if provider and lens_provider:
     # Only `model` is added; every other field the plan gave the lens is kept as it was.
     a["lens"] = {**(a.get("lens") or {}), "model": d["model"]}
     summary = (f"routing: --provider {provider} hosts every step; the lens runs {d['model']} "
-               f"(lensProvider {lens_provider}, one route.ts call)")
+               f"({lens_label}, one route.ts call)")
 elif provider:
+    decisions = {}
+    if verifier_call:
+        decisions, failed = resolve(verifier_call)
+        if failed:
+            blocked(failed)
     routing = {"source": "flag", "provider": provider}
     summary = f"routing: --provider {provider} hosts every step; route.ts not consulted"
+    if verifier_call:
+        summary = f"routing: --provider {provider} hosts every step; route.ts consulted for the verifiers only"
 else:
     kinds = ["judgement", "script", "review"]
     if any(isinstance(t, dict) and t.get("kind") == "bulk" for t in (a.get("tasks") or [])):
         kinds.append("bulk")
-    decisions, failed = resolve(kinds)
+    decisions, failed = resolve(kinds + verifier_call)
     if failed:
         blocked(failed)
     routing = {
@@ -1020,7 +1077,20 @@ else:
     }
     summary = f"routing: {routing['source']} — " + ", ".join(f"{k} {m}" for k, m in routing["kindModels"].items())
     if lens_provider:
-        summary += f" (review constrained to lensProvider {lens_provider})"
+        summary += f" (review constrained to {lens_label})"
+
+reviewers = None
+if verifier_provider:
+    vm = decisions["verifier" if verifier_call else "review"]["model"]
+    a["verifierModel"] = vm
+    routing["verifier"] = {"model": vm, "provider": verifier_provider, "source": "config", "file": review_file}
+if review_provider:
+    model = a.get("verifierModel") if verifier_provider else decisions["review"]["model"] if lens_from_config else None
+    kept = [n for n, mine in (("lens", lens_from_config), ("verifierModel", verifier_provider)) if not mine]
+    reviewers = (f"reviewers: {review_provider} {model} (from {review_file})" if model
+                 else f"reviewers: {review_provider} not applied (from {review_file})")
+    if kept:
+        reviewers += f"; the plan's {' and '.join(kept)} kept"
 
 # Injected, never read from the plan block: a stale map there would be a lie about this round.
 a["routing"] = routing
@@ -1037,6 +1107,8 @@ except OSError as exc:
         pass
     sys.exit(f"routing: could not write {args_path} ({exc})")
 print("  " + summary)
+if reviewers:
+    print(reviewers)
 PY
 }
 

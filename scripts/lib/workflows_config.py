@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Surface settings: which review surface a run uses, and whether plan review is offered.
+"""Folder settings: the review surface, whether plan review is offered, and who reviews.
 
-    workflows_config.py surface [--start DIR]
+    workflows_config.py surface [--start DIR]     {surface, reviewPlan, source}
+    workflows_config.py get KEY [--start DIR]     {key, value, source, file}; value null when unset
 
 Precedence per key: the nearest .claude-workflows.json that HAS the key (walking from DIR up to
 $HOME) > the user's workflows plugin option > the default. Prints JSON and exits 0, or exits 2 with
-the offending file and key on stderr.
+the offending file and key on stderr. reviewProvider has no default: unset means each reviewer keeps
+the model it would otherwise get.
 """
 from __future__ import annotations
 
@@ -19,8 +21,10 @@ REPO_FILE = ".claude-workflows.json"
 ALLOWED = {
     "surface": ("local", "claude-docs", "google-docs", "m365"),
     "reviewPlan": ("always", "ask", "never"),
+    "reviewProvider": ("claude", "codex", "gemini"),
 }
-DEFAULTS = {"surface": "local", "reviewPlan": "ask"}
+DEFAULTS = {"surface": "local", "reviewPlan": "ask", "reviewProvider": None}
+SURFACE_KEYS = ("surface", "reviewPlan")
 
 
 def _load(path: Path):
@@ -70,20 +74,25 @@ def user_option(key):
     return _user_lookup(key)[1]
 
 
+def setting(start, key):
+    """(value, source, file) for `key`; file is None for the default. ValueError on a bad value."""
+    allowed = ALLOWED[key]
+    source = "repo"
+    path, value = _repo_lookup(start, key)
+    if path is None:
+        source = "user"
+        path, value = _user_lookup(key)
+    if path is None:
+        return DEFAULTS[key], "default", None
+    if not isinstance(value, str) or value not in allowed:
+        raise ValueError(f"{path}: {key} must be one of {', '.join(allowed)}; got {value!r}")
+    return value, source, path
+
+
 def surface_settings(start):
     out = {"source": {}}
-    for key, allowed in ALLOWED.items():
-        source = "repo"
-        path, value = _repo_lookup(start, key)
-        if path is None:
-            source = "user"
-            path, value = _user_lookup(key)
-        if path is None:
-            source, value = "default", DEFAULTS[key]
-        if value not in allowed:
-            raise ValueError(f"{path}: {key} must be one of {', '.join(allowed)}; got {value!r}")
-        out[key] = value
-        out["source"][key] = source
+    for key in SURFACE_KEYS:
+        out[key], out["source"][key], _ = setting(start, key)
     return out
 
 
@@ -92,9 +101,16 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     surface = sub.add_parser("surface", help="print the effective surface settings as JSON")
     surface.add_argument("--start", default=".", help="directory the .claude-workflows.json walk starts from")
+    get = sub.add_parser("get", help="print one key's effective value, source and file as JSON")
+    get.add_argument("key", choices=sorted(ALLOWED))
+    get.add_argument("--start", default=".", help="directory the .claude-workflows.json walk starts from")
     args = parser.parse_args(argv)
     try:
-        out = surface_settings(args.start)
+        if args.cmd == "get":
+            value, source, path = setting(args.start, args.key)
+            out = {"key": args.key, "value": value, "source": source, "file": str(path) if path else None}
+        else:
+            out = surface_settings(args.start)
     except ValueError as exc:
         print(f"workflows_config.py: {exc}", file=sys.stderr)
         return 2

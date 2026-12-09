@@ -9,6 +9,7 @@
 #   work-redispatch.sh … --dispatch --provider codex      # whole-round override; without it the
 #                                                         # kind map is re-resolved via route.ts.
 #                                                         # args.lensProvider is re-resolved either way
+#                                                         # (and .claude-workflows.json reviewProvider)
 #   WORK_REDISPATCH_DRYRUN=1                              # gates only; write nothing
 #   WORK_FARM=PATH                                        # farm.sh override
 #   WORK_ROUND=PATH                                       # work-round.sh override (ARGS RESULT CWD HOST)

@@ -217,6 +217,9 @@ guard, no nudge, until ExitPlanMode or an explicit `work-dispatch.sh <plan>`. `-
 an approved one and records that in `$TMPDIR/work-dispatch.log`, never in the project tree. Derive the prose Run sizing block from the JSON;
 `work-dispatch.sh` prints the fan-out it computes, so drift shows up before anything is dispatched.
 
+**With `reviewProvider` set in `.claude-workflows.json`**, run `bash ${CLAUDE_SKILL_DIR}/scripts/plan-review.sh <plan>` once on the
+written plan, address its findings in the plan, then continue. Advisory: never re-run it on the amended plan.
+
 **Plan review on a doc surface is the last step before ExitPlanMode** (a `local` surface has none).
 `reviewPlan`, printed beside `surface` at axis 5, decides: `never` skips it, `always` runs it, `ask` asks
 one AskUserQuestion, "Review the plan in detail on <surface> before continuing?", with No first for a small
