@@ -848,7 +848,7 @@ run_loop() {
     # main-thread guards exempt it the same way and it must not farm out its own bookkeeping again.
     # Both are scoped to this one command, so they reach the runner and everything the runner spawns
     # and nothing else; the operator's own shell never has them, which is why their stop still works.
-    GRIND_ITERATION=$i FARM_OUT_CHILD=1 "${cmd[@]}" > "$log" 2>"$err" &
+    GRIND_ITERATION=$i GRIND_SH=$SELF GRIND_JOURNAL=$journal FARM_OUT_CHILD=1 "${cmd[@]}" > "$log" 2>"$err" &
     child_pid=$!
 
     ROOT=$(dirname "$(dirname "$(dirname "$(dirname "$SELF")")")")

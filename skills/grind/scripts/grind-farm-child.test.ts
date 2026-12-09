@@ -84,6 +84,27 @@ describe('grind.sh — an iteration is a farm-out child', () => {
     expect(readFileSync(seen, 'utf8')).toBe('1|1')
   }, 60_000)
 
+  test('the runner env carries GRIND_SH and GRIND_JOURNAL, the values the prompt header prints', () => {
+    const d = workdir('grind-foc-paths')
+    const journal = join(d, 'journal.jsonl')
+    const seen = join(d, 'runner-env.txt')
+    const check = script(d, 'check.sh', 'exit 1')
+    const runner = script(d, 'runner.sh', `printf '%s|%s' "$GRIND_SH" "$GRIND_JOURNAL" > ${seen}`)
+    writeFileSync(join(d, 'prompt.txt'), 'do one unit of work')
+
+    grind([
+      'run',
+      '--journal', journal,
+      '--check', check,
+      '--runner', runner,
+      '--prompt-file', join(d, 'prompt.txt'),
+      '--max-iters', '1',
+      '--sleep', '0',
+    ])
+
+    expect(readFileSync(seen, 'utf8')).toBe(`${GRIND}|${journal}`)
+  }, 60_000)
+
   test('the marker is scoped to the runner — the grind process’s own check never sees it', () => {
     const d = workdir('grind-foc-scope')
     const journal = join(d, 'journal.jsonl')
