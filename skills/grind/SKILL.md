@@ -114,6 +114,18 @@ rather than guaranteeing the loop cannot be stopped from inside.
 | what it costs | wakes × a context that only grows | one model call per decision, none while the gate is red |
 | reach for it when | the work needs that session's own tools, connectors or approvals | the work is a command plus a prompt, and it will take days |
 
+## Advisory reviews, when the folder sets a reviewProvider
+
+With `reviewProvider` in `.claude-workflows.json`, the loop runs one read-only farm row through
+work's `plan-review.sh --grind`, in the foreground: a **launch** review of the prompt, check and gate
+before the first iteration (skipped on a resume whose inputs hash the same; `--no-review` skips it),
+a **periodic** convergence review of the journal after every `--review-every N`th iteration (default
+10, `0` disables), and one **stall** review before a stalled exit. None runs on `done`, `budget` or
+`stopped`. A review decides nothing: a failed one is recorded with its `rc` and the loop goes on, the
+record is not progress, not an attempt and not an iteration, and the next prompt names the newest
+findings file as `GRIND_REVIEW`. Act on what it finds with a `note` or a new prompt; never re-run a
+review on its own output.
+
 ## The journal is the only file
 
 There is no pidfile, no state file, no lock and no cache. Every fact is derived by reading the
@@ -131,6 +143,7 @@ comes from `start`. Two files that can disagree about one fact are a bug generat
 | `done` | the loop | `--check` exited 0 — the only record that means success |
 | `stalled` / `budget` | the loop | `--stall-after` passes in a row with no `progress` (default 3, `0` disables; an `attempt` or `note` is not progress); `--max-iters` spent |
 | `stop` / `stopped` | the operator / the loop | a stop was requested; the loop honoured it |
+| `review` | the loop | an advisory review ran: `phase`, `i`, launch `hash`, `findings` path, `rc`; counts as nothing |
 
 That split is enforced, not merely described. The agent may append only `progress`, `floor`,
 `attempt`, `note` and `reopen`: `append` refuses every loop-owned kind with exit 2, so nothing an iteration

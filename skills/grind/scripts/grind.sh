@@ -66,6 +66,14 @@ grind.sh -- an unattended loop whose only memory is one append-only journal.
                   [--no-events] stops writing the farm-events record the launching session's
                   watcher mod reads; on by default, and a loop that dies hard is only
                   noticed because that record is there.
+                  [--no-review] [--review-every N]
+                  With a reviewProvider set for the folder (.claude-workflows.json), one
+                  advisory farm review of the prompt, check and gate before the first
+                  iteration, skipped on a resume whose inputs are unchanged (--no-review skips
+                  it); a convergence review of the journal after every Nth iteration
+                  (default 10, 0 disables); and one before a stalled exit. Reviews never
+                  decide anything: the next prompt names the findings file as GRIND_REVIEW.
+                  GRIND_NO_REVIEW=1 in the environment turns off every review.
   grind.sh append --journal J '{"kind":"progress","key":"..."}'
   grind.sh floors --journal J
   grind.sh status --journal J
@@ -129,7 +137,7 @@ AGENT_KINDS='progress floor attempt note reopen'
 # Every kind the agent may not write, and -- the same fact read the other way -- every kind `status`
 # will believe about how the run ended. One list, because a second one could disagree with it.
 # `stop` is the operator's record and `stopped` is the loop's answer to it; neither is the agent's.
-LOOP_KINDS='start iter iter_end wait done stalled budget stop stopped'
+LOOP_KINDS='start iter iter_end wait done stalled budget stop stopped review'
 
 # A WHITELIST, not a blacklist: an unrecognised kind is refused, which disposes of every near-miss
 # spelling ("Stop", " stop", a unicode lookalike) without enumerating any of them, since the reader
@@ -250,6 +258,13 @@ JQ_SCAN='
      | map(select(.work > 0)) | sort_by(.touch) | .[-($subjmax | tonumber):]) as $subjects
   | ([$r[] | .kind | strings | select(IN($loop[]))] | last) as $lastloop
   | ([$r[] | select(.kind == "iter_end") | .tokensW | numbers] | add // 0) as $tokensW
+  # Reviews are advisory and touch none of the counters above, each of which selects its own kind.
+  # Read here only for the prompt line, the launch-hash skip and the once-per-iteration rule.
+  | [$r[] | select(.kind == "review")] as $rv
+  | ($rv | last) as $lrv
+  | ([$rv[] | select(.phase == "launch") | .hash | strings] | unique) as $lhash
+  | ([$rv[] | select(.phase == "periodic") | .i | numbers] | max // -1) as $rvper
+  | ([$rv[] | select(.phase == "stall") | .i | numbers] | max // -1) as $rvstall
   | "next_i=\($maxi + 1)",
     "tokens_w=\($tokensW)",
     "stall=\($stall)",
@@ -259,7 +274,12 @@ JQ_SCAN='
     "loop_last=\(($lastloop // "") | clean)",
     ($floors[] | "floor=\(.key)\t\(.why)"),
     ($notes[] | "note=\(.key)\t\(.note)"),
-    ($subjects[] | "subject=\(.subj)\t\(.attempts)\t\(.progress)\t\(.last)")
+    ($subjects[] | "subject=\(.subj)\t\(.attempts)\t\(.progress)\t\(.last)"),
+    "review_periodic_i=\($rvper)",
+    "review_stall_i=\($rvstall)",
+    ($lhash[] | "review_hash=\(clean)"),
+    (if $lrv == null then empty else
+       "review_last=\(($lrv.phase // "") | clean)\t\(($lrv.i // 0) | clean)\t\(($lrv.findings // "") | clean)" end)
 '
 
 # How many operator notes reach a prompt. The newest ones, because a note appended today corrects
@@ -287,6 +307,7 @@ SCAN_NEXT_I=- SCAN_TOKENS_W=0 SCAN_STALL=0 SCAN_STOPS=0 SCAN_PID= SCAN_LAST= SCA
 FLOOR_KEYS=() FLOOR_WHY=()
 NOTE_KEYS=() NOTE_TEXT=()
 SUBJ_KEYS=() SUBJ_ATTEMPTS=() SUBJ_PROGRESS=() SUBJ_LAST=()
+REVIEW_HASHES=() REVIEW_PERIODIC_I=-1 REVIEW_STALL_I=-1 REVIEW_PHASE= REVIEW_I= REVIEW_FINDINGS=
 
 scan_journal() {
   local j=$1 out rc line k v sj sa sp sl
@@ -294,6 +315,7 @@ scan_journal() {
   FLOOR_KEYS=() FLOOR_WHY=()
   NOTE_KEYS=() NOTE_TEXT=()
   SUBJ_KEYS=() SUBJ_ATTEMPTS=() SUBJ_PROGRESS=() SUBJ_LAST=()
+  REVIEW_HASHES=() REVIEW_PERIODIC_I=-1 REVIEW_STALL_I=-1 REVIEW_PHASE= REVIEW_I= REVIEW_FINDINGS=
   # Absent or empty is a genuinely virgin journal: there is nothing to read and numbering starts at
   # 1. This is the ONLY path that invents a counter, and it is settled before jq is ever asked.
   if [ ! -s "$j" ]; then SCAN_NEXT_I=1; return 0; fi
@@ -341,6 +363,10 @@ scan_journal() {
         IFS=$'\t' read -r sj sa sp sl <<<"$v"
         SUBJ_KEYS+=("$sj"); SUBJ_ATTEMPTS+=("${sa:-0}")
         SUBJ_PROGRESS+=("${sp:-0}"); SUBJ_LAST+=("${sl:-}") ;;
+      review_periodic_i) REVIEW_PERIODIC_I=$v ;;
+      review_stall_i)    REVIEW_STALL_I=$v ;;
+      review_hash)       REVIEW_HASHES+=("$v") ;;
+      review_last)       IFS=$'\t' read -r REVIEW_PHASE REVIEW_I REVIEW_FINDINGS <<<"$v" ;;
     esac
   done <<<"$out"
   # The second half of the same rule, for the case where jq exits 0 having emitted no counter: the
@@ -394,6 +420,11 @@ build_prompt() {
     for n in "${!NOTE_KEYS[@]}"; do
       printf '  %s\t%s\n' "${NOTE_KEYS[$n]}" "${NOTE_TEXT[$n]}"
     done
+  fi
+  # The newest review only, and only when it left a file: a failed review has nothing to read.
+  if [ -n "$REVIEW_FINDINGS" ] && [ -r "$REVIEW_FINDINGS" ]; then
+    printf 'GRIND_REVIEW: %s (%s review after iteration %s). Read it before choosing what to try; it is advisory and the check is the only judge.\n' \
+      "$REVIEW_FINDINGS" "$REVIEW_PHASE" "$REVIEW_I"
   fi
   cat <<EOF
 GRIND_PROTOCOL: the journal file at GRIND_JOURNAL is your ONLY write channel to this loop.
@@ -594,9 +625,51 @@ notify_default() {
   return 0
 }
 
+# ---------------------------------------------------------------- advisory reviews
+# One read-only farm row by the folder's reviewProvider, through work's plan-review.sh, in the
+# foreground. ADVISORY: its exit code is recorded and nothing else reads it, so a review can neither
+# end the run nor block an iteration, and it is never re-run on its own output. The review record
+# carries no kind any counter selects, so it is not progress, not an attempt and not an iteration.
+PLAN_REVIEW="$(dirname -- "$SELF")/../../work/scripts/plan-review.sh"
+# Set once plan-review reports no reviewProvider: nothing to ask for the rest of the run.
+# GRIND_NO_REVIEW=1 sets it from the start, so no review of any phase runs (the test harness sets it:
+# its loops run under ~/projects, whose folder config names a real provider).
+REVIEW_OFF=${GRIND_NO_REVIEW:+1}
+
+# The launch inputs, hashed: a resume whose prompt, check and gate are unchanged is not re-reviewed.
+launch_hash() {
+  local h
+  h=$( { cat -- "$1"; printf '\0%s\0%s' "$2" "$3"; } | { sha256sum 2>/dev/null || shasum -a 256; } )
+  printf '%s' "${h%% *}"
+}
+
+# run_review PHASE I JOURNAL PROMPTFILE CHECK GATE HASH
+run_review() {
+  local phase=$1 i=$2 j=$3 pf=$4 check=$5 gate=$6 hash=$7 out rc findings
+  [ -z "$REVIEW_OFF" ] || return 0
+  local -a args=(--grind --prompt-file "$pf" --check "$check" --journal "$j"
+                 --phase "$phase" --iter "$i" --project-dir "$PWD")
+  [ -n "$gate" ] && args+=(--gate "$gate")
+  out=$(bash "$PLAN_REVIEW" "${args[@]}" </dev/null 2>&1); rc=$?
+  [ -n "$out" ] && printf '%s\n' "$out" >&2
+  if [ "$rc" -eq 0 ] && grep -qx 'plan-review: no reviewProvider set' <<<"$out"; then
+    REVIEW_OFF=1; return 0
+  fi
+  findings=$(sed -n 's/^plan-review: findings //p' <<<"$out" | tail -n 1)
+  { [ -n "$findings" ] && [ -s "$findings" ]; } || findings=
+  [ "$rc" -eq 0 ] || warn "$phase review exited $rc with no findings; advisory only, the run continues"
+  journal_append "$j" "$(jq -cn --arg phase "$phase" --argjson i "$i" --arg hash "$hash" \
+    --arg findings "$findings" --argjson rc "$rc" --arg ts "$(now)" \
+    '{kind:"review",phase:$phase,i:$i,hash:$hash,findings:$findings,rc:$rc,ts:$ts}')" \
+    || warn "$phase review record refused"
+  emit_event "REVIEW phase=$phase i=$i rc=$rc findings=$(enc "$findings") "
+  return 0
+}
+
 run_loop() {
   local journal= check= gate= promptfile= model= runner=""
   local max_iters=0 sleep_s=60 stall_after=3 wait_alert=6 budget_total=0
+  local launch_review=1 review_every=10 lhash reviewed
   while [ $# -gt 0 ]; do
     case "$1" in
       --notify)      NOTIFY=${2:?--notify needs a value};           shift 2 ;;
@@ -615,6 +688,8 @@ run_loop() {
       --stall-after) want_int --stall-after "${2:-}"; stall_after=$2; shift 2 ;;
       --exhaust-after) want_int --exhaust-after "${2:-}"; EXHAUST_AFTER=$2; shift 2 ;;
       --budget-total)  want_int --budget-total "${2:-}"; budget_total=$2; shift 2 ;;
+      --no-review)   launch_review=;                                 shift ;;
+      --review-every) want_int --review-every "${2:-}"; review_every=$2; shift 2 ;;
       *) refuse "run: unknown argument: $1" ;;
     esac
   done
@@ -632,6 +707,7 @@ run_loop() {
   : >>"$journal" || refuse "run: --journal $journal: cannot append"
 
   local body; body=$(cat -- "$promptfile")
+  lhash=$(launch_hash "$promptfile" "$check" "$gate")
 
   # Proves the journal is SCANNABLE before a single model call is spent, on the same code path the
   # loop itself uses. A run that cannot read its own history must not start: it would hand a fresh
@@ -719,9 +795,34 @@ run_loop() {
 
     # 3. Checked before the call, not after, so a resumed run that is already stalled spends nothing.
     if [ "$stall_after" -gt 0 ] && [ "$SCAN_STALL" -ge "$stall_after" ]; then
+      # One convergence review per stalled iteration: a resume that stalls again at the same i is
+      # not re-reviewed.
+      [ "$REVIEW_STALL_I" = "$((SCAN_NEXT_I - 1))" ] \
+        || run_review stall "$((SCAN_NEXT_I - 1))" "$journal" "$promptfile" "$check" "$gate" "$lhash"
       journal_append "$journal" "{\"kind\":\"stalled\",\"after\":$SCAN_STALL,\"ts\":\"$(now)\"}"
       warn "$SCAN_STALL iterations recorded no progress; stopping"
       return 3
+    fi
+
+    # Reviews run here, after the check, the budgets and the gate, so none is spent on a run that is
+    # done, out of budget, stopped or stalled. Whether one is due is derived from the journal.
+    reviewed=
+    if [ -n "$launch_review" ]; then
+      launch_review=
+      if ! printf '%s\n' "${REVIEW_HASHES[@]}" | grep -qxF -- "$lhash"; then
+        run_review launch "$((SCAN_NEXT_I - 1))" "$journal" "$promptfile" "$check" "$gate" "$lhash"
+        reviewed=1
+      fi
+    fi
+    if [ "$review_every" -gt 0 ] && [ "$SCAN_NEXT_I" -gt 1 ] \
+       && [ "$(( (SCAN_NEXT_I - 1) % review_every ))" -eq 0 ] \
+       && [ "$REVIEW_PERIODIC_I" != "$((SCAN_NEXT_I - 1))" ]; then
+      run_review periodic "$((SCAN_NEXT_I - 1))" "$journal" "$promptfile" "$check" "$gate" "$lhash"
+      reviewed=1
+    fi
+    # The prompt names the newest review, so read the journal again once one has landed.
+    if [ -n "$reviewed" ]; then
+      scan_journal "$journal" || { warn "unreadable journal; stopping rather than guessing"; return 2; }
     fi
 
     i=$SCAN_NEXT_I

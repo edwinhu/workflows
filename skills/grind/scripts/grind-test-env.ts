@@ -50,6 +50,8 @@ export function grindEnv(extra: Record<string, string> = {}): Record<string, str
     // grind.sh appends farm-events rows and mktemps its round logs under $TMPDIR; the shim dir is
     // swept, the caller's TMPDIR is not. A test that reads those events pins its own TMPDIR.
     TMPDIR: shims(),
+    // Loops here run under ~/projects, whose .claude-workflows.json may name a real reviewProvider.
+    GRIND_NO_REVIEW: '1',
     ...extra,
   }
 }
