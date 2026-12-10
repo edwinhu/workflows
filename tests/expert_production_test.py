@@ -652,6 +652,17 @@ def test_package_check_pycache_in_stage(make_good_fixture) -> None:
     assert legs["archive"] == 1
 
 
+@pytest.mark.parametrize("name", [".~lock.empirical workbook (Dec 9).xlsx#", "~$workbook.xlsx"])
+def test_package_check_office_lock_file_in_stage(make_good_fixture, name) -> None:
+    good_fixture = make_good_fixture()
+    (good_fixture.stage_dir / name).write_bytes(b"lock")
+    _write_manifest(good_fixture.stage_dir)
+    proc, legs = _run_package_check(good_fixture.spec_path)
+    assert proc.returncode == 1, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    _assert_all_four_legs_printed(legs, proc)
+    assert legs["archive"] == 1
+
+
 def test_package_check_file_edited_after_manifest(make_good_fixture) -> None:
     good_fixture = make_good_fixture()
     readme = good_fixture.stage_dir / "README.md"

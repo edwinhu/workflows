@@ -35,6 +35,12 @@ Work in `production/` in the analysis repo, gitignored:
 
 ## Production rules
 
+**Governing principle.** The workbook is all the expert relies on: every figure is a live formula over
+its data tabs. The runbook is only instructions for running the code: commands, where to run them,
+what they need, their outputs; a step that runs no code (a manual or model-assisted check) is left
+out. The code is self-contained and ships with every comment and docstring stripped, since comments
+disclose the team's thought process; the one exception is a placeholder note marking withheld prompt text.
+
 **Scope is the computed closure.** Walk the import graph from the SPEC's `entry_scripts` and ship
 that closure, the processed data it reads, the figures the deliverable uses, the workbook and the
 runbook PDF; nothing else is owed. Delete superseded exhibits, alternate versions and the code that
@@ -45,7 +51,7 @@ Never explain an omission: the explanation names the thing.
 iterations, agent reports, working notes, batch or job ids, or names of RAs and staff. The replay
 set — the decisions file, the `manifest/` dir and the replay command
 ([`references/replay.md`](${CLAUDE_SKILL_DIR}/references/replay.md)) — is internal: `ds` runs it as
-its R1 check, and it never ships. Strip every comment and docstring from the packaged code with
+its R1 check, and it never ships. Strip every comment and docstring from the packaged code (they disclose the team's thinking) with
 [`strip_code.py`](${CLAUDE_SKILL_DIR}/scripts/strip_code.py), never a regex; never touch the repo's
 own code.
 
@@ -61,7 +67,7 @@ staging mtime. Run [`manifest.py`](${CLAUDE_SKILL_DIR}/scripts/manifest.py) afte
 the stage; the archive leg checks every row against a fresh extraction, never against the stage.
 
 **Never run, lint or test inside the stage.** A `__pycache__`, `.ruff_cache` or `.pytest_cache`
-there fails the archive leg; copy the stage elsewhere to try it.
+there fails the archive leg; copy the stage elsewhere to try it. Close the workbook before building: its Office lock file (`.~lock.*#`, `~$*`) fails the archive leg too.
 
 **Scrub every metadata field but the two dates, inside the build.** Keep the creation and
 modification dates; strip author, title, generator and OS strings, PDF Info and XMP, OOXML
@@ -113,9 +119,10 @@ A minimal, final PDF for a competent computer user who does not program:
 
 - Write the Markdown at the SPEC's `runbook_source` and build the PDF with
   [`build-runbook.sh`](${CLAUDE_SKILL_DIR}/scripts/build-runbook.sh). Ship no `.md` or `.typ` copy.
-- The runbook carries no methodology. Per step only: one line of purpose, the command, the output
-  file. Never explain how the code decides — no rules a script applies, matching or extraction method,
-  regexes, or what each request builder reads and records; describe what a file is and how to run it.
+- A step that runs no code is left out. The runbook carries no methodology; the code speaks for itself on method. Per step only the command
+  and its output file, plus where to run it and what it needs (an account, a package); no line saying
+  what a script does or how (no rules, matching, extraction, regexes, or what a request builder reads
+  and records). The README's contents table names each file in a few words, likewise with no method.
   Method belongs in the report; explaining it in the production hands the other side more to attack.
 - Counts only where they define a sample. No figures table; the README's provenance table holds it. Short path first.
 - Each command alone in a fenced block whose info string is `command`, with no comments and paths
@@ -225,7 +232,7 @@ const args = {
 
     { id: "T3",
       name: "write and build the runbook",
-      work: "Write the runbook Markdown at the SPEC's runbook_source, its screenshots beside it, per this skill's runbook rules: each command alone in a fenced block whose info string is command, paths relative to runbook_cwd. Crop or paint redactions into the raster before embedding. Build the PDF into the stage with `bash ${CLAUDE_PLUGIN_ROOT}/skills/expert-production/scripts/build-runbook.sh --source <runbook_source> --out <stage>/<runbook_pdf> --date <production date>`, which wraps long commands, compiles with Typst and scrubs the metadata. Neither the Markdown nor the screenshots ship.",
+      work: "Write the runbook Markdown at the SPEC's runbook_source, its screenshots beside it, per this skill's runbook rules: each command alone in a fenced block whose info string is command, paths relative to runbook_cwd, and no line saying what a script does or how. Crop or paint redactions into the raster before embedding. Build the PDF into the stage with `bash ${CLAUDE_PLUGIN_ROOT}/skills/expert-production/scripts/build-runbook.sh --source <runbook_source> --out <stage>/<runbook_pdf> --date <production date>`, which wraps long commands, compiles with Typst and scrubs the metadata. Neither the Markdown nor the screenshots ship.",
       writablePaths: [`${runbookDir}/`, `${stage}/${runbookPdf}`],
       acceptance: "The runbook PDF exists in the stage, pdfinfo prints no Title, Author, Creator or Producer line for it, and every command block of the runbook source appears in its pdftotext output once whitespace and backslash continuations are joined.",
       redDisposition: "no-behaviour: a staged artifact; package-check.sh judges the package whole",

@@ -27,7 +27,12 @@ FORBIDDEN_DIRS = frozenset({"__pycache__", ".ruff_cache", ".pytest_cache", ".git
 
 def forbidden(rel: str) -> bool:
     parts = rel.split("/")
-    return any(p in FORBIDDEN_DIRS for p in parts) or parts[-1].endswith(".pyc")
+    last = parts[-1]
+    return (
+        any(p in FORBIDDEN_DIRS for p in parts)
+        or last.endswith(".pyc")
+        or last.startswith((".~lock.", "~$"))
+    )
 
 
 def sha256(path: Path) -> str:

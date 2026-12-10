@@ -121,7 +121,7 @@ code/build_summary.py,913,<64 hex>,YYYY-MM-DDTHH:MM:SSZ
 `manifest.py <stage>` (this skill's `scripts/`) writes it and refuses a stage holding a cache or VCS
 entry. The archive leg compares every file of a fresh extraction to it: sha256, bytes and mtime
 equal; no unlisted file; no listed-but-absent file; no `__pycache__`, `.ruff_cache`,
-`.pytest_cache`, `.git` or `*.pyc`.
+`.pytest_cache`, `.git`, `*.pyc` or Office lock file (`.~lock.*#`, `~$*`).
 
 ## The runbook command block
 
