@@ -31,7 +31,7 @@ Read top to bottom; the first row that matches wins.
 | extraction, coding, labeling or classification applied to each of many documents (roughly 10 or more), INCLUDING gold sets, "hand-coding" and annotation | `workflows:batch-router` | it picks Claude, OpenAI or Gemini batch; never an agent fan-out — the bulk-guard mod denies the 10th distinct document read |
 | a specialist's job with no workflow shape | **farm out to the agent** | see the Iron Law below |
 | a substantive question, or any search for sources | **your own library FIRST** | see the Iron Law below — not `WebSearch` |
-| image, PDF, video, audio — understanding its content | **look-at** | never the `Read` tool |
+| image, PDF, video, audio — understanding its content | **look-at** | `Read` images to 2 MB |
 | creating or substantially editing a skill / workflow / plugin | `workflows:skill-creator`, `workflows:workflow-creator`, `workflows:plugin-creator` | never the built-in creators |
 | setting a stopping condition, or briefing a session that will outlive your attention | `/work` | `Skill(skill="workflows:work")` — its hold section owns the goal check and the arm |
 | a lookup, a one-line answer, a typo fix, conversation | do it inline | no ceremony |

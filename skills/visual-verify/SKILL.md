@@ -113,8 +113,8 @@ Initialize SCORES.md before the first iteration:
 ```markdown
 # Visual Verify Scores
 
-| Iteration | Score | Threshold | BLOCKING | COSMETIC | Delta |
-|-----------|-------|-----------|----------|----------|-------|
+| Iteration | Score | BLOCKING | COSMETIC | Delta |
+|-----------|-------|----------|----------|-------|
 ```
 
 Each vision call must score the output 0-10:

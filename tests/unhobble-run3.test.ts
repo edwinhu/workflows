@@ -65,6 +65,13 @@ function regions(text: string, label: string): Regions {
   };
 }
 
+const MEDIA_ROW = "| image, PDF, video, audio — understanding its content | **look-at** |";
+
+/** Lines with the media routing row's last cell masked: run 17 rewords that one cell. */
+function maskMediaCell(lines: string[]): string[] {
+  return lines.map((l) => (l.startsWith(MEDIA_ROW) ? `${MEDIA_ROW} <cell> |` : l));
+}
+
 /** The ```bash fenced block(s) inside a section, fences included. */
 function bashBlocks(section: string[]): string[] {
   const out: string[] = [];
@@ -127,7 +134,11 @@ describe("delegation text", () => {
     const now = regions(current(), "worktree");
 
     expect(was.beforeDelegation.length).toBeGreaterThan(0);
-    expect(now.beforeDelegation).toEqual(was.beforeDelegation);
+    expect(maskMediaCell(now.beforeDelegation)).toEqual(maskMediaCell(was.beforeDelegation));
+    const mediaRow = now.beforeDelegation.filter((l) => l.startsWith(MEDIA_ROW));
+    expect(mediaRow).toHaveLength(1);
+    expect(mediaRow[0]).toMatch(/2 MB/);
+    expect(mediaRow[0]).toMatch(/`Read`/);
     expect(was.transport.length).toBeGreaterThan(1);
     expect(now.transport).toEqual(was.transport);
 

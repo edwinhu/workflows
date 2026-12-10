@@ -57,6 +57,11 @@ describe("session-start", () => {
     return lines.slice(at, next < 0 ? lines.length : next).join("\n");
   }
 
+  const MEDIA_ROW = "| image, PDF, video, audio — understanding its content | **look-at** |";
+  /** Section text with the media routing row's last cell masked: run 17 rewords that one cell. */
+  const maskMediaCell = (s: string) =>
+    s.split("\n").map((l) => (l.startsWith(MEDIA_ROW) ? `${MEDIA_ROW} <cell> |` : l)).join("\n");
+
   /** The YAML frontmatter, both `---` fences included. */
   function frontmatter(text: string, label: string): string {
     const lines = text.split("\n");
@@ -96,7 +101,7 @@ describe("session-start", () => {
 
   const unchanged: [string, (t: string, label: string) => string][] = [
     ["the frontmatter", frontmatter],
-    ["the routing table section", (t, l) => section(t, ROUTING, l)],
+    ["the routing table section", (t, l) => maskMediaCell(section(t, ROUTING, l))],
     ["the delegation section", (t, l) => section(t, DELEGATION, l)],
     ["the session transport section", (t, l) => section(t, TRANSPORT, l)],
     ["the Deeper reference section", (t, l) => section(t, DEEPER, l)],
@@ -108,6 +113,12 @@ describe("session-start", () => {
       expect(was.trim().length, `${name} is empty at HEAD`).toBeGreaterThan(0);
       expect(now.trim().length, `${name} is empty in the worktree`).toBeGreaterThan(0);
       expect(now).toBe(was);
+      if (name === "the routing table section") {
+        const mediaRow = section(current(), ROUTING, "worktree").split("\n").filter((l) => l.startsWith(MEDIA_ROW));
+        expect(mediaRow).toHaveLength(1);
+        expect(mediaRow[0]).toMatch(/2 MB/);
+        expect(mediaRow[0]).toMatch(/`Read`/);
+      }
     });
   }
 
