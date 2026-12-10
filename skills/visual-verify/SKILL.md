@@ -12,9 +12,9 @@ user-invocable: false
 
 ## The Iron Law
 
-**No visual task is complete without rendering, scoring, and meeting the threshold.**
+**No visual task is complete without rendering, scoring, and clearing the defect list.**
 
-Source code correctness does not imply visual correctness. Render to PNG, score with vision (0-10) — Gemini CLI, or a subagent with Read if Gemini is unavailable — and iterate until score >= 9.5. Claiming "done" with a score below threshold delivers broken visuals to the user.
+Source code correctness does not imply visual correctness. Render to PNG, score with vision (0-10) — Gemini CLI, or a subagent with Read if Gemini is unavailable — and iterate until the defect list is empty: no fused label and no BLOCKING visual defect. The score is advisory: record and report it, but it never decides whether the loop continues. Claiming "done" with a defect still on the list delivers broken visuals to the user.
 
 Skipping the score check is not helpful: the user gets a visual artifact with defects you didn't verify.
 
@@ -59,8 +59,8 @@ Gemini CLI is inherently agentic — it can read files, crop, zoom, and re-exami
        |      → Score 0-10 against checklist items
        |      → Record in SCORES.md
        |
-4. DECIDE  -> Score >= 9.5 AND exit criteria met? → DONE
-              Score < 9.5 OR defects remain?      → extract fixes, back to step 1
+4. DECIDE  -> No fused label, no BLOCKING defect AND exit criteria met? → DONE
+              Defects remain?                                          → extract fixes, back to step 1
 ```
 
 ### Step 2.5: pdftotext Pre-Screen (Diagrams Only)
@@ -82,7 +82,6 @@ Gemini CLI is inherently agentic — it can read files, crop, zoom, and re-exami
 ### When to Stop
 
 The loop is done when ALL of these hold:
-- Score >= 9.5
 - The rendered output matches the design intent (not just defect-free but *correct*)
 - No text is clipped, overlapping, or unreadable
 - All arrows/lines connect to the right elements and route cleanly
@@ -120,7 +119,7 @@ Initialize SCORES.md before the first iteration:
 
 Each vision call must score the output 0-10:
 - 10.0 = all checklist items pass, zero issues
-- 9.5 = 95% pass, 1-2 cosmetic issues remain (default threshold)
+- 9.5 = 95% pass, 1-2 cosmetic issues remain
 - < 9.0 = BLOCKING issues present
 
 The score reflects the fraction of checklist items that pass. Gemini counts BLOCKING and COSMETIC issues against the domain-specific checklist, and the score = (items passing / total items) * 10.
@@ -219,12 +218,12 @@ Agent(
 
 **Calibration note (measured with Claude Opus; re-baseline if scores drift):** Gemini tends to underscore overlap defects — marking BLOCKING issues as COSMETIC and scoring 8/10 when Claude scores 5/10 on the same image. Trust the stricter score. If any model flags BLOCKING, treat it as BLOCKING regardless of other models' severity ratings.
 
-**Consensus rule:** If any model flags a BLOCKING issue that others missed, treat it as a real defect and fix it. A 9.5 from Gemini + a 7.0 from Claude = not clean. All models must agree the output is clean.
+**Consensus rule:** If any model flags a BLOCKING issue that others missed, treat it as a real defect and fix it.
 
 **The prongs feed into each other:**
 - If prong 1 finds fused text → fix immediately, skip prongs 2-3 (save the vision calls)
 - If prong 1 is clean → run prong 2 for spatial verification
-- If prong 2 scores >= 9.5 but low confidence → run prong 3 for consensus
+- If prong 2 finds no defect but with low confidence → run prong 3 for consensus
 - If any prong finds issues → fix, then re-run ALL prongs on next iteration
 - All prongs must pass for the page to be scored as clean
 

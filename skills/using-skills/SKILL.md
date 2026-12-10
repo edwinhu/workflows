@@ -108,7 +108,7 @@ is not a spawned session for the same reason.
 
 ## IRON LAW: Media goes through look-at
 
-**Never pass an image, PDF, video, or audio path to `Read`, whatever its size; use look-at.**
+**Look-at first for all media.** An image of at most 2 MB may go to `Read` if the extraction falls short; a larger image, PDF, video or audio never does.
 
 ```bash
 Bash(
@@ -116,8 +116,6 @@ Bash(
   description="look-at: extract executive summary"
 )
 ```
-
-If a look-at extraction is insufficient, escalate to `Read`.
 
 ## IRON LAW: A loaded skill's commands and parameters bind
 

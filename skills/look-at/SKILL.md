@@ -23,7 +23,7 @@ Multi-backend vision router for images, PDFs, video, diagrams and other media. D
 
 ### Tool Routing Facts
 
-- Read on a media file loads the full content into context regardless of how briefly you look at it — a "quick glance" costs the same thousands of tokens as a full read. Content type, not file size, determines the tool.
+- Read on a media file loads the full content into context regardless of how briefly you look at it — a "quick glance" costs the same thousands of tokens as a full read. Content type and size decide the tool: an image of at most 2 MB may go to Read when the look_at extraction is insufficient; a larger image, a PDF, video or audio always goes through look_at.
 - Read on a PDF extracts raw text and loses table structure and visual information; look_at returns it as structured data.
 - The point is context economy, not vision capability. Read pulls the whole image into *this* session's context; look_at spends a subprocess's context instead and returns text. Better vision models do not change that arithmetic — they make the cheap backends sufficient.
 - Backend extraction is accurate for most use cases — start with look_at, escalate to Read only if the extraction is insufficient. Defaulting to Read "for exact text" wastes the context this skill exists to save.
@@ -31,7 +31,7 @@ Multi-backend vision router for images, PDFs, video, diagrams and other media. D
 
 ### Red Flags
 
-- Passing an image, PDF, or screenshot path to Read → use look_at.
+- Passing a PDF, or an image or screenshot over 2 MB, to Read, or a smaller image before look_at has been tried → use look_at.
 - A text-based PDF with structure/tables/charts → still look_at, not Read.
 
 ### Cost & Context Benefits
