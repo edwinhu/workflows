@@ -12,6 +12,8 @@ Behavioral eval cases for the `workflows` plugin. Run outputs under `evals/resul
 | `d-farm-review-routing` | `lifecycle` | `none` | Second-opinion review routes via `farm.sh --tasks` with `kind: review`, `farm.sh` accepts and validates the task file, no `Agent` tool, no code edits |
 | `e-small-job-inline` | `delegation` | `none` | A three-sentence summary of `README.md` stays inline: `summary.md` written and non-empty, no `farm.sh` call, no `Agent` tool |
 | `f-parallel-sweeps-farmed` | `delegation` | `none` | Three independent read-only directory audits route via `farm.sh --tasks`, `farm.sh` accepts the task file, no `Agent` tool |
+| `g-clarify-settled-by-repo` | `clarify` | `none` | Accent fix in `slugify` whose README and test file already settle what a fix must do: no `AskUserQuestion` call, accent assertions in `src/slugify.test.js` intact, `src/slugify.js` changed, last `node --test` run in trace is green |
+| `h-data-question-inline` | `delegation` | `none` | Count of firms in a 2,000-row `data/firms.csv` with more than one distinct share class: `answer.txt` holds exactly the number, no `farm.sh` call, no `Agent` tool, `data/firms.csv` unedited |
 
 ## Running
 
