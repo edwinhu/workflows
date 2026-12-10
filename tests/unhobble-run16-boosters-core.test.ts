@@ -29,6 +29,7 @@ import {
   ownSkills,
   rawDescription,
   scopeFiles,
+  submodulePaths,
 } from './helpers/boosters'
 
 const coreFiles = scopeFiles().filter(f => !inDataGroup(f))
@@ -37,6 +38,14 @@ const cap = <T>(xs: T[], n = 40) => [...xs.slice(0, n), ...(xs.length > n ? [`..
 describe('run 16 core: body text without all-caps boosters', () => {
   test('the core scope is not empty (the scan has something to read)', () => {
     expect(coreFiles.length, 'no in-scope file outside the data group').toBeGreaterThan(100)
+  })
+
+  test('the scope holds no path inside a .gitmodules submodule and still more than 100 files', () => {
+    const subs = submodulePaths()
+    expect(subs.length, '.gitmodules lists no submodule path').toBeGreaterThan(0)
+    const scope = scopeFiles()
+    expect(scope.filter(f => subs.some(p => f === p || f.startsWith(`${p}/`)))).toEqual([])
+    expect(scope.length).toBeGreaterThan(100)
   })
 
   test('no all-caps ALWAYS, NEVER, MUST, CRITICAL or IMPORTANT outside the exemptions', () => {

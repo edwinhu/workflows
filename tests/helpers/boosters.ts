@@ -6,6 +6,7 @@
  * references/**\/*.md and user-agents/**\/*.md. Markdown under any scripts/ directory is out of scope,
  * and so is a skill directory that is a symlink (docx, pdf, pptx, xlsx point into a vendored
  * submodule this repo does not edit, and may not be checked out).
+ * So is any path inside a submodule .gitmodules lists: another repository's files, not this repo's to fix.
  *
  * Exempt, and so never a hit: YAML frontmatter, fenced code blocks, inline code spans, headings that
  * contain "Iron Law" (any case), and the word CRITICAL as a finding severity in the files
@@ -85,6 +86,18 @@ export function underAny(rel: string, paths: readonly string[]): boolean {
 
 export const inDataGroup = (rel: string) => underAny(rel, DATA_GROUP_PATHS)
 
+/** Repo-relative paths of the submodules .gitmodules lists. */
+export function submodulePaths(): string[] {
+  const f = join(ROOT, '.gitmodules')
+  if (!existsSync(f)) return []
+  return [...readFileSync(f, 'utf8').matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)].map(m => m[1].replace(/\/+$/, ''))
+}
+
+/** `rel` is a submodule's path or lies inside one. */
+export function inSubmodule(rel: string, subs: readonly string[] = submodulePaths()): boolean {
+  return subs.some(p => rel === p || rel.startsWith(`${p}/`))
+}
+
 const toRel = (abs: string) => relative(ROOT, abs).split(sep).join('/')
 
 function walkMd(dir: string, out: string[]) {
@@ -111,13 +124,17 @@ export function scopeFiles(): string[] {
   }
   walkMd(join(ROOT, 'references'), abs)
   walkMd(join(ROOT, 'user-agents'), abs)
-  return [...new Set(abs.map(toRel))].filter(r => !r.split('/').includes('scripts')).sort()
+  const subs = submodulePaths()
+  return [...new Set(abs.map(toRel))]
+    .filter(r => !r.split('/').includes('scripts') && !inSubmodule(r, subs))
+    .sort()
 }
 
-/** This repo's own skill directories: real directories under skills/, symlinks excluded. */
+/** This repo's own skill directories: real directories under skills/, symlinks and submodules excluded. */
 export function ownSkillDirs(): string[] {
+  const subs = submodulePaths()
   return readdirSync(join(ROOT, 'skills'), { withFileTypes: true })
-    .filter(e => e.isDirectory())
+    .filter(e => e.isDirectory() && !inSubmodule(`skills/${e.name}`, subs))
     .map(e => e.name)
     .sort()
 }
