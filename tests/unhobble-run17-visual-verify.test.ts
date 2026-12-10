@@ -82,7 +82,7 @@ describe('run 17 visual-verify: what stays', () => {
   test(`${SKILL}: every fenced block that held no "9.5" at HEAD is byte-identical to HEAD's`, () => {
     const before = fencedBlocks(atHead(SKILL))
     const after = fencedBlocks(read(SKILL))
-    expect(before.some(b => b.includes('9.5')), 'no fenced block holds 9.5 at HEAD').toBe(true)
+    // No precondition that HEAD still holds a 9.5 block: that was true only before this run landed.
     expect(after.length, `${after.length} fenced blocks now, ${before.length} at HEAD`).toBe(before.length)
     const diff = before.flatMap((b, i) =>
       b.includes('9.5') || b === after[i] ? [] : [`block ${i + 1}: ${b.split('\n').slice(0, 2).join(' / ')}`],
