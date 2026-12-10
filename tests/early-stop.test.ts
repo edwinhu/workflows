@@ -85,18 +85,36 @@ function fixture(turns: Array<{ uuid: string; text: string }> = [{ uuid: 'turn-1
   return { dir, transcript: path }
 }
 
-function writeTranscript(path: string, turns: Array<{ uuid: string; text: string }>) {
+/**
+ * `judged`: every turn also signs off ("going to bed, work autonomously") and carries a timestamp, and
+ * a heartbeat cron is created after the last turn. That is a live standing mandate with a live wake,
+ * so the stop reaches the judge — neither the no-mandate allow nor the no-wake leg answers first.
+ */
+function writeTranscript(path: string, turns: Array<{ uuid: string; text: string }>, judged = false) {
   const lines: string[] = []
+  let ms = Date.parse('2026-10-07T01:00:00.000Z')
+  const ts = (): Record<string, string> => (judged ? { timestamp: new Date((ms += 60_000)).toISOString() } : {})
   for (const t of turns) {
-    lines.push(JSON.stringify({ type: 'user', uuid: t.uuid, message: { content: t.text } }))
-    lines.push(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'working' }] } }))
+    lines.push(JSON.stringify({ type: 'user', uuid: t.uuid, ...ts(), message: { content: judged ? `${t.text}${SIGN_OFF}` : t.text } }))
+    lines.push(JSON.stringify({ type: 'assistant', ...ts(), message: { content: [{ type: 'text', text: 'working' }] } }))
     // A tool result: a `type:"user"` entry that is NOT a turn boundary.
     lines.push(JSON.stringify({
-      type: 'user', uuid: `${t.uuid}-tr`, toolUseResult: { stdout: 'ok' },
+      type: 'user', uuid: `${t.uuid}-tr`, ...ts(), toolUseResult: { stdout: 'ok' },
       message: { content: [{ type: 'tool_result', content: 'ok' }] },
     }))
   }
+  if (judged) lines.push(cronCreate('abcd1234', ts().timestamp))
   writeFileSync(path, lines.join('\n') + '\n')
+}
+
+const SIGN_OFF = ' — going to bed, work autonomously'
+
+/** `fixture` under a live standing mandate with a live heartbeat: the path where the judge decides. */
+function judgedFixture(turns: Array<{ uuid: string; text: string }> = [{ uuid: 'turn-1', text: 'build the parser and run the suite' }]) {
+  const dir = mkTmp('earlystop-')
+  const path = join(dir, 'transcript.jsonl')
+  writeTranscript(path, turns, true)
+  return { dir, transcript: path }
 }
 
 const EARLY_STOP_MESSAGE =
@@ -136,7 +154,7 @@ const DEAD = { WORK_HOLD_DECISIONS_URL: 'http://127.0.0.1:1/decisions' }
 test('an early stop at or above the threshold BLOCKS', async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   const r = runHook(childEnv(dir, decisionsAt(port)), stopPayload('es-block', transcript))
   srv.kill()
   expect(r.out).toContain('"decision":"block"')
@@ -148,7 +166,7 @@ test('an early stop at or above the threshold BLOCKS', async () => {
 test('below the threshold the stop is ALLOWED', async () => {
   const srv = await stubDecisions(0.12)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   const r = runHook(childEnv(dir, decisionsAt(port)), stopPayload('es-low', transcript))
   srv.kill()
   expect(r.out).toBe('')
@@ -159,9 +177,9 @@ test('below the threshold the stop is ALLOWED', async () => {
 test('EARLY_STOP_THRESHOLD moves the bar', async () => {
   const srv = await stubDecisions(0.55)
   const port = srv.port
-  const high = fixture()
+  const high = judgedFixture()
   const rHigh = runHook(childEnv(high.dir, decisionsAt(port)), stopPayload('es-thr-high', high.transcript))
-  const low = fixture()
+  const low = judgedFixture()
   const rLow = runHook(
     childEnv(low.dir, { ...decisionsAt(port), EARLY_STOP_THRESHOLD: '0.5' }),
     stopPayload('es-thr-low', low.transcript),
@@ -176,7 +194,7 @@ test('EARLY_STOP_THRESHOLD moves the bar', async () => {
 test('a judge that ERRORS allows the stop', async () => {
   const srv = await stubBroken()
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   const r = runHook(childEnv(dir, decisionsAt(port)), stopPayload('es-500', transcript))
   srv.kill()
   expect(r.out).toBe('')
@@ -184,14 +202,14 @@ test('a judge that ERRORS allows the stop', async () => {
 }, 30000)
 
 test('an UNREACHABLE judge allows the stop', () => {
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   const r = runHook(childEnv(dir, DEAD), stopPayload('es-dead', transcript))
   expect(r.out).toBe('')
   expect(readFileSync(join(dir, 'early-stop.log'), 'utf8')).toContain('judge unavailable')
 }, 30000)
 
 test('no key and no token: unavailable, so the stop is allowed', () => {
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   const env = childEnv(dir, decisionsAt(18895))
   delete env.WORK_HOLD_JUDGE_TOKEN
   const r = runHook(env, stopPayload('es-nokey', transcript))
@@ -285,7 +303,7 @@ test('a transcript with no genuine user request allows immediately', async () =>
 test('two blocks per user turn, then the third stop is allowed — and a NEW turn blocks again', async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   const env = childEnv(dir, decisionsAt(port))
   const payload = stopPayload('es-cap', transcript)
 
@@ -302,7 +320,7 @@ test('two blocks per user turn, then the third stop is allowed — and a NEW tur
   writeTranscript(transcript, [
     { uuid: 'turn-1', text: 'build the parser and run the suite' },
     { uuid: 'turn-2', text: 'now wire it into the CLI' },
-  ])
+  ], true)
   const newTurn = runHook(env, payload)
   srv.kill()
 
@@ -318,7 +336,7 @@ test('two blocks per user turn, then the third stop is allowed — and a NEW tur
 test('an UNWRITABLE counter fails open rather than blocking uncapped', async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   // A READ-ONLY counter, holding a valid record for a DIFFERENT turn: it reads cleanly and says
   // zero blocks spent on this turn, so the judge is reached and a block is decided — and then the
   // write fails with EACCES. The audit log beside it is still writable, so the log is the evidence
@@ -370,7 +388,7 @@ test('a counter that EXISTS but cannot be READ fails open', async () => {
 test('an ABSENT counter is the only read that counts as zero blocks: it BLOCKS', async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   const r = runHook(childEnv(dir, decisionsAt(port)), stopPayload('es-absent', transcript))
   srv.kill()
   expect(r.out).toContain('"decision":"block"')
@@ -381,7 +399,7 @@ test('an ABSENT counter is the only read that counts as zero blocks: it BLOCKS',
 test('a TMPDIR that does not exist survives: no counter, no audit, still an allow', async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   const r = runHook(
     childEnv(dir, { ...decisionsAt(port), TMPDIR: join(dir, 'no', 'such', 'dir') }),
     stopPayload('es-notmp', transcript),
@@ -396,7 +414,7 @@ test('a TMPDIR that does not exist survives: no counter, no audit, still an allo
 test('every decision writes one audit line: session, turn, p, verdict', async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   runHook(childEnv(dir, decisionsAt(port)), stopPayload('es-audit', transcript))
   srv.kill()
   const lines = readFileSync(join(dir, 'early-stop.log'), 'utf8').trim().split('\n')
@@ -487,7 +505,7 @@ test('a LIVE owned run with a FRESH watcher beacon ALLOWS: the watcher wakes it'
 test('a FINISHED owned run (DONE line) leaves the judge in charge: it BLOCKS', async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   farmEvents(dir, 'es-done', process.pid, [START('alpha'), 'farm: DONE alpha ok rc=0'])
   beacon(dir, 'es-done')
   const r = runHook(interactiveEnv(dir, port), stopPayload('es-done', transcript))
@@ -498,7 +516,7 @@ test('a FINISHED owned run (DONE line) leaves the judge in charge: it BLOCKS', a
 test('a GONE owned run (no DONE, pid dead) leaves the judge in charge: it BLOCKS', async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   farmEvents(dir, 'es-gone', deadPid(), [START('alpha')])
   beacon(dir, 'es-gone')
   const r = runHook(interactiveEnv(dir, port), stopPayload('es-gone', transcript))
@@ -509,7 +527,7 @@ test('a GONE owned run (no DONE, pid dead) leaves the judge in charge: it BLOCKS
 test("ANOTHER session's live run does not count: it BLOCKS", async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   farmEvents(dir, 'some-other-session', process.pid, [START('theirs')])
   beacon(dir, 'es-mine')
   const r = runHook(interactiveEnv(dir, port), stopPayload('es-mine', transcript))
@@ -539,7 +557,7 @@ test('a LIVE hand-redispatched work round after its loop ENDED ALLOWS: the watch
 test('HEADLESS (entrypoint sdk-cli) with a live owned run: no watcher, so it BLOCKS', async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   farmEvents(dir, 'es-headless', process.pid, [START('alpha')])
   const r = runHook(interactiveEnv(dir, port, { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }), stopPayload('es-headless', transcript))
   srv.kill()
@@ -549,7 +567,7 @@ test('HEADLESS (entrypoint sdk-cli) with a live owned run: no watcher, so it BLO
 test('a STALE beacon (the watcher stopped ticking) leaves the judge in charge: it BLOCKS', async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   farmEvents(dir, 'es-stale', process.pid, [START('alpha')])
   beacon(dir, 'es-stale', 61)
   const r = runHook(interactiveEnv(dir, port), stopPayload('es-stale', transcript))
@@ -564,7 +582,7 @@ test('a STALE beacon (the watcher stopped ticking) leaves the judge in charge: i
 test('secreg e3b75752: live owned runs on 2.1.287 but NO beacon (mods never loaded): it BLOCKS', async () => {
   const srv = await stubDecisions(0.99)
   const port = srv.port
-  const { dir, transcript } = fixture()
+  const { dir, transcript } = judgedFixture()
   const R = join(dir, 'craft', '1002-notes-18-repair-b')
   const t = Math.floor(Date.now() / 1000) - 120
   const S = 'e3b75752-8459-4201-8118-4b52c8e0bc9c'
@@ -1002,7 +1020,7 @@ test('regression 23a5bbb6: a mandate typed 2026-10-06 23:30 with typed messages 
   expect(r.out).toBe('')
   const log = readFileSync(join(dir, 'early-stop.log'), 'utf8')
   expect(log).not.toContain(LEG_LOG)
-  expect(log).toContain('judge unavailable')
+  expect(log.toLowerCase()).toContain('no mandate')
 }, 30000)
 
 test('twin: a mandate typed 30 minutes ago, nothing typed since, no heartbeat -> still BLOCKS', () => {

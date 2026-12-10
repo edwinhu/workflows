@@ -38,14 +38,19 @@
  *      farm runs because the watcher skips their wake (a live `run_in_background` `farm.sh` is already
  *      a wake through `liveBackgroundJobs`). See `liveOwnedRuns` and `watcherActive`.
  *
- * STALE TICKS (`idleTicks`) is the second deterministic leg, after `noWakeUnderMandate`: STALE_TICKS
- * heartbeat ticks in a row in which the session changed nothing block the stop, before the judge, which
- * reads each tick alone and let nevada e83fb488 answer eight hourly ticks with "no change" (2026-10-12).
- * Its budget is STALE_BLOCKS_PER_TICK per tick, not the per-turn cap: ticks are meta and never rotate the
- * turn, so a per-turn budget would run dry in the first idle hour. Rules 1, 3 and 4 hold unchanged, and
- * any live owned run, watched or not, means the tick is waiting on it and is not idle. So does a job the
- * session launched by hand (`progressingJobs`), but only while it is alive AND has written since the
- * previous tick: a silent live job is a hang, which is what the nudge is for.
+ * THE LEGS, in the order the code runs them:
+ *
+ *   1. STALE TICKS (`idleTicks`), deterministic, and needs no mandate: STALE_TICKS heartbeat ticks in a
+ *      row in which the session changed nothing block the stop; the judge reads each tick alone and let
+ *      nevada e83fb488 answer eight hourly ticks with "no change" (2026-10-12). Its budget is
+ *      STALE_BLOCKS_PER_TICK per tick, not the per-turn cap: ticks are meta and never rotate the turn, so
+ *      a per-turn budget would run dry in the first idle hour. Rules 1, 3 and 4 hold unchanged, and any
+ *      live owned run, watched or not, means the tick is waiting on it and is not idle. So does a job the
+ *      session launched by hand (`progressingJobs`), but only while it is alive AND has written since the
+ *      previous tick: a silent live job is a hang, which is what the nudge is for.
+ *   2. NO WAKE UNDER MANDATE (`noWakeUnderMandate`), deterministic, after the per-turn cap.
+ *   3. THE JUDGE, only under a standing mandate: a live typed one (`judgeContext`) or the goal of an armed
+ *      afk or work hold. With none the stop is allowed and no Decisions call is made.
  *
  * The judge is the one `work-hold.ts` already uses — Jev, through the Decisions API — reached
  * through that file's exported `decisionsCall`/`parseNoul`. There is exactly one Decisions transport
@@ -68,9 +73,9 @@ import {
 export const MAX_BLOCKS_PER_TURN = 2
 
 /**
- * The bar on Jev's probability. On the 62-stop calibration set (~/.local/state/workflows/early-stop-cal/cases.json,
- * replayed by scripts/judge-replay.ts) no bar separates EARLY from LEGIT stops, so the bar stays high and the
- * deterministic `noWakeUnderMandate` leg catches the stops the judge cannot.
+ * The bar on Jev's probability. On the 62-stop calibration set no bar separates EARLY from LEGIT stops
+ * (docs/investigations/2026-12-10_judge-model-comparison.md), so the bar stays high, the judge is asked only
+ * under a standing mandate, and the deterministic `noWakeUnderMandate` leg catches the stops it cannot.
  */
 export const DEFAULT_THRESHOLD = 0.8
 
@@ -1141,7 +1146,7 @@ function main(): void {
       try {
         ctx = judgeContext(jsonl, mandate)
       } catch {
-        /* the old two-part state still judges */
+        /* a hold goal still judges, on the old two-part state; without one the stop is allowed */
       }
       try {
         idle = idleTicks(jsonl)
@@ -1205,6 +1210,10 @@ function main(): void {
     process.stdout.write(JSON.stringify({ decision: 'block', reason: afk ? AFK_NO_WAKE_REASON : NO_WAKE_REASON }))
     process.exit(0)
   }
+
+  // The judge is asked only under a standing mandate. With no context, the hold's goal is the only one known.
+  if (!(ctx ? ctx.standing : mandate))
+    return allowNow(session, turn.marker, 'no mandate: the judge runs only under a standing mandate')
 
   const threshold = Number(process.env.EARLY_STOP_THRESHOLD || DEFAULT_THRESHOLD)
   const r = decisionsCall(judgeState(turn.request, message, ctx), {

@@ -242,7 +242,7 @@ Hooks auto-run at specific lifecycle events. The table has one row per command t
 | `lint-check.ts` | PostToolUse | Edit/Write | Lint after file changes (ESLint, ruff, lintr) |
 | `cite-fidelity-lint.ts` | PostToolUse | Edit/Write | Check edited writing for citation-ledger fidelity |
 | `writing-prose-check.ts` | PostToolUse | Edit/Write/Bash | Check edited prose for writing-quality violations |
-| `early-stop.ts` | Stop | * | Catch premature stops while work remains |
+| `early-stop.ts` | Stop | * | Catch premature stops while work remains; its judge runs under a standing mandate only |
 | `bgjobs.py hook` | Stop | * | Track detached background jobs |
 
 ### Tool-call guards (mod)

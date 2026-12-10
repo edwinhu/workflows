@@ -445,9 +445,12 @@ describe('callers apply decisionThreshold', () => {
   test('early-stop: a noul of 0.9 blocks the stop from Jev but is below the bar from luna', async () => {
     const turn = (dir: string) => {
       const t = join(dir, 'transcript.jsonl')
+      // A live standing mandate and a live heartbeat cron, so early-stop.ts reaches its judge rather
+      // than allowing for no mandate or blocking on its no-wake leg.
       writeFileSync(t, [
-        { type: 'user', uuid: 'turn-1', message: { content: 'build the parser and run the suite' } },
-        { type: 'assistant', message: { content: [{ type: 'text', text: 'working' }] } },
+        { type: 'user', uuid: 'turn-1', timestamp: '2026-10-07T01:00:00.000Z', message: { content: 'build the parser and run the suite — going to bed, work autonomously' } },
+        { type: 'assistant', timestamp: '2026-10-07T01:00:30.000Z', message: { content: [{ type: 'text', text: 'working' }] } },
+        { type: 'user', timestamp: '2026-10-07T01:01:00.000Z', toolUseResult: { id: 'x' }, message: { content: [{ type: 'tool_result', content: 'Scheduled recurring job abcd1234 (Every hour at :07). Session-only (not written to disk, dies when Claude exits).' }] } },
       ].map(l => JSON.stringify(l)).join('\n') + '\n')
       return t
     }

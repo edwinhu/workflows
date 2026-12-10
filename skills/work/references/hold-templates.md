@@ -42,7 +42,9 @@ context. No lint.
 model tool with no CLI, a session-scoped cron lives in memory rather than on disk, and no hook event
 fires when the objective is met. Measured 2026-09-16: a heartbeat with nothing telling it to stop
 re-ran a satisfied check twice more before a human noticed. The hook says it on release — on
-`passed-goal-met` or expiry, never on `passed-unjudged`, where a green check is all that happened.
+`passed-goal-met` — the judge agreed, the run's `goalSettledBy` facts hold, or the check exits 0 over a
+run whose `loop.exit` is 0 (the run passed its gate; no judge is asked) — or expiry, never on `passed-unjudged`, where a green check is all
+that happened.
 The release says to leave the heartbeat in place while the session has other open work or a standing
 (overnight/autonomous) mandate, and to retire it only when nothing else is owed; `CronDelete` then asks
 the user to confirm. `cron-delete-guard.ts` denies `CronDelete` while the hold is still ARMED, and

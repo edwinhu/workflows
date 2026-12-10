@@ -283,7 +283,7 @@ Do not use the native `/goal` command with a work run — it is incompatible wit
 
 | | |
 |---|---|
-| **`args.goalCheck`** (optional) | the ONE command that settles the whole plan. Armed as the hold's check. NEVER a round verdict — `plan-lint` runs it through `hold-lint.ts` and a CRITICAL blocks the dispatch |
+| **`args.goalCheck`** (optional) | the ONE command that settles the whole plan. Armed as the hold's check. When it exits 0 over a run whose `loop.exit` is 0, the hold releases `passed-goal-met` (the run passed its gate; no judge is asked). NEVER a round verdict — `plan-lint` runs it through `hold-lint.ts` and a CRITICAL blocks the dispatch |
 | no `goalCheck` | the hold is **check-less**: the judge alone on `args.goal`, bounded by `maxRounds` and `compose-goal.sh --minutes` |
 | **`args.goalSettledBy`** (optional) | the facts that settle `args.goal` with no judge: `red:ID`, `mechanical:NAME`, `lens`, `rules`. All settled releases; any unsettled blocks naming it |
 | `--run <run-dir>` | recorded by the arm. While the round is in flight a stop is ALLOWED and costs no round: a detached process is doing the work. Once its verdict lands the judge reads only that `result.json`'s named facts (failing legs, `survivingBlocking`, failed rules) against the goal's own conditions, never the transcript |
@@ -359,7 +359,9 @@ since the arm — the session's Stop registration points somewhere else. `/reloa
 `cron-delete-guard.ts` keeps refusing the heartbeat deletes, and says the same thing in its refusal.
 
 **Done means the goal is met, not that the check is green.** The hold releases `passed-goal-met` only
-when the judge agreed; `passed-unjudged` (no goal, or the judge was unreachable with a check to fall
+when the judge agreed, the run's `goalSettledBy` facts hold, or the check exits 0 over a run whose
+`loop.exit` is 0 (the run passed its gate; no judge is asked, and a check-less hold is still judged);
+`passed-unjudged` (no goal, or the judge was unreachable with a check to fall
 back on) means nobody confirmed the objective — say so rather than reporting it as done, and leave any
 heartbeat cron alive.
 
