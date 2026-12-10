@@ -1,6 +1,6 @@
 ---
 name: docx-render
-description: "Use when an EXISTING .docx, .doc, .pptx or .xlsx has to become a PDF or PNG — 'convert docx to pdf', 'docx to pdf', 'render this Word doc', 'word to pdf', 'export docx as pdf', 'make a pdf of this docx', 'pdf from the docx', 'render the document to PDF', 'the PDF has the wrong page count', 'why did the layout reflow'. Use proactively before handing any Word document to a human as a PDF, and INSTEAD OF hand-rolling soffice/libreoffice, even when no one says 'render'. NEGATIVE ROUTING: NOT for editing docx content (use the generic 'docx' skill), NOT for building a docx from markdown (use 'law-review-docx' for Bluebook footnotes or 'law-econ-docx' for author-date), NOT for building one from a Typst source (use 'docx-typst'), NOT for a damaged docx (use 'docx-repair'), NOT for inspecting or diffing individual slides (use 'pptx-render')."
+description: "Use when an EXISTING .docx, .doc, .pptx or .xlsx has to become a PDF or PNG — 'convert docx to pdf', 'docx to pdf', 'render this Word doc', 'word to pdf', 'export docx as pdf', 'make a pdf of this docx', 'pdf from the docx', 'render the document to PDF', 'the PDF has the wrong page count', 'why did the layout reflow'. Use proactively before handing any Word document to a human as a PDF, and INSTEAD OF hand-rolling soffice/libreoffice, even when no one says 'render'. NEGATIVE ROUTING: NOT for editing docx content (use the generic 'docx' skill), NOT for building a docx from markdown (use 'law-review-docx' for Bluebook footnotes or 'law-econ-docx' for author-date), NOT for building one from a Typst source (use 'docx-typst'), NOT for a damaged docx (use 'docx-repair')."
 user-invocable: true
 ---
 
@@ -95,13 +95,10 @@ directly — you don't need to invoke this skill, just call `doc_render.py`.
 `convert()` auto-falls-back Word → x2t/soffice. **Verify which ran** via the PDF
 Producer: `macOS … Quartz PDFContext` = Word; `LibreOffice …` = LibreOffice.
 
-> **Garamond documents on macOS need a one-time setup.** x2t mis-measures the
-> macOS (Monotype) Garamond *italic* face badly enough to cram every upright
-> Garamond run. `${CLAUDE_PLUGIN_ROOT}/scripts/setup_garamond_render_override.py` writes a four-face
-> override to `~/.config/x2t-render-fonts/garamond/` — macOS Garamond for
-> regular/bold, EB Garamond for the slanted faces (`--all-eb` for the all-EB
-> variant) — then `rm -rf ~/.cache/x2t-docfonts` to re-stage. Full measurements:
-> `docs/investigations/2026-06-19_x2t-kerning-patch.md`, Part 2.
+> **Garamond documents on macOS:** x2t mis-measures macOS (Monotype) Garamond *italic*
+> badly enough to cram upright Garamond runs; place EB Garamond slanted faces under
+> `~/.config/x2t-render-fonts/garamond/` and clear `~/.cache/x2t-docfonts` if needed
+> (see `docs/investigations/2026-06-19_x2t-kerning-patch.md`, Part 2).
 
 ## Word from a background/headless job (the non-obvious part)
 
@@ -212,4 +209,4 @@ Part of the **[document skill group](../../references/document-skills.md)**
 - **law-review-docx** — *builds* a .docx from markdown (template + pandoc), then renders.
 - **docx** (generic) — *edits* docx content (tracked changes, comments, text).
 - **docx-repair** — repairs a cloud-editor-damaged .docx (package/XML wiring + footnote markup).
-- **xlsx** recalc / **pptx-render** — spreadsheet recalc / slide inspection.
+- **xlsx** / **pptx** — spreadsheet recalc / slide editing and inspection.

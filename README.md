@@ -36,10 +36,9 @@ The script recognizes macOS, Linux, and Windows-like environments on x64 or arm6
 | Tool | Purpose | Used by |
 |------|---------|---------|
 | [nlm](https://github.com/edwinhu/nlm) | NotebookLM CLI | `librarian` agent, internal `nlm` skill |
-| [readwise-custom](https://github.com/edwinhu/readwise-cli) | Readwise RAG/chat/upload | `librarian` agent, internal `readwise-chat` skill |
-| [scholar](https://github.com/edwinhu/google-scholar-cli) | Google Scholar search | `librarian` agent, internal `google-scholar` skill |
-| [consensus](https://github.com/edwinhu/consensus-cli) | Academic paper search | `librarian` agent, internal `consensus` skill |
-| [morgen](https://github.com/edwinhu/morgen-cli) | Calendar & tasks | Direct Bash, or session in `~/areas/assistant/` |
+| [readwise-custom](https://github.com/edwinhu/readwise-cli) | Readwise RAG/chat/upload | `librarian` agent, internal `readwise` skill |
+| [scholar](https://github.com/edwinhu/google-scholar-cli) | Google Scholar search | `librarian` agent, internal `research` skill |
+| [consensus](https://github.com/edwinhu/consensus-cli) | Academic paper search | `librarian` agent, internal `research` skill |
 
 Requires `gh` (GitHub CLI). Tools already on your `$PATH` are skipped.
 
@@ -92,10 +91,7 @@ Anthropic Office skills with this project's repair/build/render tooling.
 
 | Skill | Purpose |
 |-------|---------|
-| `/ds-tables` | Publication tables in Python — `pyfixest.etable()` regression tables and `great_tables` GT formatting |
-| `/ds-figures` | Publication-ready, accessible figures for papers, slides, and notebooks |
 | `/crsp-lseg-splice` | Extend stale CRSP stock panels with current LSEG data |
-| `/npx-ownership-panel` | Build the WRDS proxy-voting × ownership panel |
 | `/fuzzy-name-matching` | Entity resolution / record linkage by name — char n-gram TF-IDF + `sparse_dot_topn` top-k cosine, normalize-first, scoped + global two-pass |
 
 ### Writing, Research & Citation
@@ -111,8 +107,7 @@ Anthropic Office skills with this project's repair/build/render tooling.
 |-------|---------|
 | `/skill-creator` | Skill creation with superpowers enforcement patterns |
 | `/plugin-creator` | Plugin-level creation and editing across manifests, hooks, and skills |
-| `/workflow-creator` | Create a new structured workflow through shared-v1 |
-| `/workflow-creator-improve` | Audit, repair, redesign, or migrate an existing workflow |
+| `/workflow-creator` | Design, repair, or audit a multi-phase workflow |
 
 ---
 
@@ -121,22 +116,22 @@ Anthropic Office skills with this project's repair/build/render tooling.
 These skills have `user-invocable: false` — Claude loads them automatically when relevant or a workflow dispatches them internally. You don't call them directly.
 
 ### Legal & Citation
-`bluebook`, `bluebook-audit`, `docx-repair`, `source-verify`
+`bluebook`, `docx-repair`, `court-dockets`, `courtlistener`, `lexis`, `westlaw`, `news-search`
 
 ### Data Access
-`wrds`, `edgar`, `lseg-data`, `gemini-vertex`
+`wrds`, `edgar`, `blaw-edgar-search`, `lseg-data`, `crsp-v2`, `dewey`, `bmll`, `npx-ownership-panel`, `gemini-vertex`, `claude-batch`, `openai-batch`, `batch-router`
 
 ### Knowledge Management
-`nlm`, `google-scholar`, `readwise`, `readwise-chat`, `readwise-search`, `readwise-docs`, `readwise-prune`
+`nlm`, `readwise`, `paperpile`
 
 ### Research
-`consensus`, `research`
+`research`, `deep-research`
 
 ### Notebook Tools
 `marimo`, `jupytext`, `notebook-debug`
 
 ### Utilities
-`farm-out`, `look-at`, `visual-verify`, `visual-mockup`, `data-context`, `continuous-learning`, `pattern-capture`, `ai-anti-patterns`, `obsidian-organize`, `pptx-render`, `headline-card`
+`farm-out`, `look-at`, `visual-verify`, `visual-mockup`, `data-context`, `pattern-capture`, `ai-anti-patterns`, `headline-card`, `ui-json-capture`, `web-scraping`, `hpc`
 
 `farm-out` is the dispatcher `work` runs its agents through — `work-dispatch.sh` uses the sibling copy
 by default, so the plugin dispatches without an outside install. It fetches its own SDK on first run.
@@ -240,30 +235,31 @@ Hooks auto-run at specific lifecycle events. The table has one row per command t
 | Script | Event | Trigger | Purpose |
 |--------|-------|---------|---------|
 | `session-start.ts` | SessionStart | startup/resume/clear/compact | Inject using-skills meta-skill; report an unfinished work run |
-| `session-end.ts` | Stop | * | Update LEARNINGS.md timestamp |
+| `work-hold.ts` | SessionStart / Stop | compact/resume/clear; * | Hold-state brief and work-loop completion gate |
+| `plan-display-guard.ts` | PreToolUse | ExitPlanMode | Refuse plans the display sanitizer would truncate |
+| `plan-graph.ts` | PreToolUse | ExitPlanMode | Render plan dependency graph on exit |
+| `afk-answer.ts` | PreToolUse / PermissionRequest | AskUserQuestion/ExitPlanMode; * | Autonomous answers while `/afk` is armed |
 | `lint-check.ts` | PostToolUse | Edit/Write | Lint after file changes (ESLint, ruff, lintr) |
-| `writing-prose-check.ts` | PostToolUse | Edit/Write | Check edited prose for writing-quality violations |
 | `cite-fidelity-lint.ts` | PostToolUse | Edit/Write | Check edited writing for citation-ledger fidelity |
-| `pr-url-logger.ts` | PostToolUse | Bash | Log PR URLs and GitHub Actions status |
-| `pattern-scan.ts` | SessionEnd | clear/logout/prompt_input_exit/other | Scan session for reusable patterns |
+| `writing-prose-check.ts` | PostToolUse | Edit/Write/Bash | Check edited prose for writing-quality violations |
+| `early-stop.ts` | Stop | * | Catch premature stops while work remains |
+| `bgjobs.py hook` | Stop | * | Track detached background jobs |
 
 ### Tool-call guards (mod)
 
 The per-call guards run in-process on `tool.call` in the plugin's mod (`hooks/guards/mod.ts`), not as
-spawned settings hooks. Each can only deny or add context, never approve. The scripts of the same
-name under `hooks/` stay as their settings-hook entry points (skills wire some in frontmatter) and
-share the code; `tests/mod-guards-parity.test.ts` holds the two to identical answers.
+spawned settings hooks. Each can only deny or add context, never approve.
 
 | Guard | Before / after | Tools | Purpose |
 |-------|----------------|-------|---------|
 | `image-read-guard` | before | Read | Redirect to look-at for media files |
 | `read-guard` | before | Read, Bash | Deny unbounded dumps of large files |
-| `suggest-compact` | before | Edit, Write | Suggest compaction at edit-count checkpoints |
-| `pgrep-self-match` | before | Bash, Monitor | Deny self-matching `pgrep/pkill -f` and path-less `rg` |
+| `pgrep-self-match` | before | Bash, Monitor | Deny self-matching `pgrep/pkill -f`, path-less `rg`, and shared-runtime kills |
 | `bun-parallel-guard` | before | Bash | Deny a multi-file `bun test` without `--parallel` |
+| `farm-detach-guard` | before | Bash | Deny `farm.sh --tasks` with both `run_in_background` and `--detach` |
 | `cron-delete-guard` | before / after | CronDelete / CronCreate | Keep an in-flight work run's heartbeat; record new ids |
+| `farm-routing-guard` | before | Agent, Task, Workflow | Route delegated work through `farm-out` |
 | `atomic-constraint-guard` | after | Edit, Write | Validate atomic constraint file structure |
-| `typst-convention-guard` | after | Edit, Write | Typst convention violations |
 | `validate-skill-paths` | after | Edit, Write | `${CLAUDE_*}` references to missing files |
 | `edgar-source-guard` | after | Edit, Write | Scripts with sec.gov filing URLs: point at the `edgar` skill (advisory) |
 

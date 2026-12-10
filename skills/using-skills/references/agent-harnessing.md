@@ -69,8 +69,6 @@ Every delegated Task agent should have explicit tool restrictions:
 
 **Pattern:** Default to most restrictive, grant only when needed.
 
-See: `references/tool-restrictions.md`
-
 ## Structured Delegation Template
 
 Every Task agent delegation MUST include:
@@ -82,10 +80,6 @@ Every Task agent delegation MUST include:
 6. MUST NOT DO - Hard blocks
 7. CONTEXT - Parent session state
 8. VERIFICATION - How to confirm
-
-See: `references/delegation-template.md`
-
-Used by: `/dev-delegate`, `/ds-delegate`
 
 ## Failure Recovery Protocol
 
@@ -99,59 +93,7 @@ Used by: `/dev-delegate`, `/ds-delegate`
 
 **NO EVIDENCE = NOT COMPLETE**
 
-Implemented in: `/dev-debug`, `/dev-implement`
-
-## Environment Context Injection
-
-Research-heavy skills use current date/time context for:
-- Date range validation
-- Fiscal year calculations
-- API version checking
-- Documentation freshness
-
-See: `references/skill-metadata.py` - `get_env_context()`
-
-Applied to: `/wrds`, `/lseg-data`, `/gemini-vertex`
-
-## Cost Classification System
-
-Skills are classified by cost:
-- **FREE**: Simple operations, no model calls (explore, grep)
-- **CHEAP**: Fast models, simple tasks (profiling, review)
-- **EXPENSIVE**: Complex reasoning, architecture decisions (design, debug after 3 failures)
-
-See: `references/skill-metadata.py` - `CostLevel`
-
-## Metadata-Driven Prompts
-
-Skills declare metadata in YAML frontmatter:
-```yaml
----
-name: skill-name
-description: "..."
-category: workflow | domain | phase | utility
-cost: FREE | CHEAP | EXPENSIVE
-triggers:
-  - domain: "Feature implementation"
-    trigger: "add, implement, create, build"
-use_when:
-  - "Complex multi-file changes"
-avoid_when:
-  - "Simple single-line fixes"
----
-```
-
-Parent skills consume metadata to build decision tables dynamically.
-
-See: `references/skill-metadata.py`
-
-## Pattern References
-
-All patterns documented in:
-- `references/` - Metadata infrastructure, delegation templates, tool restrictions
-
 ## Additional Resources
 
-For implementation details of oh-my-opencode patterns, see:
-- Plugin-dev skills (hook-development, agent-development, skill-development) - Best practices
+For behavioral enforcement and plugin authoring patterns, see:
 - [obra/superpowers](https://github.com/obra/superpowers) - Behavioral enforcement patterns
