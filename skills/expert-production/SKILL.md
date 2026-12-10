@@ -85,14 +85,21 @@ recoverable. Keep the raw capture outside the stage and the runbook dir.
 ### The workbook
 
 Build it with the `xlsx` skill: one tab per processed table, then computation tabs recomputing every
-headline number with LIVE formulas (`COUNTIFS`, `SUMPRODUCT`) over those tabs, never a typed value.
-Zero formula errors; every total equals the deliverable.
+headline number with LIVE formulas (`COUNTIFS`, `SUMPRODUCT`) over those tabs. The workbook holds no
+hard-coded number anywhere: no typed value in a computation cell and no numeric literal inside a
+formula (`=6119-C4`). A population the deliverable counts gets its own data tab, so the count is a
+formula over it; scripts that recompute the figures count the same tab rather than holding a constant.
+The leak leg fails a formula literal other than 0 or 1. Zero formula errors; every total equals the
+deliverable.
 
 **When a deliverable value differs from what the code produces**, the row carries a
-`Hand-checked against the filing` flag column and a `Filing quote (hand check)` column filled from
-that decision's `quote` field in the internal decisions file — the quote only, never its reason,
-decider, date, decision id or pipeline value. List each entity the deliverable excludes as
-`Not counted (hand-checked)`. Never copy the decisions file into the package.
+`Value set by reviewer (overrides code)` flag column and a `Filing quote supporting the reviewer's
+value` column filled from that decision's `quote` field in the internal decisions file — the quote
+only, never its reason, decider, date, decision id or pipeline value. Flag only rows where a decision
+sets a value the sheet shows; a decision on a field the sheet does not show flags nothing. Add a Read me
+row saying every row passed the automated checks and TRUE marks a reviewer's value ("hand-checked"
+would read as if unflagged rows were never reviewed). List each entity the deliverable excludes as
+`Not counted (reviewer decision)`. Never copy the decisions file into the package.
 
 ### The README
 
@@ -106,8 +113,11 @@ A minimal, final PDF for a competent computer user who does not program:
 
 - Write the Markdown at the SPEC's `runbook_source` and build the PDF with
   [`build-runbook.sh`](${CLAUDE_SKILL_DIR}/scripts/build-runbook.sh). Ship no `.md` or `.typ` copy.
-- Per step: one sentence of purpose, the command, the output file. Counts only where they define a
-  sample. No figures table; the README's provenance table holds it. Short path first.
+- The runbook carries no methodology. Per step only: one line of purpose, the command, the output
+  file. Never explain how the code decides — no rules a script applies, matching or extraction method,
+  regexes, or what each request builder reads and records; describe what a file is and how to run it.
+  Method belongs in the report; explaining it in the production hands the other side more to attack.
+- Counts only where they define a sample. No figures table; the README's provenance table holds it. Short path first.
 - Each command alone in a fenced block whose info string is `command`, with no comments and paths
   relative to `runbook_cwd`, never a home path.
 - A screenshot only where the layout is the instruction: crop to the element and shoot the vendor's
@@ -115,8 +125,7 @@ A minimal, final PDF for a competent computer user who does not program:
 - Disclose every dependency that costs money or gates access, and what a reader without it can do
   by hand.
 - No history, reruns, corrections, overrides or decision records; no batch or job ids, personal
-  names, validation scores, agreement rates or known-limits list. A check the report mentions gets
-  one sentence of method inside its step.
+  names, validation scores, agreement rates or known-limits list.
 - Never cite the report's paragraph or footnote numbers anywhere in the package; name a figure by
   what it measures.
 
@@ -134,7 +143,7 @@ A minimal, final PDF for a competent computer user who does not program:
    → `extra_files`.
 4. **Workbook** — which headline numbers it recomputes, from which tabs → `workbook`.
 5. **Overridden values** — where the deliverable departs from the code's output, and the internal
-   decisions file recording each departure → the hand-check columns. The decisions file is never a
+   decisions file recording each departure → the reviewer-override columns. The decisions file is never a
    SPEC path.
 6. **Leak terms** — people, internal project and matter names, batch and job id patterns, the
    decisions file's name, `¶` and footnote cites, any username besides `$USER` → `leak_terms`,
@@ -206,7 +215,7 @@ const args = {
 
     { id: "T2",
       name: "stage processed data, figures and the workbook",
-      work: "Copy with cp -p the processed tables the closure loads (the SPEC's extra_files) into data/ and the figures the deliverable uses into figures/: never a raw source, never one table in two formats. Build the workbook with the xlsx skill per this skill's workbook rules: one tab per processed table, live formulas recomputing every headline number, zero formula errors, totals equal to the deliverable. Where the deliverable departs from the code's output, fill the 'Hand-checked against the filing' flag and the 'Filing quote (hand check)' column with that decision's quote alone, read from the internal decisions file, and list each excluded entity as 'Not counted (hand-checked)'. Never copy the decisions file. Last, scrub the workbook and every PNG with `uv run ${CLAUDE_PLUGIN_ROOT}/skills/expert-production/scripts/scrub_metadata.py <files>`.",
+      work: "Copy with cp -p the processed tables the closure loads (the SPEC's extra_files) into data/ and the figures the deliverable uses into figures/: never a raw source, never one table in two formats. Build the workbook with the xlsx skill per this skill's workbook rules: one tab per processed table, live formulas recomputing every headline number, zero formula errors, totals equal to the deliverable. Where the deliverable departs from the code's output, fill the 'Value set by reviewer (overrides code)' flag (only where a decision sets a value the sheet shows) and the 'Filing quote supporting the reviewer's value' column with that decision's quote alone, read from the internal decisions file, add a Read me row saying every row passed the automated checks and TRUE marks a reviewer's value, and list each excluded entity as 'Not counted (reviewer decision)'. No hard-coded number anywhere: no numeric literal in a formula, a counted population gets its own data tab. Never copy the decisions file. Last, scrub the workbook and every PNG with `uv run ${CLAUDE_PLUGIN_ROOT}/skills/expert-production/scripts/scrub_metadata.py <files>`.",
       writablePaths: [`${stage}/data/`, `${stage}/figures/`, `${stage}/${workbook}`],
       acceptance: "Every extra_files path exists in the stage; each headline number is a cell holding a formula in the workbook's sheet XML, and no cell holds #REF!, #DIV/0!, #VALUE! or #NAME?; the workbook's docProps/core.xml holds only dcterms:created and dcterms:modified.",
       redDisposition: "no-behaviour: a staged artifact; package-check.sh judges the package whole",
@@ -291,7 +300,7 @@ service and confirm receipt; mail filters strip archive attachments.
 | A staged file needs a fix after `MANIFEST.csv` was written | edit it and move on | edit it, then re-run `manifest.py` |
 | The SPEC needs a change after approval | edit it and dispatch | re-hash it, amend `--spec-sha256` in the plan, re-hash the plan; a moved hash is exit 2 |
 | About to write the SPEC beside the plan | "it belongs with the plan" | `production/<name>.spec.json`; the plans directory holds only the plan |
-| A deliverable value departs from the code's output | type the decided value into the workbook | flag it `Hand-checked against the filing`, the quote alone in `Filing quote (hand check)`; an excluded entity is `Not counted (hand-checked)` |
+| A deliverable value departs from the code's output | type the decided value into the workbook | flag it `Value set by reviewer (overrides code)`, the quote alone in `Filing quote supporting the reviewer's value`; an excluded entity is `Not counted (reviewer decision)` |
 | About to explain an override in the README or runbook | a sentence on why the value changed | nothing: the flag and the quote are the whole shipped record |
 | About to stage the whole repo, or a figure the deliverable does not use | "more is safer" | the closure; delete the figure and the code that builds it |
 | Another deterministic check is needed | a second `mechanicalChecks` entry | a leg of `package-check.sh`; P10 refuses a second entry |

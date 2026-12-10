@@ -1021,16 +1021,22 @@ def test_skill_body_workflow_contract() -> None:
     assert "package-check.sh" in entries[0], f"mechanicalChecks cmd does not name package-check.sh: {entries[0]}"
 
 
-def test_skill_hand_check_phrases() -> None:
+def test_skill_reviewer_override_phrases() -> None:
     skill_md = SKILL_DIR / "SKILL.md"
     assert skill_md.is_file(), f"missing {skill_md}"
     _, body = _parse_frontmatter(skill_md.read_text(encoding="utf-8"))
+    for phrase in (
+        "Value set by reviewer (overrides code)",
+        "Filing quote supporting the reviewer's value",
+        "Not counted (reviewer decision)",
+    ):
+        assert phrase in body, f"SKILL.md body missing phrase {phrase!r}"
     for phrase in (
         "Hand-checked against the filing",
         "Filing quote (hand check)",
         "Not counted (hand-checked)",
     ):
-        assert phrase in body, f"SKILL.md body missing phrase {phrase!r}"
+        assert phrase not in body, f"SKILL.md body still has old phrase {phrase!r}"
 
 
 def test_skill_production_spec_reference() -> None:

@@ -231,3 +231,43 @@ def test_gate2_good_fixture_with_formula_exits_zero(round1_mod: ModuleType, make
     assert proc.returncode == 0, f"expected exit 0, got {proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     round1_mod._assert_all_four_legs_printed(legs, proc)
     assert all(code == 0 for code in legs.values()), f"expected all legs exit=0, got {legs}"
+
+
+def _plant_literal_formula(sheet1_xml: str) -> str:
+    target = '<c r="B2"><v>21.0</v></c>'
+    assert target in sheet1_xml, f"expected cell {target!r} in sheet1.xml"
+    return sheet1_xml.replace(target, '<c r="B2"><f>6119-B3</f><v>6077.0</v></c>', 1)
+
+
+def test_gate2_numeric_literal_in_formula_fails_leak_leg(round1_mod: ModuleType, make_gate2_fixture) -> None:
+    fx = make_gate2_fixture()
+    workbook_path = fx.stage_dir / "tables" / "workpaper_summary.xlsx"
+    _rewrite_sheet1_xml(workbook_path, _plant_literal_formula)
+    round1_mod._write_manifest(fx.stage_dir)
+
+    proc, legs = round1_mod._run_package_check(fx.spec_path)
+    assert proc.returncode == 1, f"expected exit 1, got {proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    round1_mod._assert_all_four_legs_printed(legs, proc)
+    assert legs["leak"] == 1
+    assert "6119" in proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("formula", "literals"),
+    [
+        ("6119-C4", ["6119"]),
+        ("B4/C4*100", ["100"]),
+        ("COUNTA('Russell 1000'!A:A)-1", []),
+        ("INDEX('Russell 1000'!N:N,MATCH(\"Dolby 2020\",'Russell 1000'!A:A,0))", []),
+        ("COUNTIFS('Board power'!E:E,\"Controlled sample\",Sheet2!$AF$2:$AF$529,\"image read*\")", []),
+        ("SUM(1:1)+LOG10(B2)", []),
+        ("B2*0.5", ["0.5"]),
+    ],
+)
+def test_formula_literals(formula: str, literals: list[str]) -> None:
+    path = REPO_ROOT / "skills" / "expert-production" / "scripts" / "package_check.py"
+    spec = importlib.util.spec_from_file_location("_pc_literals", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod._formula_literals(formula) == literals

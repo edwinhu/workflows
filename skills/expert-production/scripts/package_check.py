@@ -551,6 +551,23 @@ def _local(tag: str) -> tuple[str, str]:
     return "", tag
 
 
+_FORMULA_STRIP = re.compile(
+    r'"(?:[^"]|"")*"'
+    r"|(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!"
+    r"|\$?[A-Za-z]{1,3}\$?\d+(?![\w.(])"
+    r"|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}(?![\w(])"
+    r"|\$?\d+:\$?\d+(?![\w.])"
+    r"|[A-Za-z_][\w.]*\("
+)
+_FORMULA_NUM = re.compile(r"(?<![\w.])(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def _formula_literals(formula: str) -> list[str]:
+    """Numeric literals in a formula, in order, excluding 0 and 1."""
+    text = _FORMULA_STRIP.sub(lambda m: "(" if m.group(0).endswith("(") else " ", formula)
+    return [n for n in _FORMULA_NUM.findall(text) if float(n) not in (0.0, 1.0)]
+
+
 def _workbook(leg: Leg, path: Path, rel: str, pats, need_formulas: bool) -> None:
     try:
         zf = zipfile.ZipFile(path)
@@ -573,6 +590,12 @@ def _workbook(leg: Leg, path: Path, rel: str, pats, need_formulas: bool) -> None
                         formulas += 1
                     if local != "c":
                         continue
+                    if sheet and need_formulas:
+                        f = next((c for c in el if _local(c.tag)[1] == "f"), None)
+                        lits = _formula_literals(f.text or "") if f is not None else []
+                        if lits:
+                            leg.fail(f"{rel} {part} {el.get('r', '?')}: numeric literal {lits[0]} in formula; "
+                                     "count a data sheet instead")
                     v = next((c for c in el if _local(c.tag)[1] == "v"), None)
                     value = (v.text or "").strip() if v is not None else ""
                     if el.get("t") in ("str", "inlineStr", "e") and value:

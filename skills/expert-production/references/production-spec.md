@@ -72,7 +72,9 @@ Three rules of the legs decide scope and the workbook; each prints a `FAIL` line
   runs is not reached that way, so list it in `entry_scripts`.
 - **Workbook error cells, or no formulas** (`leak`) — a cell with `t="e"`, or a cached value of
   `#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#N/A`, `#NUM!` or `#NULL!`, fails. A workbook with no
-  `<f>` element in any sheet fails unless the SPEC sets `workbook_formulas: false`.
+  `<f>` element in any sheet fails unless the SPEC sets `workbook_formulas: false`. When formulas are
+  required, a numeric literal other than 0 or 1 inside a formula (`=6119-C4`) fails too: count a data
+  sheet instead.
 - **One table in two formats** (`archive`) — two archived files sharing a path stem with different
   table extensions among `.csv`, `.parquet`, `.feather`, `.dta` and `.tsv` (`data/x.csv` beside
   `data/x.parquet`) fail.
