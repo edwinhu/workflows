@@ -1198,7 +1198,7 @@ const DIALED = ['implement:T1', 'verify:T1', 'scored:slides:L1']
 test('each dialable leg carries its default effort when the arg is absent', async () => {
   const opts = await dispatchOpts(allLegs(), scoredReplies())
   for (const label of DIALED) expect(opts.has(label)).toBe(true)
-  expect(opts.get('implement:T1').effort).toBe('xhigh')
+  expect(opts.get('implement:T1').effort).toBe('high')
   expect(opts.get('verify:T1').effort).toBe('medium')
   expect(opts.get('scored:slides:L1').effort).toBe('low')
 })
@@ -1218,6 +1218,14 @@ test('an explicit effort overrides the default on every dial', async () => {
   expect(opts.get('implement:T1').effort).toBe('low')
   expect(opts.get('verify:T1').effort).toBe('xhigh')
   expect(opts.get('scored:slides:L1').effort).toBe('high')
+})
+
+test('effort on an implemented record is the dispatched level, even when the agent died or claimed another', async () => {
+  const died = await run({ ...baseArgs, tasks: one, implementerEffort: 'low' }, replies({ impl: { T1: null } }))
+  expect(died.result.implemented[0]).toMatchObject({ id: 'T1', done: false, effort: 'low' })
+  const claimed = await run({ ...baseArgs, tasks: one },
+    replies({ impl: { T1: { id: 'T1', done: true, changedFiles: ['x'], evidence: 'e', effort: 'max' } } }))
+  expect(claimed.result.implemented[0].effort).toBe('high')
 })
 
 test('the red and mechanical probes are scripted commands — no model, no effort, no dial reaches them', async () => {
@@ -2654,4 +2662,54 @@ test('a dead lens leaves every checklist item UNCHECKED, and a prompt with no ch
   const d = capturing(undefined)
   expect((await run(lensOnly(), d.reply)).result.lensChecklist).toEqual([])
   expect(d.specs[0].schema.required).not.toContain('checklist')
+})
+
+// ---------------------------------------------------------------- problems channel
+// A leg's `problems` reach result.problems labelled by dispatch leg; nothing malformed throws, and a
+// record carried from priorResults is not a leg that ran this round.
+
+test('problems: malformed entries from the verify and lens legs are dropped field by field, never thrown on', async () => {
+  const r = await runCatching({ ...baseArgs, tasks: one }, replies({
+    impl: { T1: { id: 'T1', done: true, changedFiles: ['x'], evidence: 'e', problems: { what: 'an object, not an array' } } },
+    verify: { T1: { id: 'T1', pass: true, evidence: 'e', failures: [],
+      problems: [null, 7, ['nested'], { what: '   ' }, { what: 'kept', tool: 7, error: '' }] } },
+    lens: { routes: [], findings: [], carried: [], dispositions: [], problems: [{ what: 'lens kept', error: 'exit 3' }, {}] },
+  }))
+  expect(r.threw).toBe(false)
+  expect(r.result.problems).toEqual([
+    { leg: 'verify:T1', what: 'kept' },
+    { leg: 'lens', what: 'lens kept', error: 'exit 3' },
+  ])
+  expect(r.result.overallPass).toBe(true)
+})
+
+test('problems: a lens reply whose problems is not an array contributes nothing', async () => {
+  const { result } = await run({ ...baseArgs, tasks: one },
+    replies({ lens: { routes: [], findings: [], carried: [], dispositions: [], problems: 'credential rejected' } }))
+  expect(result.problems).toEqual([])
+})
+
+test('problems: records carried from priorResults contribute nothing, only the legs that ran this round', async () => {
+  const two = [task({ id: 'T1' }), task({ id: 'T2' })]
+  const stale = [{ what: 'reported in an earlier round' }]
+  const { result, dispatched } = await run({
+    ...baseArgs, tasks: two, onlyTasks: ['T1'],
+    priorResults: {
+      implemented: [{ id: 'T2', done: true, problems: stale }],
+      verified: [{ id: 'T2', pass: true, problems: stale }],
+    },
+  }, replies({ impl: { T1: { id: 'T1', done: true, changedFiles: ['x'], evidence: 'e', problems: [{ what: 'live one' }] } } }))
+  expect(dispatched).not.toContain('implement:T2')
+  expect(result.problems).toEqual([{ leg: 'implement:T1', what: 'live one' }])
+})
+
+test('problems: a task re-run this round reports its live legs, not the record it replaced', async () => {
+  const { result } = await run({
+    ...baseArgs, tasks: one,
+    priorResults: {
+      implemented: [{ id: 'T1', done: true, problems: [{ what: 'stale implement' }] }],
+      verified: [{ id: 'T1', pass: true, problems: [{ what: 'stale verify' }] }],
+    },
+  }, replies())
+  expect(result.problems).toEqual([])
 })

@@ -445,7 +445,7 @@ describe('the lens returns schema-validated structured output; farm.sh writes le
     const dir = repo({ 'scripts/red.sh': 'echo "1 passed"; exit 0', 'src/a.ts': 'a' })
     const r = round(roundArgs(dir), null, { so: lensObj })
     const schema = r.rows[0].schema
-    expect(Object.keys(schema.properties).sort()).toEqual(['carried', 'dispositions', 'findings', 'routes'])
+    expect(Object.keys(schema.properties).sort()).toEqual(['carried', 'dispositions', 'findings', 'problems', 'routes'])
     expect(schema.required).toEqual(['carried', 'findings'])
     expect(schema.properties.findings.items.properties.severity.enum).toEqual(['critical', 'major', 'minor'])
     const i = r.lensArgv.indexOf('--json-schema')

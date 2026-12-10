@@ -16,6 +16,9 @@
  * wall time), so a long row weighs more than a short one.
  * Work runs come from `source:"work"` rows, rowId `work:<runId>:r<round>:<taskId>`; a run's round
  * count is its highest round. `runs` joins those to the farm rows stamped with the same `runId`.
+ * relaunchedAfterCap counts capped farm rows that a later row (another rowId) re-ran with the same
+ * non-empty `promptSha256`. work.byEffort groups work rows by `effort` (missing or null is `unset`);
+ * work.problems sums their numeric `problems`.
  * Text output is the markdown body of the weekly audit's section.
  *
  * Exit 0; 2 on a bad argument or a missing outcomes file (stderr says which).
@@ -43,6 +46,14 @@ export interface RouteGroup {
   tokensWPerCorrect: number | null
 }
 
+export interface EffortGroup {
+  effort: string
+  rows: number
+  labelled: number
+  wrong: number
+  wrongRate: number | null
+}
+
 export interface RunGroup {
   runId: string
   rounds: number | null
@@ -62,12 +73,13 @@ export interface LimitsReport {
     tokensW: Stats
     capped: { requests: number; tokens: number }
     cappedShare: number | null
+    relaunchedAfterCap: number
     cacheHitRate: number | null
     apiShare: number | null
     subtypes: Record<string, number>
   }
   byRoute: RouteGroup[]
-  work: { runs: number; maxRounds: number; atMaxRounds: number; rounds: Stats }
+  work: { runs: number; maxRounds: number; atMaxRounds: number; rounds: Stats; byEffort: EffortGroup[]; problems: number }
   runs: RunGroup[]
 }
 
@@ -144,13 +156,36 @@ export function measure(text: string, since: string, maxRounds = 6): LimitsRepor
   const groups = new Map<string, RouteGroup & { tokenSum: number; tokenRows: number; correct: number }>()
   const runRounds = new Map<string, number>()
   const runFarm = new Map<string, { rows: number; tokensW: number; ratios: Ratios }>()
+  const efforts = new Map<string, EffortGroup>()
+  let problems = 0
+  const tsOf = (r: Record<string, any>) => (typeof r.ts === 'string' ? Date.parse(r.ts) : NaN)
+  const shaOf = (r: Record<string, any>) => (typeof r.promptSha256 === 'string' ? r.promptSha256 : '')
+  const bySha = new Map<string, { id: string; ts: number }[]>()
+  for (const [id, r] of rows) {
+    const sha = shaOf(r)
+    if (!sha) continue
+    let seen = bySha.get(sha)
+    if (!seen) bySha.set(sha, (seen = []))
+    seen.push({ id, ts: tsOf(r) })
+  }
+  let relaunchedAfterCap = 0
 
   for (const [id, r] of rows) {
-    const ts = typeof r.ts === 'string' ? Date.parse(r.ts) : NaN
+    const ts = tsOf(r)
     if (!(ts >= sinceMs)) continue
     if (r.source === 'work') {
       const m = /^work:(.+):r(\d+):(.+)$/.exec(id)
       if (m) runRounds.set(m[1], Math.max(runRounds.get(m[1]) ?? 0, Number(m[2])))
+      const effort = typeof r.effort === 'string' && r.effort ? r.effort : 'unset'
+      let e = efforts.get(effort)
+      if (!e) efforts.set(effort, (e = { effort, rows: 0, labelled: 0, wrong: 0, wrongRate: null }))
+      e.rows++
+      const v = verdicts.get(id)
+      if (v) {
+        e.labelled++
+        if (v === 'wrong') e.wrong++
+      }
+      problems += num(r.problems)
       continue
     }
     if (typeof r.runId === 'string' && r.runId) {
@@ -172,6 +207,7 @@ export function measure(text: string, since: string, maxRounds = 6): LimitsRepor
     if (isNum(r.tokensW)) tokens.push(r.tokensW)
     if (r.capped === 'requests') capped.requests++
     else if (r.capped === 'tokens') capped.tokens++
+    if ((r.capped === 'requests' || r.capped === 'tokens') && bySha.get(shaOf(r))?.some(o => o.id !== id && o.ts > ts)) relaunchedAfterCap++
     addRatios(farmRatios, r)
     const subtype = typeof r.subtype === 'string' ? r.subtype : '(none)'
     subtypeCounts.set(subtype, (subtypeCounts.get(subtype) ?? 0) + 1)
@@ -204,6 +240,9 @@ export function measure(text: string, since: string, maxRounds = 6): LimitsRepor
     }))
     .sort((a, b) => (a.kind !== b.kind ? (a.kind < b.kind ? -1 : 1) : a.model !== b.model ? (a.model < b.model ? -1 : 1) : a.effort < b.effort ? -1 : a.effort > b.effort ? 1 : 0))
 
+  const byEffort = [...efforts.values()]
+    .map(e => ({ ...e, wrongRate: e.labelled ? e.wrong / e.labelled : null }))
+    .sort((a, b) => (a.effort < b.effort ? -1 : a.effort > b.effort ? 1 : 0))
   const rounds = [...runRounds.values()]
   const runs = [...new Set([...runRounds.keys(), ...runFarm.keys()])]
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
@@ -222,11 +261,12 @@ export function measure(text: string, since: string, maxRounds = 6): LimitsRepor
       tokensW: stats(tokens),
       capped,
       cappedShare: turns.length ? (capped.requests + capped.tokens) / turns.length : null,
+      relaunchedAfterCap,
       ...ratiosOf(farmRatios),
       subtypes,
     },
     byRoute,
-    work: { runs: rounds.length, maxRounds, atMaxRounds: rounds.filter(n => n >= maxRounds).length, rounds: stats(rounds) },
+    work: { runs: rounds.length, maxRounds, atMaxRounds: rounds.filter(n => n >= maxRounds).length, rounds: stats(rounds), byEffort, problems },
     runs,
   }
 }
@@ -239,17 +279,21 @@ const share = (v: number | null) => (v === null ? '-' : `${(100 * v).toFixed(1)}
 export function renderMarkdown(r: LimitsReport, file: string): string {
   const f = r.farm
   const subtypes = Object.entries(f.subtypes).map(([k, n]) => `${k} ${n}`).join(', ') || '-'
+  const byEffort = r.work.byEffort.map(e => `${e.effort} rows=${e.rows} wrong ${pct(e.wrong, e.labelled)}`).join('; ') || '-'
   const out = [
     `Since ${r.since}, from \`${file}\`. Measured only; no limit changes until docs/DESIGN-routing.md's rule says so.`,
     '',
     `- requests per row (FARM_MAX_TURNS=250): ${line(f.turns)}`,
     `- tokensW per row (cap 4,000,000 W): ${line(f.tokensW)}`,
     `- capped shares: requests ${pct(f.capped.requests, f.rows)}, tokens ${pct(f.capped.tokens, f.rows)}`,
+    `- capped rows relaunched later with the same prompt: ${pct(f.relaunchedAfterCap, f.capped.requests + f.capped.tokens)}`,
     `- cache hit rate: ${share(f.cacheHitRate)}`,
     `- API time share: ${share(f.apiShare)}`,
     `- result subtypes: ${subtypes}`,
     `- rows without \`turns\` (legacy, not measured): ${f.legacyRows}`,
     `- rounds per work run (maxRounds=${r.work.maxRounds}): runs=${r.work.runs} p50=${fmt(r.work.rounds.p50)} p90=${fmt(r.work.rounds.p90)} max=${fmt(r.work.rounds.max)}, at maxRounds ${pct(r.work.atMaxRounds, r.work.runs)}`,
+    `- work rows by effort: ${byEffort}`,
+    `- problems reported by work legs: ${r.work.problems}`,
     '',
   ]
   if (!r.byRoute.length) out.push('_No measured farm rows by kind x model x effort._')

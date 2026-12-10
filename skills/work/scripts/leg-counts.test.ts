@@ -199,9 +199,9 @@ describe('rule-check: an inventory that examined nothing is unavailable, never M
 
 describe('every Jev rule declares EXAMINED, and no calibration case reads as examined nothing', () => {
   const JEV = join(ROOT, 'checks')
-  // every .py under a rules/ directory of the layout (its uncalibrated/ included); constraints are not Jev rules
+  // every .py under a judges/ directory of the layout (its uncalibrated/ included); mechanical checks are not Jev rules
   const ruleFiles = (dir: string, inRules = false): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(e =>
-    e.isDirectory() ? (e.name === '__pycache__' || e.name.startsWith('_') ? [] : ruleFiles(join(dir, e.name), inRules || e.name === 'rules'))
+    e.isDirectory() ? (e.name === '__pycache__' || e.name.startsWith('_') ? [] : ruleFiles(join(dir, e.name), inRules || e.name === 'judges'))
       : inRules && /^[^_].*\.py$/.test(e.name) ? [join(dir, e.name)] : [])
 
   test('every rule file under checks/<workflow>/judges, wired or uncalibrated, names its count', () => {
@@ -215,7 +215,7 @@ describe('every Jev rule declares EXAMINED, and no calibration case reads as exa
     const dir = mkTmp('jev-unparsed-')
     const f = join(dir, 'analysis.py')
     writeFileSync(f, 'df = load(\nresult = df.filter(x > 1\nprint(result.height)\n')
-    const ev = await collectEvidence({ files: [f], root: dir, rulesDir: join(JEV, 'ds', 'rules') })
+    const ev = await collectEvidence({ files: [f], root: dir, rulesDir: join(JEV, 'ds', 'judges') })
     for (const r of ['A1', 'DQ4', 'DQ6', 'M1', 'UNI']) {
       expect(ev[r].examinedKey).toBe('n_lines_searched')
       expect(unexamined(ev[r])).toMatch(/examined 0 n_lines_searched in 1 covered file/)

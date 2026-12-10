@@ -58,6 +58,31 @@ test("limits: --json computes request, token, cap, route and round statistics", 
   expect(j.work.rounds.max).toBe(6);
 });
 
+test("limits: markdown reports relaunches after a cap, work rows by effort and reported problems", () => {
+  const at = (h: number) => `2026-12-04T${String(h).padStart(2, "0")}:00:00Z`;
+  const farm = (rowId: string, h: number, over: object) =>
+    ({ type: "row", rowId, ts: at(h), label: rowId, kind: "review", route: { model: "m1" }, effort: "high", turns: 10, tokensW: 100, capped: null, exit: 0, ok: true, ...over });
+  const work = (rowId: string, over: object) => ({ type: "row", source: "work", rowId, ts: at(12), kind: "judgement", route: { model: "m1" }, ...over });
+  const lines = [
+    farm("capA", 10, { capped: "requests", turns: 250, ok: false, promptSha256: "a".repeat(64) }),
+    farm("relA", 11, { promptSha256: "a".repeat(64) }),
+    farm("capC", 10, { capped: "tokens", ok: false, promptSha256: "c".repeat(64) }),
+    work("work:runA:r1:T1", { effort: "high", problems: 2 }),
+    work("work:runA:r1:T2", { effort: null, problems: 1 }),
+    { type: "verdict", rowId: "work:runA:r1:T1", verdict: "wrong", ts: at(12) },
+  ];
+  const f = join(mkTmp("limits-md-"), "farm-outcomes.jsonl");
+  writeFileSync(f, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const r = Bun.spawnSync(["bun", SCRIPT, "--file", f, "--since", "2026-11-28"], { stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  expect(r.exitCode, new TextDecoder().decode(r.stderr)).toBe(0);
+  const md = new TextDecoder().decode(r.stdout).split("\n");
+  const find = (prefix: string) => md.find((l) => l.startsWith(prefix)) ?? "";
+  // one of the two capped rows was re-run later with its prompt hash
+  expect(find("- capped rows relaunched")).toContain("1/2 (50.0%)");
+  expect(find("- work rows by effort: ")).toBe("- work rows by effort: high rows=1 wrong 1/1 (100.0%); unset rows=1 wrong 0/0");
+  expect(find("- problems reported by work legs: ")).toBe("- problems reported by work legs: 3");
+});
+
 test("limits: the weekly audit report carries the measurement section at no cost and no exit change", () => {
   const bin = mkTmp("limits-bin-");
   writeFileSync(join(bin, "claude"), "#!/usr/bin/env bash\nprintf '%s\\n' '{\"total_cost_usd\":0,\"structured_output\":{\"findings\":[]}}'\n");

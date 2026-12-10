@@ -390,10 +390,16 @@ case "$GUARD_RC" in
   *) die "REFUSED — readOnly guard: ${GUARD_ERR:-exit $GUARD_RC}" ;;
 esac
 
+# `problems` gates nothing and is optional, so an absent, empty or malformed one prints nothing and
+# never moves the exit code.
 printf '%s' "$RESULT" | jq -r '
   "verdict: \(.verdict)  (overallPass=\(.overallPass))",
   "score table:",
-  (.scoreTable | to_entries[] | "  \(.key): \(.value)")
+  (.scoreTable | to_entries[] | "  \(.key): \(.value)"),
+  (.problems | if type == "array" and length > 0 then
+     "Problems reported by legs (\(length)):",
+     (.[] | "- \(.leg? // "?"): \(.what? // "?")")
+   else empty end)
 '
 
 if [ "$GUARD_RC" = 1 ]; then
