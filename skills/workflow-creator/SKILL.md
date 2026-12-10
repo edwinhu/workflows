@@ -38,12 +38,15 @@ The names and headings are the index; for a subject none of them carries,
 them: where a phase has no domain variation, this file says so and adds nothing. Restating them
 here is how they drift — this file has already shipped a stale copy of `work`'s Phase 3 once.
 
-So `work` is not something you are asked to go read. It is inlined here, in full, before you see
-anything else:
+So `work` is not something you are asked to go read. It is inlined here, its SKILL.md and then its
+args schema and parameter table (`${CLAUDE_PLUGIN_ROOT}/skills/work/references/args.md`), before you
+see anything else:
 
 ---
 
 !`cat ${CLAUDE_PLUGIN_ROOT}/skills/work/SKILL.md`
+
+!`cat ${CLAUDE_PLUGIN_ROOT}/skills/work/references/args.md`
 
 ---
 
@@ -244,7 +247,8 @@ const args = {
   lens: {
     agentType: "Explore",
     refs: ["${CLAUDE_PLUGIN_ROOT}/skills/workflow-creator/references/gate-laws.md",
-           "${CLAUDE_PLUGIN_ROOT}/skills/work/SKILL.md"],
+           "${CLAUDE_PLUGIN_ROOT}/skills/work/SKILL.md",
+           "${CLAUDE_PLUGIN_ROOT}/skills/work/references/args.md"],
     prompt: "Judge the workflow against the approved plan or audit charter and the goal. If a .js IS justified, read gate-laws.md in full before judging item (1); with no .js it does not apply. CHECKLIST, every item in scope on every run: (1) GATE INTEGRITY — judge the artifact's relationship to the gate, and ONLY the judgement residue: refs presence (P7), path resolution (P1/P2/P4/P6), the single entry point and lens parity (P10/P11) are decided by wc-probe's exit code, and an acceptance clause naming no command is decided by `work`'s plan-lint — do not re-litigate any of them. FIRST: does it ship a .js of its own? The default deliverable is a SKILL that passes parameters to `work`'s workflow.js — a domain .js is justified ONLY by a genuine fan-out with its own gate over its own index, and the plan must say so in writing. An unjustified .js is a CRITICAL finding: it forks the shared spine. If there is no .js, judge MEANING, which no exit code reads: is the declared lens decorative — is any clause of its ask answerable at all, and could a lint rule decide it instead, in which case that clause should have BEEN the rule; and does the one mechanical entry point actually exit non-zero when what it names is wrong, rather than passing vacuously over a set it matched nothing in. If a .js IS justified, judge it against the JS-gate laws in the refs: documented returns{...} keys match actual return{...} keys and selector ids live in the namespace the script filters against; the selective re-run path does not vacuously pass an empty set, does not disable verification, and carries forward as a union; overallPass===false implies a non-empty selector for EVERY fail path including whole-artifact ones owning no item; every gated dimension fails closed on a null agent result and distinguishes crash-drop from intentional skip; no gate field is produced by the agent whose work it certifies. (2) SPINE FIDELITY, against work/SKILL.md in refs — does the skill supply parameters to `work`'s spine rather than re-deriving one? Findings: a second lifecycle re-implemented inside the skill instead of parameterizing the spine; a domain .js that duplicates what `work`'s workflow.js already does; an orchestrator doing work a dispatched agent should do; a phase named in the plan that no task, lens item or mechanical check actually covers; a phase that runs but whose result reaches no gate; any of work's five phases silently dropped. CRITICAL where a dropped phase leaves a gated dimension certified by nothing. Severity across the checklist is MAJOR at minimum. MODE — RED (a task was flagged or a mechanical check failed): diagnose EVERY failure in the digest and route it, naming cause and fix, to the task id whose writablePaths own the file, or to 'plan' when no task can own the fix. MODE — GREEN (everything passed): make one open-ended pass over the whole checklist and report each finding with an ownerTask. In both modes, rule every carried finding open or closed against evidence you actually read; silence leaves it open.",
   },
 
@@ -280,7 +284,8 @@ exactly one file per skill, and a marker that silenced it there would silence it
 
 <!-- wc-probe: lens-set-differs prompt -->
 
-**Both verdicts go to Phase 5** via `work`'s read-only findings-file path, because nothing was
+**Both verdicts go to Phase 5** via `work`'s read-only findings-file path
+(`${CLAUDE_PLUGIN_ROOT}/skills/work/references/readonly-audit.md`), because nothing was
 written for `-w` to show. A FAIL is the audit's successful outcome, not a defect to fix. Do not fix.
 If the user then wants the fixes, that is a new **improve** run with its own plan and its own gate.
 
@@ -324,7 +329,8 @@ Plus `work`'s remaining axes, taken as `work` states them:
   `lensProvider`.
 - **Agent team for discovery** (`work` 7) — **read-only runs only, default yes.** This applies
   directly here, because audit-only *is* a `readOnly` work run: ask the agent team axis on that
-  branch and skip it on **new** and **improve**, where the run writes and `work`'s ban holds. A team
+  branch and skip it on **new** and **improve**, where the run writes and `work`'s ban holds (its
+  reason, and where the team lives: `${CLAUDE_PLUGIN_ROOT}/skills/work/references/readonly-audit.md`). A team
   of communicating auditors catches cross-file defects that isolated lenses structurally cannot see —
   a claim corrected in one file and left live in another is exactly the class this skill has shipped.
   Its findings come back correlated, so they enter as `priorFindings`, join the carried set, and are
@@ -407,7 +413,8 @@ const args = {
   lens: {
     agentType: "Explore",
     refs: ["${CLAUDE_PLUGIN_ROOT}/skills/workflow-creator/references/gate-laws.md",
-           "${CLAUDE_PLUGIN_ROOT}/skills/work/SKILL.md"],
+           "${CLAUDE_PLUGIN_ROOT}/skills/work/SKILL.md",
+           "${CLAUDE_PLUGIN_ROOT}/skills/work/references/args.md"],
     prompt: "Judge the workflow against the approved plan or audit charter and the goal. If a .js IS justified, read gate-laws.md in full before judging item (1); with no .js it does not apply. CHECKLIST, every item in scope on every run: (1) GATE INTEGRITY — judge the artifact's relationship to the gate, and ONLY the judgement residue: refs presence (P7), path resolution (P1/P2/P4/P6), the single entry point and lens parity (P10/P11) are decided by wc-probe's exit code, and an acceptance clause naming no command is decided by `work`'s plan-lint — do not re-litigate any of them. FIRST: does it ship a .js of its own? The default deliverable is a SKILL that passes parameters to `work`'s workflow.js — a domain .js is justified ONLY by a genuine fan-out with its own gate over its own index, and the plan must say so in writing. An unjustified .js is a CRITICAL finding: it forks the shared spine. If there is no .js, judge MEANING, which no exit code reads: is the declared lens decorative — is any clause of its ask answerable at all, and could a lint rule decide it instead, in which case that clause should have BEEN the rule; and does the one mechanical entry point actually exit non-zero when what it names is wrong, rather than passing vacuously over a set it matched nothing in. If a .js IS justified, judge it against the JS-gate laws in the refs: documented returns{...} keys match actual return{...} keys and selector ids live in the namespace the script filters against; the selective re-run path does not vacuously pass an empty set, does not disable verification, and carries forward as a union; overallPass===false implies a non-empty selector for EVERY fail path including whole-artifact ones owning no item; every gated dimension fails closed on a null agent result and distinguishes crash-drop from intentional skip; no gate field is produced by the agent whose work it certifies. (2) SPINE FIDELITY, against work/SKILL.md in refs — does the skill supply parameters to `work`'s spine rather than re-deriving one? Findings: a second lifecycle re-implemented inside the skill instead of parameterizing the spine; a domain .js that duplicates what `work`'s workflow.js already does; an orchestrator doing work a dispatched agent should do; a phase named in the plan that no task, lens item or mechanical check actually covers; a phase that runs but whose result reaches no gate; any of work's five phases silently dropped. CRITICAL where a dropped phase leaves a gated dimension certified by nothing. (3) SCOPE FIDELITY — did the changes stay inside the plan's task table and writable paths? Out-of-scope edits, unrequested features and silently skipped plan items are findings, CRITICAL where an edit landed outside every declared writable path. Severity across the checklist is MAJOR at minimum. MODE — RED (a task was flagged or a mechanical check failed): diagnose EVERY failure in the digest and route it, naming cause and fix, to the task id whose writablePaths own the file, or to 'plan' when no task can own the fix. MODE — GREEN (everything passed): make one open-ended pass over the whole checklist and report each finding with an ownerTask. In both modes, rule every carried finding open or closed against evidence you actually read; silence leaves it open.",
   },
 
@@ -475,7 +482,8 @@ single path: `work` grew a read-only branch, so there is one domain note per bra
 
 - **new / improve** — the review surface is the generated skill directory, so the human is reading
   the workflow that was built, not output it produced. Nobody has run it yet.
-- **audit-only** — `work`'s read-only path governs. `-w` over a tree nothing wrote to opens an empty
+- **audit-only** — `work`'s read-only path governs
+  (`${CLAUDE_PLUGIN_ROOT}/skills/work/references/readonly-audit.md`). `-w` over a tree nothing wrote to opens an empty
   diff and returns `unreviewed`, which `work` calls *not approval*, so the orchestrator first writes
   `.work/<run-id>/findings.md` from the object `workflow.js` returned and reviews **that** file with
   `--file`. Transcribe, do not grade: counts from `scoreTable`, findings from `findings[]`, verdict

@@ -1799,7 +1799,7 @@ const dispNote = dispositionPool.length
   : ''
 log(`gate: ${overallPass ? 'PASS' : 'FAIL'} — ${judged}${redNote}${mechNote}${lensNote}${planNote}${unroutableNote}${dispNote}${freezeNote}`)
 
-// RETURN CONTRACT (gate-laws L1 — this list, work/SKILL.md's param table, and the keys below must
+// RETURN CONTRACT (gate-laws L1 — this list, work/references/args.md's param table, and the keys below must
 // agree; work-result.sh's CONTRACT pins the required subset):
 //   overallPass, verdict, scoreTable, judged, implemented, verified, red?, findings, carried,
 //   routes, dispositions, lensChecklist, residue?, mechanical, scores, attempts, problems,

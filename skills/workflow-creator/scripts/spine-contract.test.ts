@@ -12,10 +12,10 @@ const workJs = readFileSync(join(WORK, 'workflow.js'), 'utf8')
 const resultSh = readFileSync(join(WORK, 'scripts', 'work-result.sh'), 'utf8')
 
 // Args work accepts: workflow.js's top-level destructure and every `args.<name>`, plus the keys of
-// work/SKILL.md's Phase 4 schema fence (dispatcher-resolved ones like lensProvider never reach workflow.js).
+// work/references/args.md's schema fence (dispatcher-resolved ones like lensProvider never reach workflow.js).
 function acceptedArgs(): Set<string> {
   const out = new Set<string>()
-  const workSkill = readFileSync(join(WORK, 'SKILL.md'), 'utf8')
+  const workSkill = readFileSync(join(WORK, 'references', 'args.md'), 'utf8')
   for (const m of workSkill.matchAll(/```js\n(\{\n[\s\S]*?)\n```/g)) {
     if (/\bspecHash:/.test(m[1])) for (const k of topLevelKeys(m[1], 0)) out.add(k)
   }

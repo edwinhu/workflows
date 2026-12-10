@@ -1,8 +1,8 @@
 # Why the fix loop does not converge
 
-The measurement behind `SKILL.md`'s two assertions — that the judged plan layer grew its own reviewed
-surface (§ *Plan review*), and that a plan amended by accretion "manufactures new surface for the
-next one" (§ *The FAIL fix loop*). Read this before changing the fix loop, the lens set, or the
+The measurement behind two assertions — that the judged plan layer grew its own reviewed
+surface (`plan-lint.md`, § *Plan review*), and that a plan amended by accretion manufactures new surface for the
+next one (`SKILL.md`, § *The FAIL fix loop*: amend by replacement, not accretion). Read this before changing the fix loop, the lens set, or the
 round-exit condition.
 
 Derived from 67 `result*.json` across 19 `.work/` run directories, 8 multi-round, 240 surviving
@@ -196,3 +196,58 @@ carried claims still gate. Redispatch re-derives the carry from the previous ver
 enter the carry if another round runs; this is not a permanently fixed round-1 list. The current
 round cap defaults to 6. The historical counts, repeat rates and earlier default of 3 above are not
 measurements of this new gate.
+
+## The frozen finding set
+
+The historical measurements in this file explain why a dry fresh-finding pass is
+not a reliable exit condition. From round 2, redispatch sets `freezeFindingSet` and derives
+`carriedFindings` from the previous blocking findings plus existing carry, removing evidenced
+closures. Existing ids survive; missing ids are derived from `(lens, title, file)`. External claims
+remain in `priorFindings` and are merged into the same adjudication pool by the spine.
+
+The lens rules each carried id `open|closed` with evidence. A closed entry appears in `carried[]`
+but not in standing `findings[]`; a missing ruling, empty closure evidence or dead lens leaves it
+open. Under the freeze only open blocking carried claims gate the finding channel. Fresh blocking
+findings remain in `findings[]` and are also reported as `residue[]`, without gating that round.
+Task/mechanical failures and the synthesized dead-lens critical still gate.
+
+The carry is re-derived, not a permanently fixed round-1 list: a fresh finding in the previous
+verdict can enter the next round's carry, including one previously reported as residue. Thus the
+freeze limits what gates the current round; it does not guarantee a monotonically shrinking set.
+If the run ends, remaining residue can be supplied to a fresh run as external `priorFindings`.
+
+## Text-only findings: fix inline, confirm with `readOnly`
+
+When **every** standing finding is a text defect in an already-built artifact — a doc that
+contradicts the code, a command template that is wrong as written — re-dispatching implementers
+rebuilds finished work to re-judge a few sentences. Instead:
+
+1. **Fix the text inline.** The orchestrator may edit it; no implementer is needed.
+2. **Verify each finding directly**, by the evidence the finding itself names — diff the two files,
+   run the corrected command and show its exit code. Not "it looks right now".
+3. **Confirm with a `readOnly` re-judge, sized to the fix.** `readOnly: true`, `tasks: []`, the
+   unchanged `mechanicalChecks`, and a `lens.prompt` **narrowed to the findings that were fixed and
+   the text that changed**: does each named defect actually close, and did the edit introduce a new
+   contradiction? Hand the fixed findings back as `carriedFindings` so the lens has to rule each one
+   `closed` with evidence rather than merely not re-raise it. Record the narrowed prompt in the plan's
+   dispatch spec and its Run sizing, then re-hash — changing prose alone does not change the gate.
+
+   The checks stay in `work-checks.sh` rather than run inline: the JS gates on the exit code the
+   script recorded, and an orchestrator running its own checks is back to self-report.
+
+**The confirming pass is not optional.** Fixing findings inline and declaring victory is the
+orchestrator certifying its own edits — the same self-report the gate exists to replace.
+
+**Cap confirming passes at two.** A third consecutive confirming FAIL means stop and put the findings
+to the user. The failure mode is not a loop that finds nothing; it is a loop where every finding is
+individually real and severity quietly decays, so there is never an obvious moment to stop — judge
+the *trend*, not the current finding.
+
+**Text-only is a judgement about the FIX, not the severity.** A wrong command template is `critical`
+and still text-only; a one-word doc change that alters what a script does is not. The test is whether
+any task's implementation changes. If one does, it is a normal `onlyTasks` re-run.
+
+**The fix loop does not apply to a `readOnly` run.** There, a FAIL is the *expected successful
+outcome*: an audit that finds defects is an audit that worked. The selectors still name what was
+found, but they are the audit's report, not a work queue — fixing what they name is a separate
+**writing** run, with its own plan, its own hash, and its own gate. Route both verdicts to Phase 5.

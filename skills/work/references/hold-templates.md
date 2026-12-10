@@ -24,6 +24,86 @@ ceilings that can disagree is a bug, and the prose one is the bug.
 `--run <run-dir>` names a work run: while it is in flight (`args.json`, no non-empty `result.json`) a
 stop is allowed and costs no round.
 
+## The check command — the rules `hold-lint.ts` enforces
+
+The check is the executable FLOOR; `args.goal` is the objective and the judge rules on it. Arm both
+where both exist.
+
+- **RED when armed, and able to run.** `work-hold.sh` refuses exit 0 (a hold on a passing check holds
+  nothing) and exit above 1 (could-not-run is not a verdict, and would hold forever on a typo).
+- **It names and prints the goal state** — a suite passing, a rate under a number, a count at zero —
+  **never a milestone** (`test -f report.md` is true while the objective is unmet) and **never a round
+  verdict** (`work-result.sh`, `result.json`: green on a FAIL the loop was going to fix, and it
+  outlives an abandoned run).
+- **One clause per claim**, so a failure names which half. **Runs in this session's own cwd** — a check
+  whose paths live in another repo can only be released unmet. **Broad enough that one edit cannot
+  close it.** **No apostrophes**: the check is one single-quoted argument.
+
+`hold-lint.ts` settles the decidable part of that on the check and the goal text both; `plan-lint`
+runs it one dispatch before the arm, and a CRITICAL blocks. `--probe` also RUNS the check twice —
+two runs that disagree is an instrument, not a gate — and prices it, since the hook runs it on every Stop.
+
+```bash
+bun ${CLAUDE_PLUGIN_ROOT}/skills/work/scripts/hold-lint.ts '<CHECK>' --goal '<OBJECTIVE>' [--probe]
+```
+
+A round verdict is not the hold's business in either direction — it goes green on a FAIL the loop was
+going to fix, and it outlives a run the user abandons. For a long loop whose target is
+a computable command and needs no session, use grind instead.
+
+**Name the plan by PATH, never by a fixed sha256.** A pinned digest self-invalidates the first time
+the FAIL loop does what `SKILL.md` prescribes: fix, **amend the plan, re-hash**, re-dispatch. The run
+then PASSes against a hash the condition does not name, and the evaluator correctly reports the goal
+unmet on finished work. The path is stable; the hash is the thing the loop is expected to change.
+
+**Write `args.goalCheck` so a COMMAND settles the PLAN, not the round.** Nothing reads the
+conversation to decide whether the work is done, and `work-result.sh` settles one round only. A plan
+that has no such command states none and gets the judge-only hold; what it must not state is a check
+reading `result.json`, which `plan-lint` blocks.
+
+## Arming by hand, when no dispatch is doing it
+
+A session that is not dispatching — an overnight hunt, a spawned agent's caller, a `visual-verify`
+loop — arms the same hold itself:
+
+```bash
+A=${CLAUDE_PLUGIN_ROOT}/skills/work/scripts/work-hold.sh
+bash $A '<CHECK>' --goal '<OBJECTIVE>' --rounds 4 --minutes 120
+bash $A --goal '<OBJECTIVE>'    # CHECK-LESS: the judge alone, and an UNAVAILABLE judge BLOCKS
+bash $A --status                # armed? check, run, rounds used, minutes left, recent exits, ledger
+bash $A --disarm                # THE USER releases it: a tty prompt, or the permissions.ask prompt
+```
+
+Defaults are 4 rounds and 120 minutes; above either, the arm prints the per-wake context cost and the
+equivalent `grind` command, then arms. A dispatch arms with `--rounds` = the block's `goalTurns`
+(else `args.maxRounds`). A hold on a run counts the rounds the run DISPATCHED (`args.json` `rounds`),
+never Stops; a hold with no run counts its red Stops. Each run keeps its
+own hold in the one state object — a second dispatch queues the first run's hold rather than replacing
+it, a re-dispatch of the SAME plan replaces its own, the Stop hook judges whichever held run is not in
+flight, and a release promotes the next. A held run whose loop died without a verdict (its
+farm-events pids all gone, no `result.json`) is dropped on the next Stop, said once, and holds nothing.
+A hold writes nothing in a project tree, so it does not cap the auto-compact window: the only live cap
+is the project's `.claude/settings.local.json` (managed needs root, `--settings` is startup-only).
+`WORK_HOLD_COMPACT_WINDOW=250000` at arm time opts into that write, restored at release. Templates for the check, the nudge and an unattended brief:
+the other sections of this file.
+
+## Release is not the session's to take
+
+**Release is not the session's to take.** Three layers, none sufficient alone:
+
+| layer | reaches | the residual hole |
+|---|---|---|
+| `--disarm` — the tty prompt when there is a terminal, otherwise the `permissions.ask` rule `Bash(*work-hold.sh --disarm*)`, which prompts on phone and Remote Control too and records the verb `released by user (permission prompt)` | a human, wherever they are | the ask rule matches the command text AS WRITTEN, so a variable-indirected call slips past it — a tripwire, not a lock |
+| the hook restoring a state file deleted without a sanctioned release | a `rm` instead of an argument | the ledger must be readable |
+| `permissions.ask` on `*work-hold-*.json*` / `*work-hold-*.releases.log*` | an edit in place | same text-matching hole |
+
+The honest move for a gate you think is wrong is to arm the right one, not to stop.
+
+**A hold frozen at rounds 0 that never releases is usually version skew, not a stuck check.**
+`--status` reports `never evaluated since arm Nm ago` when no Stop has reached `hooks/work-hold.ts`
+since the arm — the session's Stop registration points somewhere else. `/reload-plugins`. Until then
+`cron-delete-guard.ts` keeps refusing the heartbeat deletes, and says the same thing in its refusal.
+
 ## The cron prompt — a nudge, and armed by default
 
 A `work` dispatch is watched by the watcher mod (`/farm`), but it runs only while a session does, so an
