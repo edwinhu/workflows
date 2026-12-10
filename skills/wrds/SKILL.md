@@ -74,7 +74,7 @@ WRDS (Wharton Research Data Services) provides academic research data via Postgr
 
 ### Iron Law: no query without filter validation first
 
-Before executing ANY WRDS query, you MUST:
+Before executing ANY WRDS query, you must:
 1. **IDENTIFY** what filters are required for this dataset
 2. **VALIDATE** the query includes those filters
 3. **VERIFY** parameterized queries (never string formatting)
@@ -154,7 +154,7 @@ Before EVERY SAS program execution:
 - [ ] `call missing()` initializes hash data variables for non-matches
 - [ ] Both tables >50M rows → sort-merge is justified (document why)
 
-**For WHERE clauses (CRITICAL):**
+**For WHERE clauses (critical):**
 - [ ] **NO** `year(date)`, `month(date)`, `datepart(dt)` wrapping indexed columns
 - [ ] Date filters use `BETWEEN "01jan&year."d AND "31dec&year."d` range pattern
 - [ ] String filters avoid `upcase()`, `substr()` on indexed columns

@@ -7,7 +7,7 @@ Filing metadata, keys and bulk text on WRDS. For sec.gov itself (rules releases,
 - [Grain & Keys (verified 2026-06-09)](#grain--keys-verified-2026-06-09) - **there is no `edgar` schema on WRDS; use `wrdssec_all`**
 - [Common Form Types](#common-form-types) - 10-K, 10-Q, 8-K items, DEF 14A, Form 4
 - [Query Patterns](#query-patterns) - filings for a set of CIKs, counts by form, CIK to GVKEY
-- [CRITICAL: DCN vs Accession Number](#critical-dcn-vs-accession-number) - `tr_insiders` gotcha
+- [DCN vs Accession Number](#dcn-vs-accession-number) - `tr_insiders` gotcha
 - [Download Filing Text via WRDS rclone](#download-filing-text-via-wrds-rclone) - layout, `--files-from`, the tar route, anti-patterns
 - [Start with the pre-parsed header table](#start-with-the-pre-parsed-header-table-wrdssec_allwrds_forms_reg) - `wrdssec_all.wrds_forms_reg`
 - [Self-built SEC index via SGE](#self-built-sec-index-via-sge-fallback-for-wrds-lag--unparsed-header-fields) - unparsed header fields, Go header scanner
@@ -141,7 +141,7 @@ cursor.execute("""
 
 `wciklink_ticker` holds one row per `(cik, ticker)` with the first and last date the pair was seen (`ftdate`, `ltdate`, 2002-02-02 to the present) and `n_records`. 3,270 of its 31,420 tickers map to more than one CIK (2026-11-22): `GM` is `0000040730` through 2009-06-05 and `0001467858` from 2010-11-24; `F` also returns stray one-off rows (`n_records` 1 and 6) beside Ford's 2,738. Keep the row whose `[ftdate, ltdate]` covers your event date and prefer the largest `n_records`. AAPL, MSFT and EXCO each return one row (`0000320193`, `0000789019`, `0001690820`).
 
-## CRITICAL: DCN vs Accession Number
+## DCN vs Accession Number
 
 **WRDS `tr_insiders` uses DCN (Document Control Number), NOT SEC accession numbers.**
 
@@ -255,7 +255,7 @@ Usage:
 bash download_filings_tar.sh data/raw/edgar_filings/files_to_download.txt data/raw/edgar_filings/raw/
 ```
 
-**IMPORTANT: WRDS `/tmp` is only ~44 GB — do NOT tar there.** Use `/scratch/<institution>/<username>/` instead (13 TB free, NFS-mounted).
+**WRDS `/tmp` is only ~44 GB — do NOT tar there.** Use `/scratch/<institution>/<username>/` instead (13 TB free, NFS-mounted).
 
 Key paths on WRDS:
 - `/tmp/` — 44 GB, shared, fills up fast. Only for small temp files (<1 GB).

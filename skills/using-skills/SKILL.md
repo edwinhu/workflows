@@ -84,7 +84,7 @@ Order, and stop at the first that answers:
 
 1. **The wiki** — `zvec_grep_search` (`root: /home/eh/notes`) if you have it, else `qmd query`.
    Answer from the note and cite it by path.
-2. **`librarian`** — farm it out; main chat NEVER calls the `readwise` CLI directly.
+2. **`librarian`** — farm it out; main chat never calls the `readwise` CLI directly.
 3. **The open web** — `WebSearch`, `WebFetch`, or the `deep-research` skill.
 
 Answering a domain question from training data alone, without step 1, is the failure this rule

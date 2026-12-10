@@ -176,7 +176,7 @@ body.
 filename tokens. It considers both `.docx` and `.txt`, and **where a stem carries both, the
 `.docx` wins** — offering the scorer two files with the same stem would instead make every
 such caption `AMBIGUOUS` and fail a run that had been passing. That heuristic is overridable,
-and for one case it MUST be. The marker is a Typst line comment placed **immediately above
+and for one case it must be. The marker is a Typst line comment placed **immediately above
 the `#align(center)[` caption block it governs**; it attaches to the first caption block that
 begins after it.
 

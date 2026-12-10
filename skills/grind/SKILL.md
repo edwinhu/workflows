@@ -77,7 +77,7 @@ in the launching session's farm-events stream, whose monitor reports a pid gone 
 an hourly heartbeat in the same turn as the launch — cron `7 * * * *`. The prompt names the session's
 standing objective or journal directory, never one batch, so it never goes stale; each tick runs
 `grind.sh status` there. The farm-events monitor is the primary wake; the cron is the backstop that
-survives a `--resume`, which monitors and background tasks do not. NEVER delete the heartbeat when a
+survives a `--resume`, which monitors and background tasks do not. Never delete the heartbeat when a
 loop ends (`done`, `stalled`, `budget`, `stopped`): the session's mandate (an overnight or autonomous
 instruction, or queued next items) outlives any single loop, and a deleted heartbeat leaves the
 session with no wake. If the prompt must change, create the new one first. Deleting asks the user

@@ -6,7 +6,7 @@ applies-to: [writing-draft, writing-revise]
 # No hand-typed citations in footnote bodies
 
 Every footnote `[^N]:` body that contains a Bluebook-style citation pattern
-MUST also contain at least one `[@bibkey]` reference (or a bare `@bibkey`).
+must also contain at least one `[@bibkey]` reference (or a bare `@bibkey`).
 Hand-typed citations bypass the bib, are not cite-checked, and are the most
 common vector for hallucinated sources.
 

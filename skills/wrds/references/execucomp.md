@@ -66,7 +66,7 @@ total_director_comp = anndirret + (nummtgs * dirmtgfee) + dirstk + diropt
 fraction_equity_pay_dir = (dirstk + diropt) / total_director_comp
 ```
 
-**CRITICAL**: Rows exist for all years through 2025 but comp fields are NULL after ~2005. Always check for all-null rows and drop them.
+Rows exist for all years through 2025 but comp fields are NULL after ~2005. Always check for all-null rows and drop them.
 
 ### Current: `directorcomp` (2006-present)
 

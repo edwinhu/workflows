@@ -69,7 +69,7 @@ Multi-backend vision router for images, PDFs, video, diagrams and other media. D
 
 ## Usage Pattern
 
-**CRITICAL - Display Requirement:**
+**Display Requirement:**
 Always set the Bash tool `description` parameter to show a clean invocation:
 ```
 description: "look-at: [goal text]"
@@ -107,7 +107,6 @@ description: "look-at: [goal text]"
 
 `${CLAUDE_SKILL_DIR}` is substituted at skill load time, so the full path is already resolved — no per-call discovery needed.
 
-**IMPORTANT:**
 - Always use absolute paths for files
 - Always set Bash tool `description` to `"look-at: [goal]"` for clean UX
 

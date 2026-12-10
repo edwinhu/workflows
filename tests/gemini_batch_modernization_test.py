@@ -56,7 +56,7 @@ class ModernizationTests(unittest.TestCase):
 
     def test_vertex_production_routing(self):
         text = (SKILL / "SKILL.md").read_text()
-        self.assertIn("NEVER USE AI STUDIO / THE GEMINI DEVELOPER API FOR PRODUCTION RUNS", text)
+        self.assertIn("**Never use AI Studio / the Gemini Developer API for production runs.**", text)
         for fact in ("ADC", "GCS", "vertexai=True", "1,307", "2,111", "200,000", "1 GB"):
             self.assertIn(fact, text)
         self.assertIn("Cloud Flex PayGo (Preview)", text)

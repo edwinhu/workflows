@@ -7,7 +7,7 @@
 - [Row Counts and Coverage](#row-counts-and-coverage)
 - [ID Formats](#id-formats)
 - [Grain & Keys (verified 2026-06-09)](#grain--keys-verified-2026-06-09)
-- [CRITICAL: Quirks and Gotchas](#critical-quirks-and-gotchas)
+- [Quirks and Gotchas](#quirks-and-gotchas)
 - [Key Tables](#key-tables)
 - [Relation Tables](#relation-tables)
 - [Canonical Query Patterns](#canonical-query-patterns)
@@ -93,7 +93,7 @@ PitchBook covers private market activity: VC/PE deals, fund formation, LP commit
   external: `investor.cikcode` (CIK, btree-indexed), `ticker`, SIC — otherwise name-match (WRDS doc:
   CIK/SIC when available, name matching for private companies).
 
-## CRITICAL: Quirks and Gotchas
+## Quirks and Gotchas
 
 ### 0. `representingname` measures DOCUMENTATION, not affiliation
 

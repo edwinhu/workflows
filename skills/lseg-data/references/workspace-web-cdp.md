@@ -1,6 +1,6 @@
 # Driving Workspace Web over CDP
 
-## NEVER OPEN A SECOND WORKSPACE TAB
+## Never OPEN A SECOND WORKSPACE TAB
 
 Refinitiv treats a second tab as a **duplicate login and force-logs-out BOTH**. Measured
 2026-09-05: repeated session expiries mid-audit, and the Data Item Browser returning zero items for

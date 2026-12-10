@@ -6,7 +6,7 @@
 
 When spawning multiple Task agents for exploration or profiling:
 
-**ALWAYS use background + parallel:**
+**Always use background + parallel:**
 ```
 # CORRECT: All agents in ONE message, all with run_in_background=true
 Task(subagent_type="Explore", description="Find auth", run_in_background=true, prompt="...")
@@ -16,7 +16,7 @@ Task(subagent_type="Explore", description="Find API", run_in_background=true, pr
 # Collect results later with TaskOutput
 ```
 
-**NEVER dispatch one-per-message:**
+**Never dispatch one-per-message:**
 ```
 # WRONG: one dispatch per turn — each waits for the previous to finish
 task1 = Task(...) # message 1
@@ -71,13 +71,13 @@ Every delegated Task agent should have explicit tool restrictions:
 
 ## Structured Delegation Template
 
-Every Task agent delegation MUST include:
+Every Task agent delegation must include:
 1. TASK - What to do
 2. EXPECTED OUTCOME - Success criteria
 3. REQUIRED SKILLS - Why this agent
 4. REQUIRED TOOLS - What they'll need
-5. MUST DO - Non-negotiable constraints
-6. MUST NOT DO - Hard blocks
+5. Must DO - Non-negotiable constraints
+6. Must NOT DO - Hard blocks
 7. CONTEXT - Parent session state
 8. VERIFICATION - How to confirm
 

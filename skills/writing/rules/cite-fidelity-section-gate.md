@@ -6,7 +6,7 @@ applies-to: [writing-revise]
 # Stage 3 cite-check hard gate
 
 If `.planning/ACTIVE_WORKFLOW.md` declares an `nlm_notebook`, writing-revise
-MUST run Stage 3 of the cite-fidelity pipeline before marking the workflow
+must run Stage 3 of the cite-fidelity pipeline before marking the workflow
 COMPLETE:
 
 ```bash

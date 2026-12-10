@@ -171,7 +171,7 @@ For each reference the script:
 
 ### Step 4 (mandatory): Manual first-cite verification on residuals
 
-**Iron Law: Neither Gemini pass is fully trustworthy on its own.** A two-batch consensus is high-confidence, but the residual disagreements ALWAYS require human first-cite verification. Do not stop after `--apply`.
+**Iron Law: Neither Gemini pass is fully trustworthy on its own.** A two-batch consensus is high-confidence, but the residual disagreements always require human first-cite verification. Do not stop after `--apply`.
 
 The failure modes we observed on a real 248-footnote draft:
 - **Single-batched call**: model returns uniform "medium" confidence — a smoking-gun signal it didn't reason per-reference.

@@ -6,7 +6,7 @@ Quick reference for rendering visual output to PNG for verification.
 
 ### Page Lookup for Touying Presentations
 
-**If the Typst file is a multi-page Touying presentation** (uses `#pause`, `===` headings, `#slide[]` blocks), you MUST run the `find-slide-page` skill first to get heading→page mappings. Touying creates multiple physical PDF pages per logical slide (one per `#pause` step), so page numbers are unpredictable from source.
+**If the Typst file is a multi-page Touying presentation** (uses `#pause`, `===` headings, `#slide[]` blocks), you must run the `find-slide-page` skill first to get heading→page mappings. Touying creates multiple physical PDF pages per logical slide (one per `#pause` step), so page numbers are unpredictable from source.
 
 ```
 Skill(skill="find-slide-page")

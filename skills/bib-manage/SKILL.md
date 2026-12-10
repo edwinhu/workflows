@@ -194,7 +194,7 @@ does not cover.
   answered `VICENTE CUÑAT and MIREIA GINE and MARIA GUADALUPE` for `Vicente
   Cuñat and Mireia Giné and Maria Guadalupe` — initials for given names, and
   full caps with the accents gone. Both are refused and reported. Note that
-  `str.isupper()` on the whole author string is ALWAYS False: the ` and `
+  `str.isupper()` on the whole author string is always False: the ` and `
   separators are lowercase, so the test must run on the names alone.
 
 - **`reconcile` never touches `file` and never touches a citekey.** `file` is

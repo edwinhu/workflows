@@ -74,7 +74,7 @@ loop — see red flags.
 
 ## Phase 2 — PLAN
 
-EnterPlanMode. Explore, then draft a plan that MUST contain:
+EnterPlanMode. Explore, then draft a plan that must contain:
 
 - **Task table**: `(id, name, work, writable paths, acceptance)` — acceptance is a checkable
   criterion per task, not a vibe. IMPLEMENT edges are **derived**: task B depends on A when B's
@@ -195,7 +195,7 @@ Do not use the native `/goal` command with a work run — it is incompatible wit
 
 | | |
 |---|---|
-| **`args.goalCheck`** (optional) | the ONE command that settles the whole plan. Armed as the hold's check. When it exits 0 over a run whose `loop.exit` is 0, the hold releases `passed-goal-met` (the run passed its gate; no judge is asked). NEVER a round verdict — `plan-lint` runs it through `hold-lint.ts` and a CRITICAL blocks the dispatch |
+| **`args.goalCheck`** (optional) | the ONE command that settles the whole plan. Armed as the hold's check. When it exits 0 over a run whose `loop.exit` is 0, the hold releases `passed-goal-met` (the run passed its gate; no judge is asked). Never a round verdict — `plan-lint` runs it through `hold-lint.ts` and a CRITICAL blocks the dispatch |
 | no `goalCheck` | the hold is **check-less**: the judge alone on `args.goal`, bounded by `maxRounds` and `compose-goal.sh --minutes` |
 | **`args.goalSettledBy`** (optional) | the facts that settle `args.goal` with no judge: `red:ID`, `mechanical:NAME`, `lens`, `rules`. All settled releases; any unsettled blocks naming it |
 | `--run <run-dir>` | recorded by the arm. While the round is in flight a stop is ALLOWED and costs no round: a detached process is doing the work. Once its verdict lands the judge reads only that `result.json`'s named facts (failing legs, `survivingBlocking`, failed rules) against the goal's own conditions, never the transcript |

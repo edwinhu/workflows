@@ -31,12 +31,12 @@ Marimo is a reactive Python notebook where cells form a DAG and auto-execute on 
 
 Only edit code INSIDE `@app.cell` function bodies. This is not negotiable.
 
-**NEVER modify:**
+**Never modify:**
 - Cell decorators (`@app.cell`)
 - Function signatures (`def _(deps):`)
 - Return statements structure (trailing commas required)
 
-**ALWAYS verify:**
+**Always verify:**
 - All used variables are in function parameters
 - All created variables are in return statement
 - Trailing comma for single returns: `return var,`
@@ -311,7 +311,7 @@ the environment. Re-run the cells instead. Note `cm.get_context()` likewise need
 
 ### While a Session Is Live
 
-**NEVER write to the `.py` file directly while a session is running** — the kernel owns it. Make
+**Never write to the `.py` file directly while a session is running** — the kernel owns it. Make
 cell changes through marimo-pair. Everything else about scratchpad execution, cell mutation and
 package installation is marimo-pair's to document; read its SKILL.md and `reference/` files
 (`finding-marimo.md`, `gotchas.md`, `rich-representations.md`, `notebook-improvements.md`) rather

@@ -89,7 +89,7 @@ directory:
 "${CLAUDE_SKILL_DIR}/scripts/launch-tuicr.sh" pr 70 --no-update-check
 ```
 
-**IMPORTANT — long-running command**: it blocks for the whole review. Set the Bash tool `timeout`
+**Long-running command**: it blocks for the whole review. Set the Bash tool `timeout`
 to the maximum your harness allows (e.g. `1800000`). Do **not** use `run_in_background`. On a clean
 quit the launcher prints `TUICR_RC=0`.
 

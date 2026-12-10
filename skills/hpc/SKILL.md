@@ -104,7 +104,7 @@ The login node is for: `sbatch`, `squeue`, `scancel`, `sinfo`, `scp`, `ls`, `hea
 | `gpu` | 44 | 36+ | 257GB+ | 3 days | — | — | GPU workloads |
 | `interactive` | 42 | 32+ | 128GB+ | 12 hrs | — | — | Interactive/debugging |
 
-### CRITICAL: Partition Selection
+### Partition Selection
 
 **Use `standard` for embarrassingly parallel array jobs** (PIN estimation, file processing, per-year/per-stock tasks).
 
@@ -144,7 +144,7 @@ The `parallel` partition requires **MinNodes=2** — it will reject single-node 
 - **pixi**: Install to `$HOME/.pixi/bin/pixi` via `curl -fsSL https://pixi.sh/install.sh | bash`
 - **Project envs**: `$HOME/projects/<name>/.pixi/envs/default/bin/python`
 - **Modules** (alternative): `module load python` — but pixi preferred for reproducibility
-- **NEVER** install Jupyter kernels globally on HPC
+- **Never** install Jupyter kernels globally on HPC
 
 ## Slurm Job Submission
 

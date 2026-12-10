@@ -14,7 +14,7 @@ Load this file when creating or converting Word documents.
 | **Heading 3** | i., ii. sub-subsections | Italic, left-aligned |
 | **Heading 4** | Lowest-level headings | Italic, indented |
 
-**ALL headings MUST be in Title Case.** Capitalize the first and last word, and all major words. Do NOT capitalize articles (a, an, the), coordinating conjunctions (and, but, or, nor, for, yet, so), or prepositions of four or fewer letters (in, on, at, to, with, from) unless they are the first or last word.
+**ALL headings must be in Title Case.** Capitalize the first and last word, and all major words. Do NOT capitalize articles (a, an, the), coordinating conjunctions (and, but, or, nor, for, yet, so), or prepositions of four or fewer letters (in, on, at, to, with, from) unless they are the first or last word.
 
 - WRONG: `A. The impact of proxy voting on governance outcomes`
 - RIGHT: `A. The Impact of Proxy Voting on Governance Outcomes`
@@ -45,7 +45,7 @@ STEP 5: DELIVER → Return the document to user
 
 ## Pandoc Conversion
 
-When converting markdown or other formats to docx, ALWAYS use the template as `--reference-doc`:
+When converting markdown or other formats to docx, always use the template as `--reference-doc`:
 
 ```bash
 pandoc input.md -o output.docx --reference-doc="templates/law_review_template.docx"
@@ -53,7 +53,7 @@ pandoc input.md -o output.docx --reference-doc="templates/law_review_template.do
 
 This applies all template styles (fonts, spacing, heading formatting, footnote styles) to the output. Pandoc maps its internal heading levels to the template's Heading 1–4 styles, and body text to the Body Text style.
 
-**NEVER run `pandoc -o output.docx` without `--reference-doc`.** A bare conversion produces default Calibri formatting that violates journal requirements.
+**Never run `pandoc -o output.docx` without `--reference-doc`.** A bare conversion produces default Calibri formatting that violates journal requirements.
 
 ## Template Facts
 

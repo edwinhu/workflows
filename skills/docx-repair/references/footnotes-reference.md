@@ -82,7 +82,7 @@ def split_run_for_formatting(run, target_text, apply_format_fn):
 
 ### xml:space="preserve" Is Required
 
-Any `<w:t>` with leading/trailing whitespace MUST have this attribute, or Word silently strips the spaces:
+Any `<w:t>` with leading/trailing whitespace must have this attribute, or Word silently strips the spaces:
 ```python
 t_elem.set('{http://www.w3.org/XML/1998/namespace}space', 'preserve')
 ```
@@ -246,7 +246,7 @@ settings_xml = settings_xml.replace(
 )
 ```
 
-**CRITICAL**: Place numRestart ONLY in `settings.xml`. Do NOT also add it to the inline `<w:sectPr>` in `document.xml` — having it in both places causes Word to render all footnote numbers as **0**.
+Place numRestart ONLY in `settings.xml`. Do NOT also add it to the inline `<w:sectPr>` in `document.xml` — having it in both places causes Word to render all footnote numbers as **0**.
 
 ### NOTEREF Cached Value Updates
 

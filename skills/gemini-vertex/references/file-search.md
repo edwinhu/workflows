@@ -89,7 +89,7 @@ fileSearch: {
 }
 ```
 
-**CRITICAL: displayName is NOT reliable after importFile.** The store document gets a random ID as displayName (e.g., "d98ctytgehwv"), not the File's displayName. Always use `customMetadata` for identification.
+**displayName is NOT reliable after importFile.** The store document gets a random ID as displayName (e.g., "d98ctytgehwv"), not the File's displayName. Always use `customMetadata` for identification.
 
 ## Listing Documents (Pagination)
 

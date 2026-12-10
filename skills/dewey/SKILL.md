@@ -51,7 +51,7 @@ Each **product** (dataset) has its own **product path / project ID** (`prj_…`)
 
 ### Iron Law: no bulk download without metadata + sample + filter first
 
-Before downloading ANY Dewey dataset, you MUST:
+Before downloading ANY Dewey dataset, you must:
 1. **IDENTIFY** the product path and what partitions/columns you actually need
 2. **META** — call `get_meta` (deweydatapy) / `get_download_info` (MCP) to learn partition columns, date range, file count, total size
 3. **SAMPLE** — pull 100 rows (`read_sample` / MCP `sample_dataset`) and INSPECT the schema before committing to a full pull

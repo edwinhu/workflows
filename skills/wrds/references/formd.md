@@ -8,7 +8,7 @@ pick based on the time period you need.
 
 - [Two Sources](#two-sources)
 - [Tables & Key Fields](#tables--key-fields)
-- [CIK Columns (CRITICAL)](#cik-columns-critical)
+- [CIK Columns (critical)](#cik-columns-critical)
 - [Grain & Keys](#grain--keys)
 - [Denormalization Gotcha](#denormalization-gotcha)
 - [Exemption Type Codes](#exemption-type-codes)
@@ -93,7 +93,7 @@ Quarterly `*_d.zip` bundles split a filing across files; join on `ACCESSIONNUMBE
 | `OFFERING.tsv` | `FEDERALEXEMPTIONS_ITEMS_LIST` (e.g. "Rule 506(b)"), `TOTALAMOUNTSOLD`, `ISAMENDMENT` | numeric amounts (unlike WRDS) |
 | `ISSUERS.tsv`, `RECIPIENTS.tsv` | per-issuer / per-recipient rows | same denormalization as WRDS — dedup to `ACCESSIONNUMBER` |
 
-## CIK Columns (CRITICAL)
+## CIK Columns (critical)
 
 `wrds_vc_formd` has three CIK-like columns serving different purposes:
 

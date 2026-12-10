@@ -230,7 +230,7 @@ Agent(
 
 ### Goal Assembly
 
-**NEVER call Gemini with a generic goal.** Goals must reference the spec, checklist items, and prior feedback.
+**Never call Gemini with a generic goal.** Goals must reference the spec, checklist items, and prior feedback.
 
 | Context Piece | Source |
 |---------------|--------|

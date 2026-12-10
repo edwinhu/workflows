@@ -114,7 +114,7 @@ user's own published prose — uses them deliberately. Do NOT zero them out.
 
 - **Em-dashes:** thin clusters and the clearest default-connector uses; KEEP em-dashes
   that set off a genuine appositive or a deliberate aside. Target *fewer*, not zero.
-- **`dropped`-tier diction** (significant, robust, leverage, comprehensive, …): NEVER
+- **`dropped`-tier diction** (significant, robust, leverage, comprehensive, …): never
   flag or swap — these are legal/finance-normal; the audit already excludes them.
 - **Quoted text, block quotes, statutory language, party names, code, citations:** flag
   at most; never rewrite someone else's words or a term of art.

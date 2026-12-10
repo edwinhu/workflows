@@ -284,7 +284,7 @@ put "Hash has " _n_items " items";
 
 **This is the #1 SAS performance mistake.** Wrapping an indexed column in a function prevents SAS from using the index, forcing a full table scan.
 
-### The Anti-Pattern (NEVER DO THIS)
+### The Anti-Pattern (never do this)
 
 ```sas
 /* BAD — function on indexed column prevents index usage */
@@ -297,7 +297,7 @@ where datepart(meeting_dt) > '01jan2020'd;
 
 **Why it's slow:** SAS cannot use the index on `meetingdate` when it's wrapped in `year()`. It must read every row and compute `year()` on each one — a full table scan.
 
-### The Correct Pattern (ALWAYS DO THIS)
+### The Correct Pattern (always do this)
 
 ```sas
 /* GOOD — range-based filter allows index usage */
@@ -439,7 +439,7 @@ pixi run python -u "$@"
 
 These are **starting guesses, not truths** — always confirm the real footprint with `qacct -j <jid> | grep maxvmem` on the benchmark unit (see below) and size the array from the measurement. Guessing low OOM-kills every task in the array; the streaming-hash pattern usually needs far less than a big PROC SQL join, but a large per-row output that spills to WORK can push a "cheap" job to several GB.
 
-### Workflow: Profile Before Fan-Out (ALWAYS, for arrays / full scans)
+### Workflow: Profile Before Fan-Out (always, for arrays / full scans)
 
 Fan-out multiplies every mistake by N. Before submitting an array or a full-universe scan,
 profile **one representative unit** — the benchmark costs 1 unit and de-risks all N. Cheapest

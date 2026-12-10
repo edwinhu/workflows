@@ -1,6 +1,6 @@
 # Cloud Flex and Priority PayGo
 
-Production uses Gemini Enterprise Agent Platform, ADC and an explicit `vertexai=True` client. **NEVER use Developer Interactions Flex/Priority for production.** Cloud has its own documented equivalents; do not copy Developer `service_tier` or quotas.
+Production uses Gemini Enterprise Agent Platform, ADC and an explicit `vertexai=True` client. **Never use Developer Interactions Flex/Priority for production.** Cloud has its own documented equivalents; do not copy Developer `service_tier` or quotas.
 
 Sources checked 2026-10-01: [Cloud Flex](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/flex-paygo), [Cloud Priority](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/priority-paygo), [Cloud Search](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/grounding/grounding-with-google-search), [Cloud pricing](https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing).
 
