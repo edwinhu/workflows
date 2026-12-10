@@ -150,6 +150,7 @@ bash $S/farm.sh --tasks /tmp/t.json --cwd /repo
 # name the deliverable when expect also lists notes); final: true -> an unfilled placeholder fails the
 # gate (otherwise a warning); placeholders (array) -> those left on purpose, allowed even when final.
 # resume: "<rowId>" -> --resume that row's recorded sessionId, prompt as the continuation; no sandbox.
+# Its expects count as written this run from the START of the row it resumes, not its own.
 
 # workflow script — --out is REQUIRED (the structured return is the result, not the
 # summary), and paths resolve against OUR cwd, not --cwd, so pass them absolute.

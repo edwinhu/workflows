@@ -479,6 +479,12 @@ Your Bash tool runs in a throwaway sandbox of this machine: the working tree exa
 
   local t0 att=""
   t0=$(date +%s)
+  # The expects' freshness window: a resume row continues a row that may have written them before
+  # its cap, so it opens at that row's start, its rowId's leading stamp; unreadable, at our own start.
+  local fresh0=$t0 rs
+  rs=$(printf '%s' "$meta" | jq -r 'try (.resumedFrom | capture("^(?<s>[0-9]{8}T[0-9]{6}Z)-").s
+                                     | strptime("%Y%m%dT%H%M%SZ") | mktime) catch empty' 2>/dev/null)
+  [[ "$rs" =~ ^[0-9]+$ ]] && [ "$rs" -lt "$t0" ] && fresh0=$rs
   [ "${ATTENDED:-0}" = 1 ] && [ -n "$TASKS" ] && att=" attended=1"
   emit "START $(enc "$label") cwd=$(enc "$CWD") out=$(enc "${OUT:-}") expect=${#real_expects[@]} t=$t0$att"
   for _e in "${real_expects[@]:-}"; do [ -n "$_e" ] && claim "$label" "$_e"; done
@@ -857,7 +863,7 @@ PY
       failure="${failure:+$failure; }$gate_wf constraint gate failed (workflow-check $gate_wf): $(printf '%s' "$gate_out" | head -n 40)"
     fi
   fi
-  mapfile -t missing < <(verify "$t0" "${expects[@]:-}")
+  mapfile -t missing < <(verify "$fresh0" "${expects[@]:-}")
   # verify prints one blank line when nothing is missing; drop it.
   [ "${#missing[@]}" -eq 1 ] && [ -z "${missing[0]}" ] && missing=()
   rm -f "$log" "$log.stamp" "$err" "$prompt_file"

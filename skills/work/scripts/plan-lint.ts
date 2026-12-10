@@ -52,6 +52,8 @@ type Plan = {
    * one dispatch earlier than the arm would.
    */
   goalCheck?: string
+  /** `args.goal` — the objective text the hold records and its judge rules on; R22 lints it too. */
+  goal?: string
   /**
    * `args.goalSettledBy` — the run facts that settle `args.goal` with no judge: `red:ID`,
    * `mechanical:NAME`, `lens`, `rules`. The hold releases when all are settled (R27).
@@ -384,6 +386,7 @@ const parseArgs = (j: any): Plan => ({
   })),
   // Absent is the common case and legal; a present-but-unusable value is a finding, not a silent ''.
   goalCheck: j.goalCheck === undefined || j.goalCheck === null ? undefined : String(j.goalCheck),
+  goal: j.goal === undefined || j.goal === null ? undefined : String(j.goal),
   goalSettledBy: Array.isArray(j.goalSettledBy) ? j.goalSettledBy.filter((x: any) => typeof x === 'string') : undefined,
   ruleChecks:
     j.ruleChecks && typeof j.ruleChecks === 'object' && typeof j.ruleChecks.name === 'string'
@@ -1298,22 +1301,24 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
     }
   }
 
-  // R22 — `goalCheck` is the string the dispatch ARMS A HOLD ON, so it is linted by the linter that
-  // owns holds rather than by a second copy of those rules here. Only CRITICAL findings block: the
+  // R22 — `goalCheck` and `goal` are what the dispatch ARMS A HOLD ON, so they are linted by the
+  // linter that owns holds rather than by a second copy of those rules here, in one run shaped as
+  // the arm's (check with goal, check alone, or goal alone). Only CRITICAL findings block: the
   // rest are hold-lint's advisory tier and the arm prints them itself. Reported at dispatch because
   // the arm happens after the run is already detached — a refusal there would leave the run with no
   // hold and nothing saying so.
-  if (p.goalCheck !== undefined) {
-    const gc = p.goalCheck.trim()
-    if (!gc)
-      add(
-        'goalcheck-empty',
-        'critical',
-        'args.goalCheck',
-        'goalCheck is declared but empty; omit the field for a judge-only hold rather than arming on nothing',
-      )
-    else for (const x of await holdLintCriticals(gc)) add(x.rule, 'critical', 'args.goalCheck', x.message, gc)
-  }
+  const gc = p.goalCheck?.trim() || undefined
+  const goal = p.goal?.trim() || undefined
+  if (p.goalCheck !== undefined && !gc)
+    add(
+      'goalcheck-empty',
+      'critical',
+      'args.goalCheck',
+      'goalCheck is declared but empty; omit the field for a judge-only hold rather than arming on nothing',
+    )
+  if (gc || goal)
+    for (const x of await holdLintCriticals(gc, goal))
+      add(x.rule, 'critical', x.where, x.message, x.where === 'args.goal' ? goal : gc)
 
   // R27 — `goalSettledBy` releases the hold with no judge, and a token naming nothing never settles,
   // so a typo holds the session to its ceiling. Each must be `red:ID` (a task with a redCommand),
@@ -1556,33 +1561,46 @@ const dataOutputGaps = async (p: Plan): Promise<DataOutputGaps> => {
 }
 
 /**
- * hold-lint's CRITICAL findings for one check string — the hold linter, run as a process.
+ * hold-lint's CRITICAL findings for the objective a hold is armed on — the hold linter, run as a
+ * process over the check, the goal, or both, as `work-hold.sh` runs it. A critical hold-lint tags
+ * `(goal)` lands on `args.goal`; every other one on `args.goalCheck`.
  *
  * Out of process on purpose: `hold-lint.ts` is a script that parses argv and exits at import, so
  * importing it here would run it. String rules only — no `--probe`, which would EXECUTE the check at
  * lint time, before the plan's own gates have been probed.
  *
  * FAILS CLOSED: a lint that cannot run is reported as a critical rather than passed over, because the
- * alternative is a dispatch that arms a hold on an unlinted string and says nothing.
+ * alternative is a dispatch that arms a hold on an unlinted string and says nothing. Reported once,
+ * on the check when there is one, else on the goal.
  */
-const holdLintCriticals = async (check: string): Promise<{ rule: string; message: string }[]> => {
+const holdLintCriticals = async (
+  check: string | undefined,
+  goal: string | undefined,
+): Promise<{ rule: string; where: 'args.goalCheck' | 'args.goal'; message: string }[]> => {
   const lint = require('node:path').join(import.meta.dir, '..', '..', 'work', 'scripts', 'hold-lint.ts')
-  const r = await spawn(['bun', lint, check], { timeoutMs: 60_000 })
-  if (r.error || r.status === null || r.status > 1)
+  const r = await spawn(['bun', lint, ...(check ? [check] : []), ...(goal ? ['--goal', goal] : [])], { timeoutMs: 60_000 })
+  if (r.error || r.status === null || r.status > 1) {
+    const field = check ? 'goalCheck' : 'goal'
     return [{
-      rule: 'goalcheck-unlintable',
+      rule: `${field.toLowerCase()}-unlintable`,
+      where: `args.${field}`,
       message:
-        `hold-lint.ts could not lint this goalCheck (${r.error?.message ?? (r.timedOut ? 'timed out after 60 s' : r.status === null ? `killed by ${r.signal}` : `exit ${r.status}`)}), so nothing ` +
+        `hold-lint.ts could not lint this ${check && goal ? 'goalCheck and goal' : field} (${r.error?.message ?? (r.timedOut ? 'timed out after 60 s' : r.status === null ? `killed by ${r.signal}` : `exit ${r.status}`)}), so nothing ` +
         'has checked the string the dispatch will arm a hold on',
     }]
-  const out: { rule: string; message: string }[] = []
+  }
+  const out: { rule: string; where: 'args.goalCheck' | 'args.goal'; message: string }[] = []
   const lines = (r.stdout ?? '').split('\n')
   for (let i = 0; i < lines.length; i++) {
     const m = /^CRITICAL\s+(\S.*)$/.exec(lines[i])
     if (!m) continue
+    const name = m[1].trim()
+    const onGoal = /\s*\(goal\)$/.test(name)
+    const field = onGoal ? 'goal' : 'goalCheck'
     out.push({
-      rule: `goalcheck-${m[1].trim().replace(/\s*\(check\)$/, '')}`,
-      message: `hold-lint CRITICAL on args.goalCheck: ${(lines[i + 1] ?? '').trim()}`,
+      rule: `${field.toLowerCase()}-${name.replace(/\s*\((check|goal)\)$/, '')}`,
+      where: `args.${field}`,
+      message: `hold-lint CRITICAL on args.${field}: ${(lines[i + 1] ?? '').trim()}`,
     })
   }
   return out
