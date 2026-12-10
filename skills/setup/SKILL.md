@@ -63,8 +63,8 @@ plugin update and nothing reports the drift. `~/dotfiles/scripts/setup-claude-sy
 every `user-agents/*.md` a plugin ships (and nothing from `agents/`); run it and re-check.
 
 **Report every unresolved preload by name, and do not claim the install is healthy while one
-exists.** If the plugin source checkout is the current project, the authoritative check is
-`bun tests/agent-contract.test.mjs` — it asserts the whole wiring, not just the preloads.
+exists.** If the plugin source checkout is the current project, run `sc-probe` and `pc-probe`
+to verify the plugin wiring.
 
 An unresolved preload is fixed by reinstalling or updating the plugin, not by editing the
 installed copy under `~/.claude/skills/workflows/` — that copy is overwritten on next install.

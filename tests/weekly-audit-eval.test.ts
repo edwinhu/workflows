@@ -29,6 +29,14 @@ const CLAUDE_STUB = [
   '  printf \'%s\\n\' "$0" >>"${STUB_CAPTURE}.argv0"',
   '  prev=""',
   '  for arg in "$@"; do',
+  '    if [ "$prev" = "--case" ] && [ -n "${STUB_FAIL_CASE:-}" ] && [ "$arg" = "$STUB_FAIL_CASE" ]; then',
+  "      echo 'stub: max cost reached' >&2",
+  "      exit 2",
+  "    fi",
+  '    prev="$arg"',
+  "  done",
+  '  prev=""',
+  '  for arg in "$@"; do',
   '    if [ "$prev" = "--json" ]; then',
   '      if [ -n "${STUB_EVAL_COST:-}" ]; then jq --argjson c "$STUB_EVAL_COST" \'.costUsd = $c\' "$STUB_EVAL_JSON_FILE" >"$arg"; else cp "$STUB_EVAL_JSON_FILE" "$arg"; fi',
   "    fi",
@@ -281,5 +289,24 @@ describe("weekly-audit eval methodology", () => {
     expect(res.invocations[1]).toMatch(/--max-cost-usd 0\.40\b/);
     expect(res.exitCode).toBe(2);
     expect(res.report).toMatch(/budget/);
+  });
+
+  test("partial failure: a case whose eval exits 2 is reported alone; finished cases keep regression findings", () => {
+    const pathDir = stubBinDir();
+    const repo = fakeRepo(["c", "d"]);
+    const runJson = join(mkTmp("wae-json-"), "run.json");
+    writeFileSync(runJson, evalDoc([{ name: "c", score: 0.6667, runs: [0.5, 0.5, 1] }], SAME));
+    const res = runAudit(
+      { WEEKLY_AUDIT_REPO: repo, STUB_EVAL_JSON_FILE: runJson, STUB_FAIL_CASE: "d" },
+      { pathDir, baseline: { "base.json": evalDoc([{ name: "c", score: 1 }], SAME) } },
+    );
+    const diag = res.stdout + res.stderr;
+    expect(res.report, diag).not.toBe("");
+    expect(res.report).toContain("<!-- finding: eval\tevals/c\teval-regression -->");
+    expect(res.report).toContain("d failed (exit 2): stub: max cost reached");
+    const evalRow = res.report.split("\n").find((l) => l.startsWith("| eval |")) ?? "";
+    expect(evalRow).toStartWith("| eval | ok |");
+    expect(evalRow).not.toContain("could-not-run");
+    expect(res.exitCode, diag).toBe(2);
   });
 });
