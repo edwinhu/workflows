@@ -44,11 +44,12 @@ the workflow's own first phase.
 
 ## Delegating to the persona agents
 
-When a job matches a persona below, hand it to that agent without asking first.
-
-The persona agents exist so the main thread does not do their work. Doing it inline throws away
-their preloaded constraints and their deliberately narrow toolset, and spends main-thread context
-on file dumps a subagent would have absorbed.
+A subagent costs a cold start and a second read of what this session already knows. Delegate when
+the job would fill this context with file dumps, when several independent pieces can run in
+parallel, or when the work is a review that should not share the author's context. Otherwise work
+here and load the persona's rules skill (`ds-rules`, `prose-rules*`, `deck-rules`) so the same
+constraints apply. The agents below carry those rules preloaded and a narrow toolset; a brief names
+the goal, what has been ruled out and the artifact to produce.
 
 | The job is | Agent |
 |---|---|
@@ -70,14 +71,12 @@ jq -n '[{prompt:"…", expect:"/abs/out.md", label:"…", agent:"ds"}]' > /tmp/t
 bash $S/farm.sh --tasks /tmp/t.json --cwd /repo
 ```
 
-Omit `"agent"` on a row that must itself plan, fan out, or run a `work` skill — persona agents are
-sealed and hold no `Agent`/`Skill`/`Workflow`. Read the farm-out skill before your first call in a
+Omit `"agent"` on a row that must itself plan, fan out, or run a `work` skill — persona agents
+hold `Skill` but no `Agent` or `Workflow`. Read the farm-out skill before your first call in a
 session; a returned summary is never evidence, so always pass `--expect`.
 
-`~/.claude/hooks/main-thread-guard.sh` enforces the routing once you have chosen to delegate; it
-cannot make the choice for you. That choice is this rule. Stay inline only for trivial,
-conversational, or already-verified work — "the user did not ask me to delegate" is not a reason,
-because this rule is the asking.
+`~/.claude/hooks/main-thread-guard.sh` enforces the routing once you have chosen to delegate; the
+choice is the session's, by the test above.
 
 ## IRON LAW: Search what the user already has before searching the web
 
@@ -145,7 +144,6 @@ Simplifying a skill's required pattern discards the reason it was loaded.
 |---|---|
 | Invoke a skill the user already invoked this turn | check for `<command-name>`; it is loaded — proceed |
 | Read code to "understand the bug" before `/dev` | invoke `/dev` first; that reading IS the investigation |
-| Do a specialist's work inline because it "looks quick" | farm it out — the toolset restriction is the point |
 | Call `Agent` or `Workflow` directly | `farm.sh` (the guard hook will deny it anyway) |
 | Pass a `.png`/`.pdf` to `Read` | look-at |
 | `WebSearch` a question in the user's own domains | search the wiki first, then `librarian` |
