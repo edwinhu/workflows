@@ -92,7 +92,7 @@ test("a leg runs inside --project-dir", () => {
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-// diff-scan (checks/dev/constraints/, reached through the dev-gate leg) reads only the lines a change adds.
+// diff-scan (checks/dev/mechanical/, reached through the dev-gate leg) reads only the lines a change adds.
 // Patterns are assembled at runtime so this file does not itself trip the scan when the dev gate runs over this repo.
 const ONLY = ["it", "only"].join(".");
 const KEY = ["-----BEGIN RSA", "PRIVATE KEY-----"].join(" ");

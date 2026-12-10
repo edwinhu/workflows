@@ -19,7 +19,7 @@ function lint(row: Record<string, unknown>) {
 
 const DATA_ONLY = 'Chart Nevada movers against matched Delaware controls: the share with a restatement in years 0 to +5, per venue. ' +
   'Read /data/nevada/data/output/table_restatements.csv. Style is set by the rules in ds-chart-type-system.md and ds-chart-palette-choice.md; ' +
-  'run `python3 checks/ds/constraints/ds-chart-color.py scratch/wsj_final/`. Print the plotted values.'
+  'run `python3 checks/ds/mechanical/ds-chart-color.py scratch/wsj_final/`. Print the plotted values.'
 
 // ---- the matcher ---------------------------------------------------------------------------
 
@@ -142,7 +142,7 @@ test('ds-gate sees a chart under a directory named scratch (the colour linter us
   const root = mkdtempSync(join(tmpdir(), 'chartgate-'))
   const d = join(root, 'scratch', 'figs'); mkdirSync(d, { recursive: true })
   writeFileSync(join(d, 'c.py'), 'import matplotlib.pyplot as plt\nfig, ax = plt.subplots()\n')
-  const r = spawnSync('python3', [join(ROOT, 'checks', 'ds', 'constraints', 'ds-chart-color.py'), '--project-dir', root, '--files', join(d, 'c.py')], { encoding: 'utf8', timeout: 60_000 })
+  const r = spawnSync('python3', [join(ROOT, 'checks', 'ds', 'mechanical', 'ds-chart-color.py'), '--project-dir', root, '--files', join(d, 'c.py')], { encoding: 'utf8', timeout: 60_000 })
   expect(r.stdout.split('\n')[0]).toMatch(/^ds-chart-color: 1 \S.* examined/)
   rmSync(root, { recursive: true, force: true })
 }, 60_000)
@@ -195,7 +195,7 @@ function gateRun(opts: { files: Record<string, string>, constraints?: Record<str
   const plug = join(root, 'plug')
   cpSync(join(ROOT, 'checks', 'ds'), join(plug, 'checks', 'ds'), { recursive: true })
   cpSync(join(ROOT, 'checks', '_jev'), join(plug, 'checks', '_jev'), { recursive: true })
-  for (const [n, body] of Object.entries(opts.constraints ?? {})) writeFileSync(join(plug, 'checks', 'ds', 'constraints', n), body)
+  for (const [n, body] of Object.entries(opts.constraints ?? {})) writeFileSync(join(plug, 'checks', 'ds', 'mechanical', n), body)
   const cwd = join(root, 'cwd'); mkdirSync(cwd)
   writeFileSync(join(root, 'stamp'), ''); writeFileSync(join(root, 'log'), '')
   const past = new Date(Date.now() - 60_000); utimesSync(join(root, 'stamp'), past, past)

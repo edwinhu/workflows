@@ -11,7 +11,7 @@ setDefaultTimeout(300_000);
 
 const mkTmp = useTmp();
 const REPO = path.join(import.meta.dir, "..", "..", "..");
-const SCRIPT = path.join(REPO, "checks", "elide", "constraints", "check-source-identity.py");
+const SCRIPT = path.join(REPO, "checks", "elide", "mechanical", "check-source-identity.py");
 const WCHECK = path.join(REPO, "bin", "workflow-check");
 
 const CAPTION = "SECURITIES AND EXCHANGE COMMISSION v. LIFE PARTNERS, INC.";

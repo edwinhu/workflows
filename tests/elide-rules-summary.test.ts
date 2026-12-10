@@ -22,7 +22,7 @@ function evidence(edit: (t: string) => string) {
   for (const f of ['SEC-v-Life-Partners-87-F3d-536-DC-Cir-1996.txt', 'SEC-v-Mutual-Benefits-408-F3d-737-11th-Cir-2005.txt']) copyFileSync(join(FIX, 'docs', f), join(p, 'docs', f))
   const a = join(p, 'addenda/a.typ')
   writeFileSync(a, edit(readFileSync(join(FIX, 'mini-addendum.typ'), 'utf8')))
-  const r = spawnSync('python3', [EVIDENCE, '--rules-dir', join(ROOT, 'checks/elide/rules'), '--root', p, '--files', a], { encoding: 'utf8', timeout: 120_000 })
+  const r = spawnSync('python3', [EVIDENCE, '--rules-dir', join(ROOT, 'checks/elide/judges'), '--root', p, '--files', a], { encoding: 'utf8', timeout: 120_000 })
   expect(r.status, r.stderr).toBe(0)
   return JSON.parse(r.stdout)
 }

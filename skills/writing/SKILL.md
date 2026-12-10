@@ -368,7 +368,7 @@ const args = {
     { name: "writing",
       cmd: `bash ${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/check.sh --project ${proj} --bib "${proj}/${bib}" --plan "${planPath}" --plan-hash ${planHash} --style ${domain}` },
   ],
-  // Jev scores the calibrated prose rules the layout holds for the workflow: checks/writing/rules
+  // Jev scores the calibrated prose rules the layout holds for the workflow: checks/writing/judges
   // (signposting, stacked hedges, vague attribution), and for a register its own rules ON TOP of them,
   // never instead. p >= 0.85 lands in rulesThatFailed and blocks, lower ones reach the lens ranked.
   // The workflow follows `domain`: legal -> `writing/legal`, econ -> `writing/econ`, general -> `writing/general`
@@ -379,10 +379,9 @@ const args = {
   //
   // It does NOT pin Explore. Explore is a built-in agent with a predefined prompt no preloaded skill
   // reaches, so a register-dependent judgement dispatched there is graded from memory.
-  // writing-reviewer preloads all three register skills and is read-only by tools allowlist AND by
-  // tests/agent-contract.test.mjs — the same structural property Explore is pinned for, in an agent
-  // that actually knows the rules.
-  // Both texts live in ${CLAUDE_PLUGIN_ROOT}/skills/writing/presets.json, expanded at dispatch; an `extra` string on either carries plan-specific additions. The lens `refs` repeat the preset's so wc-probe P7 can resolve them; tests/agent-contract.test.mjs holds the two equal.
+  // writing-reviewer preloads all three register skills and is read-only by tools allowlist — the
+  // same structural property Explore is pinned for, in an agent that actually knows the rules.
+  // Both texts live in ${CLAUDE_PLUGIN_ROOT}/skills/writing/presets.json, expanded at dispatch; an `extra` string on either carries plan-specific additions. The lens `refs` repeat the preset's so wc-probe P7 can resolve them.
   lens: { preset: "writing",
           refs: ["${CLAUDE_PLUGIN_ROOT}/skills/writing/references/writing-checks.md",
                  "${CLAUDE_PLUGIN_ROOT}/skills/writing/rules/cite-fidelity-no-handtyped.md",

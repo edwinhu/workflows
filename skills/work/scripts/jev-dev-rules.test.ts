@@ -11,7 +11,7 @@ setDefaultTimeout(480_000)
 // after/ tree (left in the working tree), so the extractors see a real `git diff HEAD`. Files carry a
 // .fixture suffix so bun never collects a fixture test as a suite of its own.
 const BASE = join(import.meta.dir, "../../..");
-const RULES_DIR = join(BASE, "checks/dev/rules");
+const RULES_DIR = join(BASE, "checks/dev/judges");
 const EVIDENCE = join(BASE, "checks/_jev/evidence.py");
 const FIX = join(BASE, "tests/fixtures/jev/dev");
 const RULES = ["MOCK", "WEAK", "NET", "SHELL", "LOOP"] as const;
@@ -76,7 +76,7 @@ test("dev discovery finds exactly the five rules, each with a subject; ds discov
     expect(Object.keys(out[r].criteria).sort()).toEqual(["INSUFFICIENT_EVIDENCE", "NOT_APPLICABLE", "SATISFIED", "VIOLATED"]);
     expect(JSON.stringify(out[r].state).length).toBeLessThan(60000);
   }
-  const ds = spawnSync("python3", [EVIDENCE, "--rules-dir", join(BASE, "checks/ds/rules"), "--files", ...changed(d), "--root", d], { timeout: 120_000, encoding: "utf8" });
+  const ds = spawnSync("python3", [EVIDENCE, "--rules-dir", join(BASE, "checks/ds/judges"), "--files", ...changed(d), "--root", d], { timeout: 120_000, encoding: "utf8" });
   const dsOut = JSON.parse(ds.stdout);
   expect(Object.keys(dsOut)).toEqual(["A1", "A4", "DEN", "DQ4", "DQ6", "E7", "M1", "R1", "UNI"]);
   expect(Object.values(dsOut).every((v: any) => v.subject === undefined)).toBe(true);

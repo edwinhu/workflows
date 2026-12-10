@@ -12,7 +12,7 @@ setDefaultTimeout(450_000)
 // contract form, which is the only form `workflow-check elide` runs.
 
 const ROOT = join(import.meta.dir, '..')
-const CONSTRAINTS = join(ROOT, 'checks/elide/constraints')
+const CONSTRAINTS = join(ROOT, 'checks/elide/mechanical')
 const FIX = join(ROOT, 'skills/elide-case/fixtures')
 const mkTmp = useTmp()
 

@@ -41,7 +41,7 @@ function world(
     if (argv[1]?.endsWith('/bin/workflow-check') && argv[3] === '--list') {
       lists.push(argv[2]!)
       const known = layout.has(argv[2]!)
-      const stdout = known ? JSON.stringify({ workflow: argv[2], ruleDirs: [`/plug/checks/${argv[2]}/rules`] }) : ''
+      const stdout = known ? JSON.stringify({ workflow: argv[2], ruleDirs: [`/plug/checks/${argv[2]}/judges`] }) : ''
       return { value: { exitCode: known ? 0 : 2, stdout, stderr: known ? '' : `workflow-check: no workflow \`${argv[2]}\``, isStdoutTruncated: false, isStderrTruncated: false } }
     }
     runs.push({ argv, stdin: e.init?.stdin })

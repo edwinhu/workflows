@@ -32,7 +32,7 @@ else, so every fact the proposition needs must be in it — and nothing the prop
 
 ## Layout of a set
 
-- One module per rule, `checks/<workflow>/rules/<ID>.py`, exporting `PROPOSITION`, `CRITERIA` (the four
+- One module per rule, `checks/<workflow>/judges/<ID>.py`, exporting `PROPOSITION`, `CRITERIA` (the four
   keys VIOLATED / SATISFIED / NOT_APPLICABLE / INSUFFICIENT_EVIDENCE), `evidence`, and optionally
   `SUBJECT` (the preamble's "You are auditing …"), `DELIVERABLE`, and `SPANS` — the inventory keys whose
   items are the candidates (`'key'` for items carrying `file`/`line`, `('key', file_field, line_field)`

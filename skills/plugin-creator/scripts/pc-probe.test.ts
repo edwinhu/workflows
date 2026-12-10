@@ -817,10 +817,10 @@ describe('I9 — a checker must be reachable', () => {
     expect(i9[0].severity).toBe('major')
   })
 
-  test('the same checker under checks/<workflow>/constraints/ draws nothing', () => {
+  test('the same checker under checks/<workflow>/mechanical/ draws nothing', () => {
     const dir = fixture({
       'plugin.json': PLUGIN_JSON,
-      'checks/slides/constraints/geom-variety.py': checkerModule('geom-variety'),
+      'checks/slides/mechanical/geom-variety.py': checkerModule('geom-variety'),
       'scripts/checks/check-variety.sh': '#!/usr/bin/env bash\npython3 "$(dirname "$0")/geom-variety.py" "$@"\n',
     })
     const result = probe.runProbe(dir)
@@ -1030,14 +1030,14 @@ describe('I12 — the rules/constraints split is physical', () => {
 })
 
 // The checks/<workflow>/ layout: membership is the directory. bin/workflow-check runs every module under
-// checks/<wf>/constraints/ and scores every Jev module under checks/<wf>/rules/, from the plugin that
+// checks/<wf>/mechanical/ and scores every Jev module under checks/<wf>/judges/, from the plugin that
 // ships it or any plugin root on WORKFLOW_CHECKS_PATH, so no runner in the target names or globs them.
 describe('the checks/<workflow>/ layout — the directory registers the check', () => {
   const layout = (extra: Record<string, string> = {}) => ({
     'plugin.json': PLUGIN_JSON,
-    'checks/zz/constraints/zz-lint.py': checkerModule('zz-lint'),
-    'checks/zz/sub/constraints/zz-sub.py': checkerModule('zz-sub'),
-    'checks/zz/rules/Z-ONE.py': 'PROPOSITION = "x"\nCRITERIA = {}\n',
+    'checks/zz/mechanical/zz-lint.py': checkerModule('zz-lint'),
+    'checks/zz/sub/mechanical/zz-sub.py': checkerModule('zz-sub'),
+    'checks/zz/judges/Z-ONE.py': 'PROPOSITION = "x"\nCRITERIA = {}\n',
     ...extra,
   })
 
@@ -1050,7 +1050,7 @@ describe('the checks/<workflow>/ layout — the directory registers the check', 
     expect(findingsFor(probe.runProbe(dir), 'I9')).toEqual([])
   })
 
-  test('a Jev rule module under checks/<wf>/rules/ is not stray code (I12), but a .py in a plain rules/ still is', () => {
+  test('a Jev rule module under checks/<wf>/judges/ is not stray code (I12), but a .py in a plain rules/ still is', () => {
     const dir = fixture(layout({ 'rules/widows.py': checkerModule('widows') }))
     const i12 = findingsFor(probe.runProbe(dir), 'I12')
     expect(i12.map((f: any) => f.file.slice(dir.length + 1))).toEqual([join('rules', 'widows.py')])
@@ -1058,14 +1058,14 @@ describe('the checks/<workflow>/ layout — the directory registers the check', 
 
   test('a `_` directory under checks/ is not a workflow: a checker there is judged like any other', () => {
     const dir = fixture(layout({
-      'checks/_shared/constraints/stray.py': checkerModule('stray'),
-      'checks/_shared/constraints/named.py': checkerModule('named'),
-      'scripts/run-named.sh': '#!/usr/bin/env bash\npython3 checks/_shared/constraints/named.py\n',
+      'checks/_shared/mechanical/stray.py': checkerModule('stray'),
+      'checks/_shared/mechanical/named.py': checkerModule('named'),
+      'scripts/run-named.sh': '#!/usr/bin/env bash\npython3 checks/_shared/mechanical/named.py\n',
     }))
     const result = probe.runProbe(dir)
     const at = (rule: string) => findingsFor(result, rule).map((f: any) => f.file.slice(dir.length + 1))
-    expect(at('I3')).toEqual([join('checks', '_shared', 'constraints', 'stray.py')])
-    expect(at('I9')).toEqual([join('checks', '_shared', 'constraints', 'named.py')])
+    expect(at('I3')).toEqual([join('checks', '_shared', 'mechanical', 'stray.py')])
+    expect(at('I9')).toEqual([join('checks', '_shared', 'mechanical', 'named.py')])
   })
 })
 
@@ -1137,10 +1137,10 @@ describe('the clean fixture', () => {
       'skills/writing/rules/writing-checks.md': '---\napplies-to: [writing-draft]\n---\n\n# checks\n',
       // The contract module lives where bin/workflow-check runs it; the leg that reads its table is a
       // project command, which carries no module contract.
-      'checks/writing/constraints/volokh.py': tableModule('volokh', ['    (r"\\bheretofore\\b", "legalese"),']),
+      'checks/writing/mechanical/volokh.py': tableModule('volokh', ['    (r"\\bheretofore\\b", "legalese"),']),
       'skills/writing/scripts/prose-gate.py': [
         'from pathlib import Path',
-        'TABLE = Path(__file__).resolve().parents[3] / "checks" / "writing" / "constraints" / "volokh.py"',
+        'TABLE = Path(__file__).resolve().parents[3] / "checks" / "writing" / "mechanical" / "volokh.py"',
         'ATTR = "_PATTERNS"',
         '',
       ].join('\n'),

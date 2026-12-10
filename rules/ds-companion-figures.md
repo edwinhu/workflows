@@ -3,7 +3,7 @@ name: ds-companion-figures
 applies-to: [ds]
 ---
 
-**What a script already decides:** `checks/ds/constraints/ds-table-figure-pairing.py` decides that a main-result table has a companion figure; `checks/ds/constraints/ds-paper-exhibits.py` decides a paper-mode plan's exhibit manifest (below). Whether the figure tells the table's story, and whether the identification table identifies anything, is this rule.
+**What a script already decides:** `checks/ds/mechanical/ds-table-figure-pairing.py` decides that a main-result table has a companion figure; `checks/ds/mechanical/ds-paper-exhibits.py` decides a paper-mode plan's exhibit manifest (below). Whether the figure tells the table's story, and whether the identification table identifies anything, is this rule.
 
 ## Rule
 

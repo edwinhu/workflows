@@ -2,7 +2,7 @@
 
 The whole mechanical verdict is the exit code of `${CLAUDE_PLUGIN_ROOT}/skills/elide-case/scripts/check.sh`. It runs seven legs,
 none short-circuiting, and prints one PASS/FAIL line per leg. The checkers it drives are the
-elide workflow's constraints, in `${CLAUDE_PLUGIN_ROOT}/checks/elide/constraints/`.
+elide workflow's constraints, in `${CLAUDE_PLUGIN_ROOT}/checks/elide/mechanical/`.
 
 ```bash
 bash ${CLAUDE_PLUGIN_ROOT}/skills/elide-case/scripts/check.sh \
@@ -22,7 +22,7 @@ naming neither flag of a required pair is a FAIL that names the missing one.
 | `widows.py`, `orphans.py`, `runts.py` --prose | the canonical stray-line checkers, from the typst plugin |
 | `check-stranded-headings.py` | a heading at a page foot with its text overleaf — this skill's own class |
 | `check-marks.py` | one elision mark per addendum; every retained `#super[N]` footnote renumbered 1..k per reading and paired with its body |
-| `bin/workflow-check elide --constraints-only` | every constraint under `checks/elide/constraints/`, on the constraint contract, over the addendum and the plan: the five checkers above with their own defaults (no length target), `check-source-identity.py` (the mapped source contains the caption's reporter citation), and any constraint added there |
+| `bin/workflow-check elide --constraints-only` | every constraint under `checks/elide/mechanical/`, on the constraint contract, over the addendum and the plan: the five checkers above with their own defaults (no length target), `check-source-identity.py` (the mapped source contains the caption's reporter citation), and any constraint added there |
 
 **The widows leg is the one leg that is ON BY DEFAULT**, and that is its fail-closed form:
 naming no flag RUNS it, so its absence cannot read as a pass. `--no-widows` is the loud

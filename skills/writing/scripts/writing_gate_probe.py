@@ -207,8 +207,8 @@ def probe(
                 "numeric-consistency-vs-PLAN (NOT dataset provenance)",
             ],
             "notChecked": [
-                "quote-in-source fidelity (→ source-verify)",
-                "claim-actually-supported-by-source (→ writing-verify/source-verify)",
+                "quote-in-source fidelity (→ cite-check)",
+                "claim-actually-supported-by-source (→ writing-verify/cite-check)",
                 "coverage / prose-quality / transitions / thesis (→ writing-verify)",
                 "spelled-out quantities",
                 "dataset provenance (number→cell)",

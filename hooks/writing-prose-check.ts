@@ -14,7 +14,7 @@
  *      (topic-sentences, outline-sync, shortjournal today; anchored-numbers in writing/econ): real logic, not regex
  *      over prose. The set is the layout's (bin/workflow-check writing[/<register>] --list) minus
  *      what prose-audit owns (the modules it reads tables from, and the one that runs it), so no
- *      list here names a constraint and a new one under checks/writing/constraints/ is run.
+ *      list here names a constraint and a new one under checks/writing/mechanical/ is run.
  *      tests/prose-engine-wiring.test.ts pins the split.
  *
  * Neither engine is reimplemented here: both are the same Python scripts, spawned from the same

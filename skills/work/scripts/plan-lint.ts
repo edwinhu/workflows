@@ -1543,7 +1543,7 @@ const dataOutputRoot = (p: Plan): string => {
  * has one parser. Out of process for the same reason as hold-lint, and fails closed the same way.
  */
 const dataOutputGaps = async (p: Plan): Promise<DataOutputGaps> => {
-  const dq = require('node:path').join(PLUGIN_ROOT, 'checks', 'ds', 'constraints', 'ds-dq.py')
+  const dq = require('node:path').join(PLUGIN_ROOT, 'checks', 'ds', 'mechanical', 'ds-dq.py')
   const root = dataOutputRoot(p)
   const r = await spawn(['uv', 'run', '--quiet', '--no-project', '--with', 'polars', 'python3', dq, '--declarations', '--plan', '-', '--project-dir', root],
     { input: p.planText, timeoutMs: 120_000 })

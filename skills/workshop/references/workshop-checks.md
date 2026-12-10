@@ -1,7 +1,7 @@
 # Workshop Deck Checks
 
 Canonical definitions for deck verification. The probe at
-`${CLAUDE_PLUGIN_ROOT}/checks/workshop/constraints/workshop-deck.py` OWNS the computed rows; the
+`${CLAUDE_PLUGIN_ROOT}/checks/workshop/mechanical/workshop-deck.py` OWNS the computed rows; the
 `workshop-reviewer` lens (checklist items (3)–(5)) OWNS the three it cannot settle. Both
 load these definitions by the path
 `${CLAUDE_PLUGIN_ROOT}/skills/workshop/references/workshop-checks.md`. The plan grammar the probe
@@ -81,7 +81,7 @@ paths, and both produced output paths.
 
 ### CON: The typst workshop constraints — settled by `workflow-check workshop`
 
-**Means:** every constraint under the typst plugin's `checks/workshop/constraints/` reports no
+**Means:** every constraint under the typst plugin's `checks/workshop/mechanical/` reports no
 finding over the deck. They are members of the workshop workflow: `bin/workflow-check workshop`
 runs each one beside this probe on the constraint CLI contract, and each prints its own count line,
 its own `path:line:` findings, and could-not-check (exit 2) when it examined nothing. Their verdict
@@ -360,7 +360,7 @@ than from a render is a declared reduction: `look_at.py` is not vendored.
 
 ## Jev rule checks
 
-`ruleChecks` runs `rule-check.ts --workflow workshop` over `${CLAUDE_PLUGIN_ROOT}/checks/workshop/rules/`: one judged
+`ruleChecks` runs `rule-check.ts --workflow workshop` over `${CLAUDE_PLUGIN_ROOT}/checks/workshop/judges/`: one judged
 proposition per calibrated rule over spans an extractor pulls with `file:line`, diff-scoped to the
 round's changed lines. Wired: `T-HOLLOW` (a notes bullet announcing scenarios, factors or examples
 the notes never write out), `T-CALLOUT` (a `#callout` quoting source text), `T-STORY` (a
@@ -372,7 +372,7 @@ verdict in the digest: do not re-grade it, except to rule on a verdict ranked be
 Accepted decks that break `T-CALLOUT`, `T-STORY`, `T-TAKEAWAY` or `T-TRANSITION` are not re-judged: only
 spans on changed lines are. p >= 0.85 lands in
 `rulesThatFailed`; lower scores reach the lens as a ranked checklist. The rules in
-`checks/workshop/rules/uncalibrated/` are not scored -- each module's docstring records the
+`checks/workshop/judges/uncalibrated/` are not scored -- each module's docstring records the
 calibration that kept it out.
 
 ## How to use in subagent prompts

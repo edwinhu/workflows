@@ -3,7 +3,7 @@
   "criterion": { "violatingAtLeast": 0.85, "compliantBelow": 0.5, "crossFlagAbove": 0.5 },
   "sets": {
     "elide": {
-      "rulesDir": "checks/elide/rules",
+      "rulesDir": "checks/elide/judges",
       "layout": "files",
       "rules": {
         "EL-HOLDING": [
@@ -44,8 +44,8 @@
       }
     },
     "ds": {
-      "rulesDir": "checks/ds/rules",
-      "uncalibratedDir": "checks/ds/rules/uncalibrated",
+      "rulesDir": "checks/ds/judges",
+      "uncalibratedDir": "checks/ds/judges/uncalibrated",
       "layout": "files",
       "rules": {
         "A1": [
@@ -118,7 +118,7 @@
       }
     },
     "dev": {
-      "rulesDir": "checks/dev/rules",
+      "rulesDir": "checks/dev/judges",
       "layout": "diff",
       "rules": {
         "LOOP": [
@@ -169,8 +169,8 @@
       }
     },
     "writing": {
-      "rulesDir": "checks/writing/rules",
-      "uncalibratedDir": "checks/writing/rules/uncalibrated",
+      "rulesDir": "checks/writing/judges",
+      "uncalibratedDir": "checks/writing/judges/uncalibrated",
       "layout": "files",
       "rules": {
         "W-ATTRIB": [
@@ -201,8 +201,8 @@
       }
     },
     "legal": {
-      "rulesDir": "checks/writing/legal/rules",
-      "uncalibratedDir": "checks/writing/legal/rules/uncalibrated",
+      "rulesDir": "checks/writing/legal/judges",
+      "uncalibratedDir": "checks/writing/legal/judges/uncalibrated",
       "layout": "files",
       "rules": {
         "L-ID": [
@@ -234,8 +234,8 @@
       }
     },
     "econ": {
-      "rulesDir": "checks/writing/econ/rules",
-      "uncalibratedDir": "checks/writing/econ/rules/uncalibrated",
+      "rulesDir": "checks/writing/econ/judges",
+      "uncalibratedDir": "checks/writing/econ/judges/uncalibrated",
       "layout": "files",
       "rules": {
         "E-WEFIND": [
@@ -264,8 +264,8 @@
       }
     },
     "typst": {
-      "rulesDir": "checks/workshop/rules",
-      "uncalibratedDir": "checks/workshop/rules/uncalibrated",
+      "rulesDir": "checks/workshop/judges",
+      "uncalibratedDir": "checks/workshop/judges/uncalibrated",
       "layout": "files",
       "rules": {
         "T-TAKEAWAY": [
@@ -342,7 +342,7 @@
       }
     },
     "authoring": {
-      "rulesDir": "checks/authoring/rules",
+      "rulesDir": "checks/authoring/judges",
       "layout": "diff",
       "rules": {
         "A-DESC": [

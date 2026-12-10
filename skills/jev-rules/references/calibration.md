@@ -50,7 +50,7 @@ Parking is a result, not a failure to report: it records which rules Jev cannot 
 
 `new-rule.ts --wire` moves the module; everything else is a one-time step per set:
 
-1. **Workflow args.** Membership is the directory: a wired module in `checks/<wf>/rules/` is scored by
+1. **Workflow args.** Membership is the directory: a wired module in `checks/<wf>/judges/` is scored by
    every run of `<wf>` and of the workflows nested under it, with no list to edit. `/work` fills
    `ruleChecks` itself from the plan's `workflow:` (`bin/workflow-check <wf> --rules-only`), and plan-lint
    refuses one naming another workflow. A read-only (audit) mode has no diff, so it runs

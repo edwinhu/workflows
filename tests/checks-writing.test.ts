@@ -29,7 +29,7 @@ const listed = (out: string) => [...new Set([...out.matchAll(/(?<![\w-])checks\/
 function onDisk(root: string, wf: string): string[] {
   const parts = wf.split('/')
   const out: string[] = []
-  for (let i = 1; i <= parts.length; i++) for (const kind of ['constraints', 'rules']) {
+  for (let i = 1; i <= parts.length; i++) for (const kind of ['mechanical', 'judges']) {
     const rel = `checks/${parts.slice(0, i).join('/')}/${kind}`
     if (!existsSync(join(root, rel))) continue
     for (const f of readdirSync(join(root, rel))) if (/^[^_.].*\.py$/.test(f) && statSync(join(root, rel, f)).isFile()) out.push(`${rel}/${f}`)
@@ -68,8 +68,8 @@ const STRUCTURAL = ['writing-topic-sentences', 'writing-outline-sync', 'writing-
 const AAP = ['scored-tics-patterns', 'wikipedia-chatgpt-artifacts', 'wikipedia-communication-patterns', 'wikipedia-promotional-language',
   'wikipedia-puffery-and-exaggeration', 'wikipedia-structural-patterns', 'wikipedia-template-artifacts'].map(n => `${n}.py`)
 const TABLES = ['strunk-elements-of-style', 'volokh-distilled', 'mccloskey-economical-writing'].map(n => `${n}.py`)
-const RULES = { 'checks/writing/rules': ['W-ATTRIB', 'W-HEDGE', 'W-SIGNPOST'], 'checks/writing/legal/rules': ['L-DIGEST', 'L-FNARG', 'L-ID', 'L-SUPRA'],
-  'checks/writing/econ/rules': ['E-CAUSAL', 'E-CITEFORM', 'E-MAGNITUDE', 'E-WEFIND'] }
+const RULES = { 'checks/writing/judges': ['W-ATTRIB', 'W-HEDGE', 'W-SIGNPOST'], 'checks/writing/legal/judges': ['L-DIGEST', 'L-FNARG', 'L-ID', 'L-SUPRA'],
+  'checks/writing/econ/judges': ['E-CAUSAL', 'E-CITEFORM', 'E-MAGNITUDE', 'E-WEFIND'] }
 
 /** Every path under `rel` (recursive) ending in `name`. */
 function find(rel: string, name: string, root = ROOT): string[] {
@@ -81,10 +81,10 @@ function find(rel: string, name: string, root = ROOT): string[] {
 
 test('writing\'s constraints and rules live under checks/writing/ by register and the old locations hold none of them', () => {
   for (const f of [...STRUCTURAL, 'writing-no-bold-lead.py'])
-    expect(existsSync(join(ROOT, 'checks', 'writing', 'constraints', f)), `checks/writing/constraints/${f}`).toBe(true)
+    expect(existsSync(join(ROOT, 'checks', 'writing', 'mechanical', f)), `checks/writing/mechanical/${f}`).toBe(true)
   // an empirical-paper rule: the econ register owns it, the base layout does not
-  expect(existsSync(join(ROOT, 'checks/writing/econ/constraints/writing-anchored-numbers.py'))).toBe(true)
-  expect(existsSync(join(ROOT, 'checks/writing/constraints/writing-anchored-numbers.py'))).toBe(false)
+  expect(existsSync(join(ROOT, 'checks/writing/econ/mechanical/writing-anchored-numbers.py'))).toBe(true)
+  expect(existsSync(join(ROOT, 'checks/writing/mechanical/writing-anchored-numbers.py'))).toBe(false)
   for (const f of [...AAP, ...TABLES]) expect(find('checks/writing', f).length, `${f} somewhere under checks/writing/`).toBe(1)
   for (const [dir, names] of Object.entries(RULES)) for (const n of names) expect(existsSync(join(ROOT, dir, `${n}.py`)), `${dir}/${n}.py`).toBe(true)
   expect(pyIn('skills/writing/constraints'), 'skills/writing/constraints must hold no .py').toEqual([])
@@ -111,7 +111,7 @@ test('the four structural writing constraints honour the CLI contract and a topi
   const VIOLATING = 'Plain opening paragraph here.\n\nThe key finding is robust to every specification.\n'
   const p = project({ 'drafts/s.md': VIOLATING, 'LICENSE.txt': 'MIT\n' })
   for (const f of STRUCTURAL) {
-    const script = join(ROOT, 'checks', 'writing', 'constraints', f)
+    const script = join(ROOT, 'checks', 'writing', 'mechanical', f)
     const r = sh('python3', [script, '--project-dir', p, '--files', join(p, 'drafts/s.md')])
     expect([0, 1], `${f}\n${r.stdout}${r.stderr}`).toContain(r.status)
     expect(first(r.stdout), f).toMatch(LEG)
@@ -119,7 +119,7 @@ test('the four structural writing constraints honour the CLI contract and a topi
     expect(empty.status, `${f}\n${empty.stdout}${empty.stderr}`).toBe(0)
     expect(first(empty.stdout), f).toMatch(EMPTY)
   }
-  const topic = sh('python3', [join(ROOT, 'checks/writing/constraints/writing-topic-sentences.py'), '--project-dir', p, '--files', join(p, 'drafts/s.md')])
+  const topic = sh('python3', [join(ROOT, 'checks/writing/mechanical/writing-topic-sentences.py'), '--project-dir', p, '--files', join(p, 'drafts/s.md')])
   expect(topic.status, topic.stdout + topic.stderr).toBe(1)
   expect(topic.stdout).toMatch(/s\.md:3: \S+ \S/)
 }, 960_000)
@@ -135,9 +135,9 @@ test('workflow-check writing runs the structural constraints on a draft: a viola
 
 test('writing check.sh runs workflow-check for the plan\'s register: --style legal reaches writing and writing/legal, econ does not reach legal', () => {
   const dropped = plug({
-    'checks/writing/constraints/zzw.py': FIRES('zzw'),
-    'checks/writing/legal/constraints/zzl.py': FIRES('zzl'),
-    'checks/writing/econ/constraints/zze.py': FIRES('zze'),
+    'checks/writing/mechanical/zzw.py': FIRES('zzw'),
+    'checks/writing/legal/mechanical/zzl.py': FIRES('zzl'),
+    'checks/writing/econ/mechanical/zze.py': FIRES('zze'),
   })
   // The constraint leg grades the plan's section drafts, so a stub `uv` names drafts/s.md as the one section and
   // hands every other call to the real uv.
@@ -157,13 +157,13 @@ test('writing check.sh runs workflow-check for the plan\'s register: --style leg
   expect(o2).toContain('ZZW fired'); expect(o2).toContain('ZZE fired'); expect(o2).not.toContain('ZZL fired')
 })
 
-test('prose-audit discovers a pattern table dropped into checks/writing/constraints with no edit to the script', () => {
+test('prose-audit discovers a pattern table dropped into checks/writing/mechanical with no edit to the script', () => {
   // A private copy of the tree prose-audit reads, so the checkout itself is never written to.
   const tree = mkTmp('wfc-audit-')
   for (const d of ['scripts', 'checks', 'skills/ai-anti-patterns', 'skills/de-ai-revise', 'skills/writing'])
     if (existsSync(join(ROOT, d))) cpSync(join(ROOT, d), join(tree, d), { recursive: true, filter: s => !/__pycache__|node_modules|\.pixi/.test(s) })
   const table = 'PAT = [(r"\\bzorbulat\\w+", "zz-label")]\n_HARD_VIOLATIONS = PAT\n_SOFT_VIOLATIONS = PAT\nPATTERNS = PAT\n_PATTERNS = PAT\n'
-  put(tree, { 'checks/writing/constraints/zz-table.py': table, 'draft.md': 'We zorbulate the sample before we estimate anything.\n' })
+  put(tree, { 'checks/writing/mechanical/zz-table.py': table, 'draft.md': 'We zorbulate the sample before we estimate anything.\n' })
   const r = sh('uv', ['run', '--with', 'lxml,pyyaml', 'python3', join(tree, 'scripts', 'prose-audit.py'), '--json', join(tree, 'draft.md')], { WORKFLOW_CHECKS_PATH: tree })
   expect([0, 1], r.stdout + r.stderr).toContain(r.status)
   expect(r.stdout).toContain('zz-label')

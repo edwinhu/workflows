@@ -38,7 +38,7 @@ test('a span three tables match is reported under the system that reported it be
 
 test('a dropped table is audited but takes no span from a system that already reports it', () => {
   const d = mkTmp('pa-drop-')
-  const table = join(d, 'plug', 'checks', 'writing', 'constraints')
+  const table = join(d, 'plug', 'checks', 'writing', 'mechanical')
   mkdirSync(table, { recursive: true })
   writeFileSync(join(table, 'aa-opener.py'), 'AUDIT_SYSTEM = "aa-dropped"\n_PATTERNS = [(r"^Certainly!", "dropped opener")]\n')
   const draft = join(d, 'draft.md')

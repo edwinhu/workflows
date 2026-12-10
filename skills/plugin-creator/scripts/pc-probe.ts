@@ -59,7 +59,7 @@
  *     names but never invokes it is NOT a caller.
  *     Defect: `scripts/prose-lint.py`, `ai-tic/linter/score.py`, `scripts/check-all.sh` — ~330 dead
  *     lines, one of which is named by a test file that never calls it.
- *     A module under `checks/<workflow>/constraints/` or `checks/<workflow>/rules/` is REGISTERED BY
+ *     A module under `checks/<workflow>/mechanical/` or `checks/<workflow>/judges/` is REGISTERED BY
  *     ITS DIRECTORY: workflows' `bin/workflow-check` runs every one, from the plugin that ships it or
  *     from any plugin root on WORKFLOW_CHECKS_PATH, so it is called with no runner in the target.
  *     Nothing else registers a contract module: a runner that globs a directory and dispatches on
@@ -105,7 +105,7 @@
  *     "merely restates" is not decidable — so the PAIR is flagged and the rationale case is
  *     DECLARED, never guessed. See EXEMPTIONS below.
  *
- * I9  A checker is REACHABLE: it sits in a `checks/<workflow>/constraints/` or `rules/` directory,
+ * I9  A checker is REACHABLE: it sits in a `checks/<workflow>/mechanical/` or `rules/` directory,
  *     the only membership there is. A `.py` exposing the checker contract anywhere else runs only
  *     because someone wrote its name down, and is one rename from silence with nothing to report it.
  *     One silence, deliberate: a contract module I3 already reports as uncalled draws no I9, because
@@ -147,7 +147,7 @@
  * (I11), never a silent no-op. A second rule, `external-caller`, is honoured by I3 and I9 ONLY, for an
  * engine a sibling plugin calls (this probe sees one plugin). It must name the caller:
  *
- *     # <!-- pc-probe: ignore-external-caller ~/projects/teaching/checks/slides/constraints/x.py -->
+ *     # <!-- pc-probe: ignore-external-caller ~/projects/teaching/checks/slides/mechanical/x.py -->
  *
  * An absolute or `~` caller in a repo present on this machine must exist, else the exemption is an
  * I11 finding and suppresses nothing; one in a repo that is absent is printed NOT CHECKED, and the
@@ -526,16 +526,18 @@ export function skillOf(file: string, target: string): string | null {
 }
 
 /**
- * Is `dir` a checks/<workflow>/constraints or checks/<workflow>/rules directory of `target`? Each workflow
+ * Is `dir` a checks/<workflow>/mechanical or checks/<workflow>/judges directory of `target`? Each workflow
  * segment is a name (a `_` or `.` directory, such as checks/_jev, is not a workflow), as bin/workflow-check
  * resolves them; rules/uncalibrated/ is parked and is not one.
  */
+const CHECK_KINDS = new Set(['mechanical', 'judges', 'constraints', 'rules'])
+
 export function layoutDir(dir: string, target: string): boolean {
   const parts = relative(target, dir).split(sep)
   if (parts.length < 3 || parts[0] !== 'checks') return false
   const kind = parts[parts.length - 1]
   const wf = parts.slice(1, -1)
-  return (kind === 'constraints' || kind === 'rules') && wf.every(p => /^[A-Za-z0-9][\w.-]*$/.test(p) && p !== 'constraints' && p !== 'rules')
+  return CHECK_KINDS.has(kind) && wf.every(p => /^[A-Za-z0-9][\w.-]*$/.test(p) && !CHECK_KINDS.has(p))
 }
 
 /** Does this module carry the module contract, `CONSTRAINT` and `SEVERITY`? */
@@ -1248,9 +1250,9 @@ export function checkCheckerReach(
       rule: 'I9 a checker must be reachable',
       severity: 'major',
       file: f,
-      detail: `${relative(target, f)} exposes the checker contract and sits outside every checks/<workflow>/constraints or rules directory — nothing registers it`,
+      detail: `${relative(target, f)} exposes the checker contract and sits outside every checks/<workflow>/mechanical or rules directory — nothing registers it`,
       remedy:
-        'move it under checks/<workflow>/constraints/, where bin/workflow-check runs it, or drop the contract if it is a project command a skill runs as a leg. A checker reached only because someone wrote its name down is one rename from silence, with nothing to report the silence',
+        'move it under checks/<workflow>/mechanical/, where bin/workflow-check runs it, or drop the contract if it is a project command a skill runs as a leg. A checker reached only because someone wrote its name down is one rename from silence, with nothing to report the silence',
     })
   }
   return findings
@@ -1399,7 +1401,7 @@ export function checkSplitInvariant(
           'move it to the sibling rules/ directory if it is a rule a model must judge, or out of both if it is a record rather than a rule',
       })
     }
-    // checks/<workflow>/rules/ holds Jev rule MODULES: code by definition, scored through bin/workflow-check
+    // checks/<workflow>/judges/ holds Jev rule MODULES: code by definition, scored through bin/workflow-check
     if (kind === 'rules' && extname(f) === '.py' && !layoutDir(d, target)) {
       findings.push({
         rule: 'I12 the split is physical',

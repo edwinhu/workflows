@@ -6,7 +6,7 @@
 # Dependencies are declared HERE, not in whoever runs the suite. A generic gate cannot know
 # that this file needs pypdf, and guessing wrong is silent: run without it and 19 of 108
 # cases fail for a missing import, which reads exactly like 19 broken contracts.
-"""Contract suite for ${CLAUDE_PLUGIN_ROOT}/checks/workshop/constraints/workshop-deck.py.
+"""Contract suite for ${CLAUDE_PLUGIN_ROOT}/checks/workshop/mechanical/workshop-deck.py.
 
 WHY THIS EXISTS
     The defect the probe removes is a check that reports clean when it could not run: upstream's
@@ -44,7 +44,7 @@ from pathlib import Path
 import pytest
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
-RUNNER = SKILL_ROOT.parent.parent / "checks" / "workshop" / "constraints" / "workshop-deck.py"
+RUNNER = SKILL_ROOT.parent.parent / "checks" / "workshop" / "mechanical" / "workshop-deck.py"
 FIXTURES = SKILL_ROOT / "fixtures"
 CLEAN = FIXTURES / "clean"
 

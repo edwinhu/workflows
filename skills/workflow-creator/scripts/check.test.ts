@@ -51,7 +51,7 @@ function harness(opts: { parityStub?: string; noSiblings?: boolean; wcStub?: str
       void probe
     }
     // the authoring-gate leg's runner, found under the same plugin root; it resolves its real
-    // location, so it runs this repo's checks/authoring/constraints/
+    // location, so it runs this repo's checks/authoring/mechanical/
     mkdirSync(join(d, 'bin'))
     symlinkSync(join(SCRIPTS, '..', '..', '..', 'bin', 'workflow-check'), join(d, 'bin', 'workflow-check'))
   }

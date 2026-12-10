@@ -7,12 +7,12 @@ import * as os from "os";
 
 setDefaultTimeout(240_000)
 
-// The elide-case rules under checks/elide/rules: extractor state on each rule's fixtures, diff
+// The elide-case rules under checks/elide/judges: extractor state on each rule's fixtures, diff
 // scoping, and rule-check.ts --workflow elide against a local stub. No network.
 
 const BASE = join(import.meta.dir, "../../..");
 const EVIDENCE = join(BASE, "checks/_jev/evidence.py");
-const ELIDE = join(BASE, "checks/elide/rules");
+const ELIDE = join(BASE, "checks/elide/judges");
 const FIX = join(BASE, "tests/fixtures/jev/elide");
 const TYP = "addenda/03-addendum-salman.typ";
 
@@ -40,7 +40,7 @@ test("--rules-dir elide discovers exactly the wired EL- rules, each about a case
 
 test("the default rules directory yields no elide rule", () => {
   const root = join(FIX, "EL-GAP", "vio");
-  const r = spawnSync("python3", [EVIDENCE, "--files", join(root, TYP), "--root", root, "--rules-dir", join(BASE, "checks/ds/rules")], { timeout: 120_000, encoding: "utf8" });
+  const r = spawnSync("python3", [EVIDENCE, "--files", join(root, TYP), "--root", root, "--rules-dir", join(BASE, "checks/ds/judges")], { timeout: 120_000, encoding: "utf8" });
   expect(r.status).toBe(0);
   expect(Object.keys(JSON.parse(r.stdout)).some(k => k.startsWith("EL-"))).toBe(false);
 });
@@ -231,7 +231,7 @@ for (const rule of WIRED) {
 test("calibration.json carries, for each wired rule, a violating and a compliant case whose addendum is committed", () => {
   const cal = JSON.parse(fs.readFileSync(join(BASE, "tests/fixtures/jev/calibration.json"), "utf8"));
   const set = cal.sets.elide;
-  expect(set.rulesDir).toBe("checks/elide/rules");
+  expect(set.rulesDir).toBe("checks/elide/judges");
   expect(Object.keys(set.rules).sort()).toEqual(WIRED);
   for (const rule of WIRED) {
     const kinds = set.rules[rule].map((c: any) => c.kind);

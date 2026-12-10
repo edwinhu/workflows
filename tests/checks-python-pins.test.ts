@@ -8,7 +8,7 @@
 // checks/<workflow>/(constraints|rules) or prose-audit.py. A pin added tomorrow runs the day it lands.
 // Dependencies come from tests/pytest-deps.txt, the manifest plugin-audit's leg reads.
 import { expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { useTmp } from './helpers/tmp.ts'
@@ -17,11 +17,11 @@ setDefaultTimeout(600_000)
 const mkTmp = useTmp()
 const ROOT = join(import.meta.dir, '..')
 
-const TOUCHES_LAYOUT = /checks["']?\s*[/,]\s*["']?[\w-]+["']?\s*[/,]\s*["']?(?:constraints|rules)\b|prose-audit\.py/
+const TOUCHES_LAYOUT = /checks["']?\s*[/,]\s*["']?[\w-]+["']?\s*[/,]\s*["']?(?:mechanical|judges|constraints|rules)\b|prose-audit\.py/
 const pins = (spawnSync('git', ['-C', ROOT, 'ls-files'], { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }).stdout ?? '')
   .split('\n')
   .filter(f => /(^|\/)(test_[^/]*|[^/]*_test)\.py$/.test(f))
-  .filter(f => TOUCHES_LAYOUT.test(readFileSync(join(ROOT, f), 'utf8')))
+  .filter(f => existsSync(join(ROOT, f)) && TOUCHES_LAYOUT.test(readFileSync(join(ROOT, f), 'utf8')))
   .sort()
 const deps = readFileSync(join(ROOT, 'tests', 'pytest-deps.txt'), 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'))
 

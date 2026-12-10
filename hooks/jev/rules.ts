@@ -20,7 +20,7 @@ const LECTURE_DECK = /(^|\/)slides\/[^/]+\/\d{2}\.typ$/
 // a casebook reading cut from an opinion: elide-case writes these, and its rules are about the cut
 const ADDENDUM = /(^|\/)addenda\/[^/]+\.typ$/i
 const SHELL = /\.(sh|bash)$/i
-// checks/dev/rules/_dev.py TEST_PATH, so the mod and the dev rules agree on what a test is.
+// checks/dev/judges/_dev.py TEST_PATH, so the mod and the dev rules agree on what a test is.
 const TEST_PATH = /(^|\/)(tests?|__tests__|spec)\/|[._-](test|spec)\.[A-Za-z]+$|(^|\/)test_[^/]*\.py$|_test\.(go|py)$/
 
 /** `workflow:` from an ACTIVE_WORKFLOW.md's text (work-dispatch.sh writes it from the plan's); nested names keep their `/`. */

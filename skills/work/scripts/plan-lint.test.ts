@@ -1274,7 +1274,7 @@ test('parseArgs carries ruleChecks through', () => {
 test('R24 credits a check.sh that reaches workflow-check through a helper function or a script it runs, and refuses one that never does', async () => {
   const root = mkdtempSync(join(tmpdir(), 'r24-reach-'))
   const put = (rel: string, body: string) => { mkdirSync(join(root, rel, '..'), { recursive: true }); writeFileSync(join(root, rel), body) }
-  put('checks/zz/constraints/a.py', 'print("a: 0 file(s) examined — nothing in scope (test)")\n')
+  put('checks/zz/mechanical/a.py', 'print("a: 0 file(s) examined — nothing in scope (test)")\n')
   const s = 'skills/zz/scripts'
   put(`${s}/helper-call.sh`, '#!/usr/bin/env bash\n. "$(dirname "$LEG_COUNTS_SH")/workflow-check.sh"\nworkflow_check_leg constraints zz "$PROJ" "$@"\n')
   put(`${s}/nested.sh`, '#!/usr/bin/env bash\nHERE="$(cd "$(dirname "$0")" && pwd)"\nbash "$HERE/verdict.sh" "$@"\n')

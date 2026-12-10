@@ -17,7 +17,7 @@ import pytest
 _SPEC = importlib.util.spec_from_file_location(
     "ds_determinism",
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                 "checks", "ds", "constraints", "ds-determinism.py"),
+                 "checks", "ds", "mechanical", "ds-determinism.py"),
 )
 _MOD = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_MOD)

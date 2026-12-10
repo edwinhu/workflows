@@ -24,15 +24,15 @@ const ROOT = dirname(import.meta.dir);
 //
 // Why these and not `skills/*/scripts/`: the per-skill scripts directories are domain tooling --
 // WRDS ETL, docx builders, PDF extraction, batch submitters -- whose exit codes are "the tool ran",
-// not "the corpus is clean". The layout's constraint directories (checks/<workflow>/constraints/)
+// not "the corpus is clean". The layout's constraint directories (checks/<workflow>/mechanical/)
 // and scripts/checks are where a bare exit 0 is read by a gate as PASS. The
 // constraint directories are DISCOVERED from the layout rather than listed, so a workflow added
-// tomorrow is swept the day it lands. Rules (checks/<workflow>/rules/) are Jev modules evidence.py
+// tomorrow is swept the day it lands. Rules (checks/<workflow>/judges/) are Jev modules evidence.py
 // imports; they have no entry point to sweep.
 function constraintDirs(rel: string): string[] {
   return readdirSync(join(ROOT, rel), { withFileTypes: true })
-    .filter((e) => e.isDirectory() && !/^[_.]/.test(e.name) && e.name !== "rules" && e.name !== "__pycache__")
-    .flatMap((e) => (e.name === "constraints" ? [`${rel}/constraints`] : constraintDirs(`${rel}/${e.name}`)));
+    .filter((e) => e.isDirectory() && !/^[_.]/.test(e.name) && e.name !== "judges" && e.name !== "rules" && e.name !== "__pycache__")
+    .flatMap((e) => (e.name === "mechanical" ? [`${rel}/mechanical`] : constraintDirs(`${rel}/${e.name}`)));
 }
 const CHECKER_DIRS = [
   "scripts",
@@ -50,18 +50,18 @@ const CHECKER_DIRS = [
 //   NOT A CHECKER    -- a tool, generator or loader whose exit code is not a verdict over a
 //                       corpus, so "PASS over nothing" is not a failure mode it has.
 const EXCLUSIONS: Record<string, string> = {
-  "checks/ds/constraints/_ds_logging.py":
+  "checks/ds/mechanical/_ds_logging.py":
     "NO ENTRY POINT: shared structured-logging helper for the ds-* checkers. No __main__.",
-  "checks/ds/constraints/_ds_waivers.py":
+  "checks/ds/mechanical/_ds_waivers.py":
     "NO ENTRY POINT: the per-line waiver parser imported by every ds-* checker. Its only " +
     "occurrence of __main__ is the word inside its docstring; there is no guard.",
-  "checks/ds/constraints/_contract.py":
+  "checks/ds/mechanical/_contract.py":
     "NO ENTRY POINT: the constraint CLI contract (options, count line, exit codes) the ds checkers import.",
-  "checks/elide/constraints/_elide_contract.py":
+  "checks/elide/mechanical/_elide_contract.py":
     "NO ENTRY POINT: the elide checkers' shared CLI contract. bin/workflow-check never runs a _ module.",
-  "checks/elide/constraints/_summary.py":
+  "checks/elide/mechanical/_summary.py":
     "NO ENTRY POINT: the editorial-summary parser check-marks, check-quotes and the elide rules import. No __main__.",
-  "checks/writing/constraints/_writing.py":
+  "checks/writing/mechanical/_writing.py":
     "NO ENTRY POINT: the writing checkers' shared CLI contract and file predicates. No __main__.",
   "scripts/prose_extract.py":
     "NO ENTRY POINT: draft discovery + md/docx paragraph extraction for the writing checks. No __main__.",
@@ -71,15 +71,9 @@ const EXCLUSIONS: Record<string, string> = {
   "scripts/check-hooks.sh":
     "ZERO ARGS IS THE INVOCATION: it cd's to the repo root and validates this repo's own wired " +
     "hooks against the per-event schema. It takes no input paths, so there is no missing input to report.",
-  "scripts/bluebook-coverage.ts":
-    "ZERO ARGS IS THE INVOCATION: computes bluebook coverage from this repo's own corpus, " +
-    "references and verification reports, which it locates from import.meta.dir.",
   "scripts/hook-golden.ts":
     "ZERO ARGS IS THE INVOCATION: the golden harness replays this repo's own hooks from " +
     "tests/golden/. It finds its own inputs and spawns every hook, so the sweep does not run it.",
-  "scripts/grind-notify-hermetic-check.sh":
-    "ZERO ARGS IS THE INVOCATION: runs this repo's own grind/early-stop suites (located from " +
-    "BASH_SOURCE) and checks they notify nobody. It takes minutes, so the sweep does not run it.",
   "scripts/test.sh":
     "ZERO ARGS IS THE INVOCATION: runs this repo's whole bun suite (located from $0) in parallel. " +
     "The sweep is part of that suite, so running it here would recurse.",
@@ -91,10 +85,6 @@ const EXCLUSIONS: Record<string, string> = {
     "import.meta.dir and scans this repo -- it defaults to a real corpus, not to the caller's cwd.",
   "scripts/bump-version.sh":
     "SIDE EFFECT, NOT EXECUTED: rewrites the six version sites across four files. Not a checker.",
-  "scripts/setup_garamond_render_override.py":
-    "SIDE EFFECT, NOT EXECUTED: builds and installs an x2t font render override outside this repo.",
-  "scripts/retarget-hooks.ts":
-    "SIDE EFFECT, NOT EXECUTED: rewrites hook wirings in hooks.json and skills/*/SKILL.md under --apply.",
   "scripts/doc_render.py":
     "NOT A CHECKER: the docx/pptx/xlsx -> PDF/PNG converter. Its exit code means the render ran, " +
     "and running it bare would write rendered output.",

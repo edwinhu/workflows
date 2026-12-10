@@ -19,7 +19,7 @@
 #                --target (a SKILL_DIR climb, a retired enforcement table, plugin.json
 #                dependencies, a non-canonical state file)
 #   authoring-gate  `bin/workflow-check authoring --constraints-only` over the target: every constraint
-#                under checks/authoring/constraints/ (node-check among them: `node --check` over its
+#                under checks/authoring/mechanical/ (node-check among them: `node --check` over its
 #                .js; nothing in scope when it ships none), so a constraint added there runs with no
 #                edit here. Its Jev rules are skipped: the plan's ruleChecks scores them.
 #   probe-tests  `bun test <target>/{scripts,tests}/*.test.ts` — TARGET-relative, so pointing this at a

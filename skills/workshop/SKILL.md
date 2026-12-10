@@ -29,7 +29,7 @@ the mechanical checks, the refs, the authority text. It ships no `workflow.js` a
 
 What makes a run `workshop` rather than plain `work` is one thing: **the built deck is verified
 against the approved plan by a computed probe, not by the agent that generated it.**
-`${CLAUDE_PLUGIN_ROOT}/checks/workshop/constraints/workshop-deck.py` parses the plan's `## Source Paper`, `## Source Inventory`, `## Slide Spec`
+`${CLAUDE_PLUGIN_ROOT}/checks/workshop/mechanical/workshop-deck.py` parses the plan's `## Source Paper`, `## Source Inventory`, `## Slide Spec`
 and `## Outputs and Verification`, opens the built artifacts itself, and fails closed on a missing
 tool, a missing file, an unreadable PDF or a malformed Slide Spec; `work`'s JS reads its exit code.
 
@@ -157,7 +157,7 @@ const args = {
   ],
 
   // The workshop gate. check.sh's workshop-gate leg is `bin/workflow-check workshop --constraints-only`:
-  // every constraint under checks/workshop/constraints/ in every plugin root it reaches — this plugin's
+  // every constraint under checks/workshop/mechanical/ in every plugin root it reaches — this plugin's
   // workshop-deck.py, which owns the ten computed rows and is never conditional, and the typst
   // plugin's modules — run over --project-dir, so a constraint added there runs with no edit here.
   // The deck probe needs the run's approved plan, the only per-run value in any cmd; planPath and
@@ -169,12 +169,12 @@ const args = {
     { name: "deck",
       cmd: `bash ${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/check.sh --plan ${planPath} --project-dir ${projectDir}` },
   ],
-  // Jev scores the calibrated deck/notes rules under checks/workshop/rules/ (T-HOLLOW: a notes bullet
+  // Jev scores the calibrated deck/notes rules under checks/workshop/judges/ (T-HOLLOW: a notes bullet
   // announcing content the notes never write out; T-CALLOUT: a callout quoting source text; T-STORY: a
   // storytelling comment without mechanism or insight; T-TAKEAWAY: a noun- or gerund-phrase `===`
   // subtitle; T-TRANSITION: a notes `==` section whose first bullet does not pick up the previous
   // section's last sentence), on the round's changed lines only; p >= 0.85 lands in rulesThatFailed and blocks, lower
-  // ones reach the lens ranked. The rules in checks/workshop/rules/uncalibrated/ are not scored.
+  // ones reach the lens ranked. The rules in checks/workshop/judges/uncalibrated/ are not scored.
   ruleChecks: { name: "jev-typst-rules", cmd: `bun ${CLAUDE_PLUGIN_ROOT}/skills/work/scripts/rule-check.ts --workflow workshop --project-dir ${projectDir} --plan ${planPath}` },
 
   // One lens after verification and mechanical checks; its checklist covers all six dimensions.
@@ -183,11 +183,11 @@ const args = {
   //
   // It does NOT pin Explore. Explore is a built-in agent with a PREDEFINED prompt that no preloaded
   // skill reaches, and it skips the CLAUDE.md hierarchy. workshop-reviewer's body is a file this
-  // repo controls, and it is read-only by tools allowlist AND by tests/agent-contract.test.mjs — the
+  // repo controls, and it is read-only by tools allowlist — the
   // same structural property Explore is pinned for, in an agent whose prompt can be told what it is
   // grading. The Typst modules are not vendored into any skill: they reach the lens through the
   // typst:deck-rules skill its agent definition preloads.
-  // Both texts live in ${CLAUDE_PLUGIN_ROOT}/skills/workshop/presets.json, expanded at dispatch; an `extra` string on either carries plan-specific additions. The plugin-root lens ref repeats the preset's so wc-probe P7 can resolve it (tests/agent-contract.test.mjs holds the two equal); the typstRules refs are known only at run time, so they live here alone.
+  // Both texts live in ${CLAUDE_PLUGIN_ROOT}/skills/workshop/presets.json, expanded at dispatch; an `extra` string on either carries plan-specific additions. The plugin-root lens ref repeats the preset's so wc-probe P7 can resolve it; the typstRules refs are known only at run time, so they live here alone.
   lens: { preset: "workshop",
           refs: ["${CLAUDE_PLUGIN_ROOT}/skills/workshop/references/workshop-checks.md",
                  `${typstRules}/computed-values.md`,

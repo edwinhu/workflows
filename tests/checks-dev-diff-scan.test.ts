@@ -6,7 +6,7 @@ import { useTmp } from './helpers/tmp.ts'
 
 setDefaultTimeout(150_000)
 const mkTmp = useTmp()
-const SCAN = join(import.meta.dir, '..', 'checks', 'dev', 'constraints', 'diff-scan.py')
+const SCAN = join(import.meta.dir, '..', 'checks', 'dev', 'mechanical', 'diff-scan.py')
 
 // A committed README, then `files` left in the working tree so diff-scan sees them as added lines.
 function project(files: Record<string, string>, committed: Record<string, string> = {}) {

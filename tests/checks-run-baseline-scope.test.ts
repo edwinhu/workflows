@@ -31,7 +31,7 @@ function fixture(committed: Record<string, string>, wip: Record<string, string>)
   return { d, base }
 }
 
-const SCAN = join(ROOT, 'checks', 'dev', 'constraints', 'diff-scan.py')
+const SCAN = join(ROOT, 'checks', 'dev', 'mechanical', 'diff-scan.py')
 const scan = (d: string, f: string, env: Record<string, string> = {}) => sh('python3', [SCAN, '--project-dir', d, '--files', join(d, f)], env)
 
 test('diff-scan ignores a WIP violation the baseline already holds, and judges the run edit after it', () => {
@@ -72,7 +72,7 @@ test('workflow-check --constraints-only scopes its files by the baseline', () =>
   expect(sh(join(ROOT, 'bin', 'workflow-check'), [...args, '--since', base]).status).toBe(0)
 })
 
-const DECK = join(ROOT, 'checks', 'workshop', 'constraints', 'workshop-deck.py')
+const DECK = join(ROOT, 'checks', 'workshop', 'mechanical', 'workshop-deck.py')
 const nar = (d: string, env: Record<string, string> = {}) => {
   const code = `import importlib.util as u,sys,pathlib\ns=u.spec_from_file_location('wd',${JSON.stringify(DECK)});m=u.module_from_spec(s);s.loader.exec_module(m)\nr=m.check_nar(pathlib.Path(${JSON.stringify(join(d, 'notes.typ'))}),pathlib.Path(${JSON.stringify(d)}))\nprint('STATUS',r['status']);print(r.get('detail',''))`
   return sh('python3', ['-c', code], env)

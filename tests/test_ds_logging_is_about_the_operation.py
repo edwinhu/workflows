@@ -12,7 +12,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-_CONSTRAINTS = Path(__file__).resolve().parents[1] / "checks" / "ds" / "constraints"
+_CONSTRAINTS = Path(__file__).resolve().parents[1] / "checks" / "ds" / "mechanical"
 
 
 def _load(name, filename):

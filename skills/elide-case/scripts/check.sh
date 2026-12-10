@@ -16,7 +16,7 @@
 #   marks     — check-marks.py: one elision mark per addendum, and every retained footnote
 #               renumbered 1..k per reading with each #super[N] marker paired to a body
 #   constraints — `bin/workflow-check elide --constraints-only`: every constraint under
-#               checks/elide/constraints/, where the checkers above and check-source-identity.py live, over the addendum
+#               checks/elide/mechanical/, where the checkers above and check-source-identity.py live, over the addendum
 #               and the plan.
 #               The legs above carry this script's per-reading flags, which the constraint
 #               contract has no place for; this leg is what reaches a constraint added there.
@@ -97,9 +97,9 @@
 set -uo pipefail
 
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# The checkers are the elide workflow's constraints (checks/elide/constraints/), each also on the
+# The checkers are the elide workflow's constraints (checks/elide/mechanical/), each also on the
 # constraint contract the constraints leg runs them on.
-CHECKS_DIR="$(cd "$SCRIPTS_DIR/../../../checks/elide/constraints" && pwd)"
+CHECKS_DIR="$(cd "$SCRIPTS_DIR/../../../checks/elide/mechanical" && pwd)"
 
 ADDENDUM=""
 PDF=""
@@ -410,7 +410,7 @@ else
   # plugin's, in one copy; only stranded-heading is this skill's own. None of the three
   # re-execs to find pymupdf, so borrow the local script's resolver for an interpreter.
   # A checker that cannot be found is a FAIL: nothing checked that class.
-  # The typst plugin keeps them as workshop constraints (checks/workshop/constraints/), so
+  # The typst plugin keeps them as workshop constraints (checks/workshop/mechanical/), so
   # `workflow-check workshop --list` reaches them first; a typst plugin from before that layout
   # keeps them in the directory `typst-constraints --dir` names.
   CANON_LISTED="$(python3 "$SCRIPTS_DIR/../../../bin/workflow-check" workshop --list 2>/dev/null \
@@ -492,7 +492,7 @@ case $? in
 esac
 
 # ---------------------------------------------------------------- leg: constraints
-# `bin/workflow-check elide --constraints-only`: every constraint under checks/elide/constraints/ in
+# `bin/workflow-check elide --constraints-only`: every constraint under checks/elide/mechanical/ in
 # every plugin root on WORKFLOW_CHECKS_PATH, on the constraint contract, over this addendum -- the
 # checkers above among them, each judging it with its own defaults (no length target), and any
 # constraint added there with no edit here. It is handed the addendum, the sources in $DOCS_DIR, and

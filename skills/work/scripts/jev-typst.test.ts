@@ -6,11 +6,11 @@ import { join } from "path";
 
 setDefaultTimeout(240_000)
 
-// The Typst deck/notes rules under checks/workshop/rules: extractor state on every rule's fixture
+// The Typst deck/notes rules under checks/workshop/judges: extractor state on every rule's fixture
 // twins (wired and uncalibrated), diff scoping, and rule-check.ts --workflow workshop against a stub Jev. No network.
 const BASE = join(import.meta.dir, "../../..");
 const EVIDENCE = join(BASE, "checks/_jev/evidence.py");
-const TYPST = join(BASE, "checks/workshop/rules");
+const TYPST = join(BASE, "checks/workshop/judges");
 const UNCAL = join(TYPST, "uncalibrated");
 const FIX = join(BASE, "tests/fixtures/jev/typst");
 const WIRED = ["T-CALLOUT", "T-HOLLOW", "T-STORY", "T-TAKEAWAY", "T-TRANSITION"];

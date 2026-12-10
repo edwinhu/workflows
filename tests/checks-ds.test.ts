@@ -44,7 +44,7 @@ const listed = (out: string) => [...new Set([...out.matchAll(/(?<![\w-])checks\/
 function onDisk(root: string, wf: string): string[] {
   const parts = wf.split('/')
   const out: string[] = []
-  for (let i = 1; i <= parts.length; i++) for (const kind of ['constraints', 'rules']) {
+  for (let i = 1; i <= parts.length; i++) for (const kind of ['mechanical', 'judges']) {
     const rel = `checks/${parts.slice(0, i).join('/')}/${kind}`
     if (!existsSync(join(root, rel))) continue
     for (const f of readdirSync(join(root, rel))) if (/^[^_.].*\.py$/.test(f) && statSync(join(root, rel, f)).isFile()) out.push(`${rel}/${f}`)
@@ -76,13 +76,13 @@ const FIRES = (name: string) => `import sys\nprint("${name}: 1 file(s) examined"
 
 test('every ds constraint and rule lives under checks/ds/ and the old locations hold none of them', () => {
   for (const f of [...DS_CONSTRAINTS, ...DS_HELPERS]) {
-    expect(existsSync(join(ROOT, 'checks', 'ds', 'constraints', f)), `checks/ds/constraints/${f}`).toBe(true)
+    expect(existsSync(join(ROOT, 'checks', 'ds', 'mechanical', f)), `checks/ds/mechanical/${f}`).toBe(true)
     expect(existsSync(join(ROOT, 'constraints', f)), `constraints/${f} must be gone`).toBe(false)
   }
-  expect(existsSync(join(ROOT, 'checks', 'ds', 'constraints', 'ds-dq.py')), 'ds-dq is a ds constraint').toBe(true)
+  expect(existsSync(join(ROOT, 'checks', 'ds', 'mechanical', 'ds-dq.py')), 'ds-dq is a ds constraint').toBe(true)
   expect(existsSync(join(ROOT, 'skills', 'ds', 'scripts', 'ds-dq.py')), 'skills/ds/scripts/ds-dq.py must be gone').toBe(false)
   for (const f of DS_RULES) {
-    expect(existsSync(join(ROOT, 'checks', 'ds', 'rules', f)), `checks/ds/rules/${f}`).toBe(true)
+    expect(existsSync(join(ROOT, 'checks', 'ds', 'judges', f)), `checks/ds/judges/${f}`).toBe(true)
     expect(existsSync(join(ROOT, 'constraints', 'jev', f)), `constraints/jev/${f} must be gone`).toBe(false)
   }
   for (const f of JEV_SHARED) {
@@ -103,7 +103,7 @@ test('workflow-check ds --list is exactly the runnable files on disk, helpers an
 // ---- the one constraint contract ----------------------------------------------------------------------
 
 test('every ds constraint honours the CLI contract: leg-count first line, path:line findings, exit 0/1', () => {
-  const names = onDisk(ROOT, 'ds').filter(f => f.includes('/constraints/'))
+  const names = onDisk(ROOT, 'ds').filter(f => f.includes('/mechanical/'))
   expect(names.length).toBeGreaterThanOrEqual(DS_CONSTRAINTS.length)
   const p = project({ 'src/p.py': BAD })
   for (const rel of names) {
@@ -115,7 +115,7 @@ test('every ds constraint honours the CLI contract: leg-count first line, path:l
 })
 
 test('given nothing it is relevant to, every ds constraint prints an explicit empty scope and exits 0; a plan reader with no --plan does too', () => {
-  const names = onDisk(ROOT, 'ds').filter(f => f.includes('/constraints/'))
+  const names = onDisk(ROOT, 'ds').filter(f => f.includes('/mechanical/'))
   expect(names.length).toBeGreaterThanOrEqual(DS_CONSTRAINTS.length)
   const p = project({ 'LICENSE.txt': 'MIT\n' })
   for (const rel of names) {
@@ -123,7 +123,7 @@ test('given nothing it is relevant to, every ds constraint prints an explicit em
     expect(r.status, `${rel}\n${r.stdout}${r.stderr}`).toBe(0)
     expect(first(r.stdout), rel).toMatch(EMPTY)
   }
-  const plan = sh('python3', [join(ROOT, 'checks/ds/constraints/ds-data-pull-profile.py'), '--project-dir', p, '--files', join(p, 'LICENSE.txt')])
+  const plan = sh('python3', [join(ROOT, 'checks/ds/mechanical/ds-data-pull-profile.py'), '--project-dir', p, '--files', join(p, 'LICENSE.txt')])
   expect(plan.status, plan.stderr).toBe(0)
   expect(first(plan.stdout)).toMatch(EMPTY)
   const viaRunner = wcheck(['ds', '--project-dir', p, '--constraints-only', '--files', join(p, 'LICENSE.txt')])
@@ -134,11 +134,11 @@ test('given nothing it is relevant to, every ds constraint prints an explicit em
 test('a checker is given the path and checks it: scratch/, worktrees/ and hidden directories are no longer pruned', () => {
   for (const d of ['scratch', 'worktrees', '.hidden']) {
     const p = project({ [`${d}/p.py`]: BAD, [`${d}/c.py`]: 'import matplotlib.pyplot as plt\nfig, ax = plt.subplots()\n' })
-    const join_ = sh('python3', [join(ROOT, 'checks/ds/constraints/ds-join-audits.py'), '--project-dir', p, '--files', join(p, d, 'p.py')])
+    const join_ = sh('python3', [join(ROOT, 'checks/ds/mechanical/ds-join-audits.py'), '--project-dir', p, '--files', join(p, d, 'p.py')])
     expect(join_.status, `${d}\n${join_.stdout}${join_.stderr}`).toBe(1)
     expect(first(join_.stdout), d).toMatch(/: [1-9]\d* \S.*examined/)
     expect(join_.stdout).toContain(`${d}/p.py:`)
-    const chart = sh('python3', [join(ROOT, 'checks/ds/constraints/ds-chart-color.py'), '--project-dir', p, '--files', join(p, d, 'c.py')])
+    const chart = sh('python3', [join(ROOT, 'checks/ds/mechanical/ds-chart-color.py'), '--project-dir', p, '--files', join(p, d, 'c.py')])
     expect([0, 1], `${d}\n${chart.stdout}${chart.stderr}`).toContain(chart.status)
     expect(first(chart.stdout), `${d}: ds-chart-color must have examined the chart`).toMatch(/: [1-9]\d* \S.*examined/)
   }
@@ -173,19 +173,19 @@ test('workflow-check ds --rules-only scores the rules: a violation is exit 1, a 
 
 test('the directory is membership: a file dropped into a plugin\'s checks/ is reached with no edit, parents are inherited, _-dirs are not workflows', () => {
   const a = plug({
-    'checks/ds/constraints/ds-newcheck.py': FIRES('ds-newcheck'),
-    'checks/ds/constraints/_helper.py': 'X = 1\n',
-    'checks/ds/rules/uncalibrated/X1.py': 'X = 1\n',
-    'checks/zz/constraints/a.py': FIRES('a'),
-    'checks/zz/sub/constraints/b.py': FIRES('b'),
+    'checks/ds/mechanical/ds-newcheck.py': FIRES('ds-newcheck'),
+    'checks/ds/mechanical/_helper.py': 'X = 1\n',
+    'checks/ds/judges/uncalibrated/X1.py': 'X = 1\n',
+    'checks/zz/mechanical/a.py': FIRES('a'),
+    'checks/zz/sub/mechanical/b.py': FIRES('b'),
     'checks/_jev/c.py': 'X = 1\n',
   })
-  const b = plug({ 'checks/ds/constraints/ds-other.py': FIRES('ds-other') })
+  const b = plug({ 'checks/ds/mechanical/ds-other.py': FIRES('ds-other') })
   const lst = (wf: string, path: string) => wcheck([wf, '--list'], { WORKFLOW_CHECKS_PATH: path })
-  expect(listed(lst('ds', a).stdout)).toEqual(['checks/ds/constraints/ds-newcheck.py'])
-  expect(listed(lst('zz', a).stdout)).toEqual(['checks/zz/constraints/a.py'])
-  expect(listed(lst('zz/sub', a).stdout)).toEqual(['checks/zz/constraints/a.py', 'checks/zz/sub/constraints/b.py'])
-  expect(listed(lst('ds', `${a}:${b}`).stdout)).toEqual(['checks/ds/constraints/ds-newcheck.py', 'checks/ds/constraints/ds-other.py'])
+  expect(listed(lst('ds', a).stdout)).toEqual(['checks/ds/mechanical/ds-newcheck.py'])
+  expect(listed(lst('zz', a).stdout)).toEqual(['checks/zz/mechanical/a.py'])
+  expect(listed(lst('zz/sub', a).stdout)).toEqual(['checks/zz/mechanical/a.py', 'checks/zz/sub/mechanical/b.py'])
+  expect(listed(lst('ds', `${a}:${b}`).stdout)).toEqual(['checks/ds/mechanical/ds-newcheck.py', 'checks/ds/mechanical/ds-other.py'])
   const jev = lst('_jev', a)
   expect(jev.status).not.toBe(0)
   expect(jev.status).not.toBeNull()
@@ -198,7 +198,7 @@ test('the directory is membership: a file dropped into a plugin\'s checks/ is re
 })
 
 test('rule-check.ts --workflow ds resolves the rule directories through the layout and scores only those rules', async () => {
-  const diskRules = onDisk(ROOT, 'ds').filter(f => f.includes('/rules/')).map(f => f.split('/').pop()!.replace(/\.py$/, ''))
+  const diskRules = onDisk(ROOT, 'ds').filter(f => f.includes('/judges/')).map(f => f.split('/').pop()!.replace(/\.py$/, ''))
   expect(diskRules.length).toBeGreaterThan(0)
   const server = Bun.serve({ port: 0, async fetch(req) {
     await req.text()

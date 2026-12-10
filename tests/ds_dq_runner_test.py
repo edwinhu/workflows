@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Contract suite for checks/ds/constraints/ds-dq.py, the ds constraint itself (not a copy).
+"""Contract suite for checks/ds/mechanical/ds-dq.py, the ds constraint itself (not a copy).
 
 WHY THIS EXISTS
     The plan this runner comes from says it plainly: a check only ever seen green is the defect the
@@ -30,7 +30,7 @@ import polars as pl
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-RUNNER = REPO / "checks" / "ds" / "constraints" / "ds-dq.py"
+RUNNER = REPO / "checks" / "ds" / "mechanical" / "ds-dq.py"
 
 MODEL_EVALUATED_CHECKS = ("M1", "UNI", "DEN", "DEL", "R1")
 MATRIX = ["DQ1", "DQ2", "DQ3", "DQ4", "DQ5", "DQ6", "COV", "R1", "M1", "UNI", "DEN", "DEL", "ENUM"]

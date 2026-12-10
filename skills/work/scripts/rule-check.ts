@@ -8,7 +8,7 @@ import { spawn } from './lib/spawn.ts';
 /** The shared Jev infrastructure (evidence.py, _common.py, _ds.py); `_jev` is not a workflow. */
 export const jevDir = join(__dirname, '../../../checks/_jev');
 /** collectEvidence's directory when a caller names none (the module API; the CLI always takes --workflow). */
-export const defaultRulesDir = join(__dirname, '../../../checks/ds/rules');
+export const defaultRulesDir = join(__dirname, '../../../checks/ds/judges');
 const WORKFLOW_CHECK = join(__dirname, '../../../bin/workflow-check');
 
 /** A workflow's rule directories, parents included, as bin/workflow-check --list resolves them from the layout. */
@@ -149,7 +149,7 @@ export async function collectEvidence(opts: { files: string[]; plan?: string; ro
     argsList.push('--root', opts.root);
   }
 
-  // a rules directory without its own evidence.py (checks/ds/rules) is run by the shared one in checks/_jev
+  // a rules directory without its own evidence.py (checks/ds/judges) is run by the shared one in checks/_jev
   let evidenceScript = join(rulesDir, 'evidence.py');
   if (!existsSync(evidenceScript)) {
     evidenceScript = join(jevDir, 'evidence.py');
@@ -395,7 +395,7 @@ async function main() {
     } else if (arg === '--since') {
       since = argv[++i];
     } else if (arg === '--workflow') {
-      // the layout decides the set: checks/<workflow>/rules and its parents', through workflow-check --list
+      // the layout decides the set: checks/<workflow>/judges and its parents', through workflow-check --list
       workflow = argv[++i];
     } else if (arg === '--files') {
       while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
@@ -410,7 +410,7 @@ async function main() {
   // The workflow names the set; nothing else can (membership is the directory). No default: a call
   // that names no workflow would score whichever set a default picked, and pass for the wrong reason.
   if (!workflow) {
-    console.error('rule-check: name the rule set with --workflow <wf> (the rules under checks/<wf>/rules and its parents\')');
+    console.error('rule-check: name the rule set with --workflow <wf> (the rules under checks/<wf>/judges and its parents\')');
     process.exit(1);
   }
   let dirs: string[];

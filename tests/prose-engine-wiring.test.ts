@@ -50,8 +50,8 @@ describe("the structural set is the layout's writing constraints minus what pros
   test("a structural constraint dropped into the layout is run with no edit anywhere; a table dropped there is the audit's", () => {
     const plug = mkTmp("wiring-plug-");
     cpSync(join(REPO, "checks", "writing"), join(plug, "checks", "writing"), { recursive: true });
-    writeFileSync(join(plug, "checks", "writing", "constraints", "writing-new-structure.py"), "import sys\nprint('writing-new-structure: 0 file(s) examined — nothing in scope (none)')\n");
-    writeFileSync(join(plug, "checks", "writing", "constraints", "new-tics.py"), '_NEW = [\n    (r"\\bsynergy\\b", "new-tic·synergy"),\n]\n');
+    writeFileSync(join(plug, "checks", "writing", "mechanical", "writing-new-structure.py"), "import sys\nprint('writing-new-structure: 0 file(s) examined — nothing in scope (none)')\n");
+    writeFileSync(join(plug, "checks", "writing", "mechanical", "new-tics.py"), '_NEW = [\n    (r"\\bsynergy\\b", "new-tic·synergy"),\n]\n');
     const { structural, owned } = split("writing", { WORKFLOW_CHECKS_PATH: plug });
     expect(structural).toContain("writing-new-structure");
     expect(owned).toContain("new-tics");
@@ -63,7 +63,7 @@ describe("writing-no-bold-lead resolves the engine it delegates to", () => {
   // It carries no regex of its own: if PROSE_AUDIT does not resolve, the constraint cannot fire at
   // all. Asserted by importing the module and reading the path it actually computed, so a wrong
   // parents[N] fails here rather than passing quietly through the runner.
-  const MODULE = join(REPO, "checks", "writing", "constraints", "writing-no-bold-lead.py");
+  const MODULE = join(REPO, "checks", "writing", "mechanical", "writing-no-bold-lead.py");
 
   test("PROSE_AUDIT points at a file that exists", () => {
     const proc = Bun.spawnSync([

@@ -2,7 +2,7 @@
 # The ONE mechanical entry point for the ds workflow. Its exit code IS the verdict.
 #
 # Four legs, none short-circuiting. ds-gate is this plugin's: `bin/workflow-check ds --constraints-only`, which
-# runs every constraint under checks/ds/constraints/ (ds-dq over the plan's Data Outputs among them), so a new
+# runs every constraint under checks/ds/mechanical/ (ds-dq over the plan's Data Outputs among them), so a new
 # constraint script is reached with no edit here. Its Jev rules are skipped: this plan's ruleChecks already
 # scores them (`rule-check.ts --workflow ds`), and work reads that verdict, so a leg here would pay for it twice. The other two legs are the
 # PROJECT's own commands, which a plan discovers and passes in -- that is why they are
@@ -49,7 +49,7 @@ report() { printf 'leg %s exit=%s%s\n' "$1" "$2" "${3:+ ($3)}"; [ "$2" -le "$RC"
 legcount_run ds-gate python3 "$HERE/../../../bin/workflow-check" ds --project-dir "$PROJ" --plan "$PLAN" --constraints-only
 report ds-gate "$LEG_STATUS"
 
-POLARS_PIN="$(sed -n 's/^POLARS_PIN = "\([0-9.]*\)".*/\1/p' "$HERE/../../../checks/ds/constraints/ds-dq.py")"
+POLARS_PIN="$(sed -n 's/^POLARS_PIN = "\([0-9.]*\)".*/\1/p' "$HERE/../../../checks/ds/mechanical/ds-dq.py")"
 [ -n "$POLARS_PIN" ] || { echo "check.sh: POLARS_PIN not found in ds-dq.py" >&2; exit 2; }
 echo "ds-dq-tests: polars==$POLARS_PIN" >&2
 SUITE="${DS_DQ_SUITE:-$HERE/ds_dq_test.py}"

@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { useTmp } from './helpers/tmp.ts'
 
-// Every constraint under checks/writing/**/constraints fails on a draft that breaks it and passes a draft that does not,
-// run through its own CLI; every Jev rule under checks/writing/**/rules reports an explicit absence on prose-free input,
+// Every constraint under checks/writing/**/mechanical fails on a draft that breaks it and passes a draft that does not,
+// run through its own CLI; every Jev rule under checks/writing/**/judges reports an explicit absence on prose-free input,
 // a non-zero examined count on its compliant fixture, and has a violating and a compliant calibration case on disk.
 // A check neutered to report nothing turns the first red, a rule whose state stops counting turns the second.
 setDefaultTimeout(480_000)
@@ -28,17 +28,17 @@ const GOOD = 'We find a different result from the expected one, and the court he
 
 // [constraint, bad file, bad body, finding text that names the violated rule]
 const TABLES: [string, string, string, RegExp][] = [
-  ['constraints/strunk-elements-of-style.py', 'drafts/a.md', 'We find a different than expected result.\n', /'different than'/],
-  ['constraints/scored-tics-patterns.py', 'drafts/a.md', 'This is a rich tapestry of ideas.\n', /rich-tapestry/],
-  ['constraints/wikipedia-chatgpt-artifacts.py', 'drafts/a.md', 'See citeturn0search0 for the holding.\n', /citeturn0search0/],
-  ['constraints/wikipedia-communication-patterns.py', 'drafts/a.md', 'As an AI language model, I cannot provide this.\n', /AI identity leak/],
-  ['constraints/wikipedia-promotional-language.py', 'drafts/a.md', 'The rich tapestry of this nestled town.\n', /nestled/],
-  ['constraints/wikipedia-puffery-and-exaggeration.py', 'drafts/a.md', 'The case stands as a testament to the law.\n', /stands as a testament/],
-  ['constraints/wikipedia-structural-patterns.py', 'drafts/a.md', 'In conclusion, the court ruled.\n', /In summary\/conclusion/],
-  ['econ/constraints/mccloskey-economical-writing.py', 'drafts/a.md', 'The transition process was lengthy.\n', /'X process'/],
-  ['legal/constraints/volokh-distilled.py', 'drafts/a.md', 'The court acted on the grounds that it could.\n', /on the grounds that/],
-  ['constraints/writing-no-bold-lead.py', 'drafts/a.md', '**Bold lead.** Body text follows here.\n', /bold-lead pattern/],
-  ['econ/constraints/writing-anchored-numbers.py', 'drafts/a.md', '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.\n\n## B. Data\n\n| Year | Rate |\n|---|---|\n| 2020 | 1.2 |\n', /un-anchored subsection/],
+  ['mechanical/strunk-elements-of-style.py', 'drafts/a.md', 'We find a different than expected result.\n', /'different than'/],
+  ['mechanical/scored-tics-patterns.py', 'drafts/a.md', 'This is a rich tapestry of ideas.\n', /rich-tapestry/],
+  ['mechanical/wikipedia-chatgpt-artifacts.py', 'drafts/a.md', 'See citeturn0search0 for the holding.\n', /citeturn0search0/],
+  ['mechanical/wikipedia-communication-patterns.py', 'drafts/a.md', 'As an AI language model, I cannot provide this.\n', /AI identity leak/],
+  ['mechanical/wikipedia-promotional-language.py', 'drafts/a.md', 'The rich tapestry of this nestled town.\n', /nestled/],
+  ['mechanical/wikipedia-puffery-and-exaggeration.py', 'drafts/a.md', 'The case stands as a testament to the law.\n', /stands as a testament/],
+  ['mechanical/wikipedia-structural-patterns.py', 'drafts/a.md', 'In conclusion, the court ruled.\n', /In summary\/conclusion/],
+  ['econ/mechanical/mccloskey-economical-writing.py', 'drafts/a.md', 'The transition process was lengthy.\n', /'X process'/],
+  ['legal/mechanical/volokh-distilled.py', 'drafts/a.md', 'The court acted on the grounds that it could.\n', /on the grounds that/],
+  ['mechanical/writing-no-bold-lead.py', 'drafts/a.md', '**Bold lead.** Body text follows here.\n', /bold-lead pattern/],
+  ['econ/mechanical/writing-anchored-numbers.py', 'drafts/a.md', '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.\n\n## B. Data\n\n| Year | Rate |\n|---|---|\n| 2020 | 1.2 |\n', /un-anchored subsection/],
 ]
 for (const [rel, file, bad, why] of TABLES) {
   test(`${rel}: a violating draft fails at its line, a clean draft passes`, () => {
@@ -59,10 +59,10 @@ for (const [rel, file, bad, why] of TABLES) {
 const QUOTED_ONLY = '# Part II\n\nThe report opines:\n\n> I do not find the fact that the directors had ties surprising.\ncontinuing the quotation, the fact that they met is ordinary.\n\nThe expert also wrote that "the fact that they met proves nothing," which we dispute.\nThe expert also wrote that “the fact that they met proves nothing,” which we dispute.\n'
 test('strunk-elements-of-style: a phrase inside a > block quote or a 3+-word quotation passes; the same phrase in the author\'s prose fails at its line', () => {
   const p = project({ 'drafts/q.md': QUOTED_ONLY, 'drafts/own.md': QUOTED_ONLY + '\nWe do not dispute the fact that they met.\n' })
-  const q = constraint('constraints/strunk-elements-of-style.py', p, 'drafts/q.md')
+  const q = constraint('mechanical/strunk-elements-of-style.py', p, 'drafts/q.md')
   expect(q.status, q.stdout + q.stderr).toBe(0)
   expect(q.stdout).not.toMatch(/the fact that/)
-  const own = constraint('constraints/strunk-elements-of-style.py', p, 'drafts/own.md')
+  const own = constraint('mechanical/strunk-elements-of-style.py', p, 'drafts/own.md')
   expect(own.status, own.stdout + own.stderr).toBe(1)
   expect(own.stdout).toMatch(/^drafts\/own\.md:11: \S+ S&W Rule 13: 'the fact that'/m)
   expect(own.stdout.match(/the fact that/g)?.length, own.stdout).toBe(1)
@@ -73,18 +73,18 @@ test('writing-style and register-crossing skip a > block quote and a 3+-word quo
     'drafts/q.md': '> Due to the fact that the board met, see supra note 4.\n\nThe filing said "due to the fact that the board met," as quoted.\n',
     'drafts/scare.md': 'The so-called "utilize" rule is the author\'s own diction.\n',
   })
-  for (const rel of ['constraints/writing-style.py', 'general/constraints/register-crossing.py']) {
+  for (const rel of ['mechanical/writing-style.py', 'general/mechanical/register-crossing.py']) {
     const q = constraint(rel, p, 'drafts/q.md')
     expect(q.status, `${rel}\n${q.stdout}${q.stderr}`).toBe(0)
   }
-  const scare = constraint('constraints/writing-style.py', p, 'drafts/scare.md')
+  const scare = constraint('mechanical/writing-style.py', p, 'drafts/scare.md')
   expect(scare.status, scare.stdout + scare.stderr).toBe(1)
   expect(scare.stdout).toMatch(/^drafts\/scare\.md:1: writing-style SHIP-DICTION: `utilize`/m)
 })
 
 test('writing-anchored-numbers: the same number with a Table reference in its subsection passes', () => {
   const p = project({ 'drafts/a.md': '# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period (Table 1).\n' })
-  const r = constraint('econ/constraints/writing-anchored-numbers.py', p, 'drafts/a.md')
+  const r = constraint('econ/mechanical/writing-anchored-numbers.py', p, 'drafts/a.md')
   expect(r.status, r.stdout + r.stderr).toBe(0)
 })
 
@@ -94,7 +94,7 @@ test('writing-anchored-numbers: the same number with a Table reference in its su
 const EXHIBIT = '\n\n## B. Data\n\n| Year | Rate |\n|---|---|\n| 2020 | 1.2 |\n'
 test('writing-anchored-numbers: a document with no table or figure is out of scope, even with an unsourced number', () => {
   const p = project({ 'drafts/a.md': '# Letter\n\n## 1. Costs\n\nCompliance costs reach $618.3 million and 58% of revenue.\n' })
-  const r = constraint('econ/constraints/writing-anchored-numbers.py', p, 'drafts/a.md')
+  const r = constraint('econ/mechanical/writing-anchored-numbers.py', p, 'drafts/a.md')
   expect(r.status, r.stdout + r.stderr).toBe(0)
   expect(r.stdout).toMatch(/^writing-anchored-numbers: 0 .*nothing in scope \(no file with a table or figure/m)
 })
@@ -105,11 +105,11 @@ for (const [kind, ex] of [['markdown table', EXHIBIT], ['image', '\n\n![Rates by
       'drafts/fn.md': `# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period.[^1]${ex}\n[^1]: Agency data at 4.\n`,
       'drafts/cite.md': `# Part I\n\n## A. Setup\n\nThe rate rose 45.3% over the period [@smith2020, p. 4].${ex}`,
     })
-    const bare = constraint('econ/constraints/writing-anchored-numbers.py', p, 'drafts/bare.md')
+    const bare = constraint('econ/mechanical/writing-anchored-numbers.py', p, 'drafts/bare.md')
     expect(bare.status, bare.stdout + bare.stderr).toBe(1)
     expect(bare.stdout).toMatch(/^drafts\/bare\.md:3: writing-anchored-numbers un-anchored subsection 'A\. Setup'/m)
     for (const f of ['drafts/fn.md', 'drafts/cite.md']) {
-      const r = constraint('econ/constraints/writing-anchored-numbers.py', p, f)
+      const r = constraint('econ/mechanical/writing-anchored-numbers.py', p, f)
       expect(r.status, `${f}\n${r.stdout}${r.stderr}`).toBe(0)
       expect(r.stdout).toMatch(/^writing-anchored-numbers: 1 /m)
     }
@@ -118,7 +118,7 @@ for (const [kind, ex] of [['markdown table', EXHIBIT], ['image', '\n\n![Rates by
 
 // Placeholders: advisory during a drafting round, a failure only on a final pass, and never for a placeholder the plan
 // (or the farm row) declares. Incident: a draft letter's deliberate `[Name]` signature lines drew 14 hard findings.
-const TPL = 'constraints/wikipedia-template-artifacts.py'
+const TPL = 'mechanical/wikipedia-template-artifacts.py'
 const SIGNED = 'We urge the Department to withdraw the proposal.\n\nRespectfully submitted,\n\n[Name]\n[Title]\n'
 const planWith = (extra: string) => `# Plan\n\n## Writing Intent\n\n- **Thesis:** t\n- **Domain:** general\n${extra}\n## Claims\n\n- **CLAIM-01**: c\n`
 const tpl = (p: string, file: string, opts: { plan?: string, env?: Record<string, string> } = {}) => {
@@ -169,17 +169,17 @@ test('writing-shortjournal: an @article with no or blank shortjournal fails, one
     'good.bib': '@article{a,\n  journal = {Harvard Law Review},\n  shortjournal = {Harv. L. Rev.},\n}\n',
     'ssrn.bib': '@article{a,\n  journal = {SSRN Electronic Journal},\n  title = {X},\n}\n',
   })
-  const bad = constraint('constraints/writing-shortjournal.py', p, 'bad.bib')
+  const bad = constraint('mechanical/writing-shortjournal.py', p, 'bad.bib')
   expect(bad.status, bad.stdout + bad.stderr).toBe(1)
   expect(bad.stdout).toMatch(/^bad\.bib:1: \S+ @article\{a\} missing `shortjournal`/m)
-  const blank = constraint('constraints/writing-shortjournal.py', p, 'blank.bib')
+  const blank = constraint('mechanical/writing-shortjournal.py', p, 'blank.bib')
   expect(blank.status, blank.stdout).toBe(1)
   expect(blank.stdout).toContain('blank `shortjournal`')
-  for (const f of ['good.bib', 'ssrn.bib']) expect(constraint('constraints/writing-shortjournal.py', p, f).status, f).toBe(0)
+  for (const f of ['good.bib', 'ssrn.bib']) expect(constraint('mechanical/writing-shortjournal.py', p, f).status, f).toBe(0)
 })
 
 test('writing-outline-sync: a draft ## subsection its outlines/<Section>.md never planned fails; the clean fixture passes', () => {
-  const rel = 'constraints/writing-outline-sync.py'
+  const rel = 'mechanical/writing-outline-sync.py'
   const fixture = join(ROOT, 'skills/writing/fixtures/clean')
   const copy = () => {
     const d = mkTmp('wsync-')
@@ -209,10 +209,10 @@ test('writing-outline-sync: a draft ## subsection its outlines/<Section>.md neve
 // ---- Jev rules --------------------------------------------------------------------------------------------------
 
 const WRITING_SETS: [string, string, string][] = [
-  ['writing', 'checks/writing/rules', 'W-'],
-  ['writing', 'checks/writing/rules/uncalibrated', 'W-'],
-  ['legal', 'checks/writing/legal/rules', 'L-'],
-  ['econ', 'checks/writing/econ/rules', 'E-'],
+  ['writing', 'checks/writing/judges', 'W-'],
+  ['writing', 'checks/writing/judges/uncalibrated', 'W-'],
+  ['legal', 'checks/writing/legal/judges', 'L-'],
+  ['econ', 'checks/writing/econ/judges', 'E-'],
 ]
 const ruleIds = (dir: string) => readdirSync(join(ROOT, dir)).filter(f => /^[A-Z]-[A-Z]+\.py$/.test(f)).map(f => f.slice(0, -3)).sort()
 const fixDir = (rule: string, kase: string) => join(ROOT, 'tests/fixtures/jev', rule, kase)

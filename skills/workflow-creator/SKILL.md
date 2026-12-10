@@ -111,7 +111,7 @@ about; and work re-runs a claimed mechanical pass in a shell (`work-result.sh`),
 affordable for one command and not for N. **P10** refuses a second `mechanicalChecks` entry; a
 genuine exception is declared with `<!-- wc-probe: ignore-entry-point -->`.
 
-**A workflow's check.sh calls the one runner.** `bin/workflow-check <wf> --constraints-only` runs every constraint under `checks/<wf>/constraints/` (a nested workflow's parents' too: `writing/legal` runs writing's) in every plugin root on `WORKFLOW_CHECKS_PATH`. Membership is the directory, so a constraint dropped there runs with no edit to check.sh. check.sh passes `--constraints-only` because the plan's `ruleChecks`, `rule-check.ts --workflow <wf>`, scores `checks/<wf>/rules/`; a farmed row calls the runner bare. `authoring-lint` L5/L6 refuse a check.sh that skips it and a domain whose Jev rules run nowhere.
+**A workflow's check.sh calls the one runner.** `bin/workflow-check <wf> --constraints-only` runs every constraint under `checks/<wf>/mechanical/` (a nested workflow's parents' too: `writing/legal` runs writing's) in every plugin root on `WORKFLOW_CHECKS_PATH`. Membership is the directory, so a constraint dropped there runs with no edit to check.sh. check.sh passes `--constraints-only` because the plan's `ruleChecks`, `rule-check.ts --workflow <wf>`, scores `checks/<wf>/judges/`; a farmed row calls the runner bare. `authoring-lint` L5/L6 refuse a check.sh that skips it and a domain whose Jev rules run nowhere.
 
 **And it reaches its constraints by ONE name.** A plugin shipping a constraint corpus exposes
 `scripts/load-constraints <scope>[,<scope>] [--index|--full]` — index by default, because the prose
@@ -130,7 +130,7 @@ generated, not only its generator.
 
 | the thing is | it is a | found by |
 |---|---|---|
-| a mechanical rule | **SCRIPT** in `checks/<wf>/constraints/` | `bin/workflow-check <wf>`, listing that directory |
+| a mechanical rule | **SCRIPT** in `checks/<wf>/mechanical/` | `bin/workflow-check <wf>`, listing that directory |
 | knowledge | **REFERENCE** `.md` | `skill-toc`, emitted by a bang at load |
 | a procedure | **SKILL** | named in an agent's `skills:`, or invoked |
 
@@ -140,7 +140,7 @@ down to the number, and `typst-source-fidelity.md` duplicated `source-verify`. B
 restating a procedure. Before writing a constraint doc for something a script cannot check, ask
 whether it is a skill that already exists.
 
-**A constraint is enforced by a SCRIPT or by an AGENT WITH THE SKILL. There is no third shape.** Its one canonical home is `checks/<wf>/constraints/` at the plugin root; a copy per consumer is the vendoring defect, and a consumer in another plugin reaches it through `bin/`, never through a path.
+**A constraint is enforced by a SCRIPT or by an AGENT WITH THE SKILL. There is no third shape.** Its one canonical home is `checks/<wf>/mechanical/` at the plugin root; a copy per consumer is the vendoring defect, and a consumer in another plugin reaches it through `bin/`, never through a path.
 
 **ONE FRONTMATTER KEY: `applies-to:`. Nothing else.** Scope is the only fact about a rule that no path already holds — the name is the filename, whether it is mechanised is whether `checkers/<name>.py` exists, and what it says is the body. Any other key is either a copy of one of those or metadata nothing reads, and both rot silently, and a `description:` drifts from the rule beside it with no check able to see it. Lint the key set.
 
@@ -234,7 +234,7 @@ const args = {
       cmd: `bash ${CLAUDE_PLUGIN_ROOT}/skills/workflow-creator/scripts/check.sh --target ${auditDir}${agentFile ? ` --agent ${agentFile}` : ''}` },
   ],
 
-  // The authoring judgement rules (checks/authoring/rules/), scored by Jev over the changed lines;
+  // The authoring judgement rules (checks/authoring/judges/), scored by Jev over the changed lines;
   // each is wired only after rule-calibrate passed it. On an unchanged tree there are no changed
   // lines, so this scores nothing: check.sh prints `authoring-lint: NOT CHECKED` for the same reason.
   ruleChecks: { name: "jev-authoring-rules", cmd: `bun ${CLAUDE_PLUGIN_ROOT}/skills/work/scripts/rule-check.ts --workflow authoring --project-dir ${projectDir} --plan ${planPath}` },
@@ -397,7 +397,7 @@ const args = {
       cmd: `bash ${CLAUDE_PLUGIN_ROOT}/skills/workflow-creator/scripts/check.sh --target ${genDir}${agentFile ? ` --agent ${agentFile}` : ''}` },
   ],
 
-  // The authoring judgement rules (checks/authoring/rules/), scored by Jev over the changed lines;
+  // The authoring judgement rules (checks/authoring/judges/), scored by Jev over the changed lines;
   // each is wired only after rule-calibrate passed it. On an unchanged tree there are no changed
   // lines, so this scores nothing: check.sh prints `authoring-lint: NOT CHECKED` for the same reason.
   ruleChecks: { name: "jev-authoring-rules", cmd: `bun ${CLAUDE_PLUGIN_ROOT}/skills/work/scripts/rule-check.ts --workflow authoring --project-dir ${projectDir} --plan ${planPath}` },
@@ -537,7 +537,7 @@ first line.
 
 **Location follows from the type for a constraint, and from consumers for a reference.**
 
-A CONSTRAINT is a script, so it lives in `checks/<wf>/constraints/` at the plugin root of whoever
+A CONSTRAINT is a script, so it lives in `checks/<wf>/mechanical/` at the plugin root of whoever
 owns the rule — never a second copy, and reached from another plugin by `bin/workflow-check <wf>`,
 which walks every plugin root on `WORKFLOW_CHECKS_PATH`, rather than by a path. There is no such thing as a
 constraint that lives somewhere else: a rule no script can settle is not a constraint at all, it is
@@ -549,7 +549,7 @@ the vendoring defect. A file at the plugin root read by two or more skills belon
 exactly one consumer belongs one level down (`grep -l` over `skills/*/SKILL.md` finds the readers).
 
 Measure before moving anything, and beware the half-migrated state: typst carries BOTH
-`checks/<wf>/constraints/` (scripts, correct) and `rules/` (markdown, many of which merely
+`checks/<wf>/mechanical/` (scripts, correct) and `rules/` (markdown, many of which merely
 restate a script sitting beside them). That duplicate is the debt this rule exists to retire, not a
 second sanctioned location.
 

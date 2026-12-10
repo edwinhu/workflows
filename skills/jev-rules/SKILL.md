@@ -46,7 +46,7 @@ triage ──► ALREADY MECHANICAL / COUNTED-ADVISORY / LENS ONLY ──► sto
 
 1. **Triage** every rule into one bucket — `references/triage.md`. Script before Jev.
 2. **Scaffold**: `bun ${CLAUDE_SKILL_DIR}/scripts/new-rule.ts <set> <ID> [--layout files|diff]` creates
-   the module in the set's `checks/<workflow>/rules/uncalibrated/` (a new set is the workflow
+   the module in the set's `checks/<workflow>/judges/uncalibrated/` (a new set is the workflow
    `checks/<set>/`), identical placeholder twins, the manifest entry and a stub test
    under `tests/jev-rules/`. It refuses to overwrite. `--manifest <path>` targets another plugin's
    calibration set (teaching's carries a `root` key).

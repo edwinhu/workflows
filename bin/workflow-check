@@ -8,7 +8,7 @@
 
 MEMBERSHIP IS THE DIRECTORY. Under every plugin root on WORKFLOW_CHECKS_PATH (os.pathsep-separated; default:
 this plugin, then each ~/.claude/skills/*/ holding a checks/ directory that is not this plugin under another
-path), checks/<wf>/constraints/*.py are the constraints and checks/<wf>/rules/*.py the rules. `_*.py` are
+path), checks/<wf>/mechanical/*.py are the constraints and checks/<wf>/judges/*.py the rules. `_*.py` are
 helpers and rules/uncalibrated/ is parked: neither runs. A nested workflow inherits its parents, so
 `writing/legal` runs writing's checks and legal's. A `_` directory (checks/_jev) is not a workflow. A
 constraint at one checks/-relative path in two roots runs once, from the first root.
@@ -21,7 +21,7 @@ A writing row (chain root `writing`) is graded on its declared deliverables alon
 --expect paths, that exist under --cwd; one declaring neither falls back to the touched files. In a git repo, a farmed row's outer-group
 constraints and Jev rules are further scoped to the lines the row added since --since (or HEAD), with whole-file scope
 for new or ignored files. Every constraint runs on that scope
-and decides its own relevance (the contract: checks/ds/constraints/_contract.py). The rules are scored on it
+and decides its own relevance (the contract: checks/ds/mechanical/_contract.py). The rules are scored on it
 through skills/work/scripts/rule-check.ts --workflow (DOMAIN_GATE_RULE_CHECK replaces that command).
 
 PLAN ONLY. --plan-only runs just the constraints whose source has a line `INPUTS = "plan"` (matched as text, never
@@ -50,7 +50,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "checks" / "_lib"))
 from changed import added_lines, baseline, changed_files  # the run's scope: WORK_RUN_BASELINE (or --since), else HEAD
-KINDS = ("constraints", "rules")
+MECH_DIRS = ("mechanical", "constraints")
+JUDGE_DIRS = ("judges", "rules")
+KINDS = (*MECH_DIRS, *JUDGE_DIRS)
 SEGMENT = re.compile(r"^[A-Za-z0-9][\w.-]*$")
 SKIP_PARTS = {".git", ".pixi", "node_modules", "__pycache__", ".venv", "venv", ".cache"}
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
@@ -91,7 +93,7 @@ def roots() -> list[Path]:
 def chain(wf: str) -> list[str]:
     parts = wf.split("/")
     if not all(SEGMENT.match(p) for p in parts) or any(p in KINDS for p in parts):
-        raise ValueError(f"`{wf}` is not a workflow name (a `_` or `.` directory, or constraints/ or rules/, is not one)")
+        raise ValueError(f"`{wf}` is not a workflow name (a `_` or `.` directory, or mechanical/judges/constraints/rules/, is not one)")
     return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
 
 
@@ -106,14 +108,17 @@ def resolve(wf: str) -> dict:
     constraints, seen, rules, rule_dirs = [], set(), [], []
     for lvl in levels:
         for r in rs:
-            for f in runnable(r / "checks" / lvl / "constraints"):
-                if f"{lvl}/{f.name}" not in seen:
-                    seen.add(f"{lvl}/{f.name}")
-                    constraints.append(f)
-            fs = runnable(r / "checks" / lvl / "rules")
-            if fs:
-                rule_dirs.append(r / "checks" / lvl / "rules")
-                rules += fs
+            for kind in MECH_DIRS:
+                for f in runnable(r / "checks" / lvl / kind):
+                    if f"{lvl}/{f.name}" not in seen:
+                        seen.add(f"{lvl}/{f.name}")
+                        constraints.append(f)
+            for kind in JUDGE_DIRS:
+                d = r / "checks" / lvl / kind
+                fs = runnable(d)
+                if fs:
+                    rule_dirs.append(d)
+                    rules += fs
     return {"workflow": wf, "chain": levels, "roots": [str(r) for r in rs], "constraints": [str(f) for f in constraints],
             "rules": [str(f) for f in rules], "ruleDirs": [str(d) for d in rule_dirs]}
 
@@ -732,11 +737,11 @@ def main() -> int:
                 results = list(ex.map(lambda c: run_constraint_groups(c, groups, project, plan, nested_baselines, row_scope), cs))
             notes.append(constraint_note(results, scope))
         else:
-            notes.append(f"no constraint under checks/{wf}/constraints")
+            notes.append(f"no mechanical check under checks/{wf}/mechanical")
     rules = None
     if not a.constraints_only:
         if not lay["ruleDirs"]:
-            notes.append(f"no rule under checks/{wf}/rules")
+            notes.append(f"no judge under checks/{wf}/judges")
         elif not files:
             notes.append("jev rules: nothing in scope (no file in scope)")
         else:

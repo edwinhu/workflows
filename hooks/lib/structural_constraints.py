@@ -8,11 +8,11 @@ The set is the layout's -- `bin/workflow-check <workflow> --list`, so writing/le
 constraints and legal's -- minus what scripts/prose-audit.py owns: a module it reads pattern tables
 from (its own discovery, table_modules, says which) or one that runs the audit itself (a module-level
 PROSE_AUDIT). The hook reports those through the audit; running them here too would report every
-finding twice. Nothing names a constraint, so one dropped under checks/writing/constraints/ is run.
+finding twice. Nothing names a constraint, so one dropped under checks/writing/mechanical/ is run.
 
 --list prints {"structural": [...], "owned": [...]}. A run prints {"findings": [...], "couldNotRun":
 [...]}: each finding `{"constraint", "line"}` with the constraint's own `path:line: ID message` line,
-on the CLI contract (checks/ds/constraints/_contract.py). Exit 0 whenever it could judge, 2 when not.
+on the CLI contract (checks/ds/mechanical/_contract.py). Exit 0 whenever it could judge, 2 when not.
 """
 import argparse
 import ast

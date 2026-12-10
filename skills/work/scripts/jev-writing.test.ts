@@ -7,13 +7,13 @@ import * as os from "os";
 
 setDefaultTimeout(240_000)
 
-// The writing rules under checks/writing/rules: extractor state on each rule's fixtures, and
+// The writing rules under checks/writing/judges: extractor state on each rule's fixtures, and
 // rule-check.ts --workflow against a local stub. No network.
 
 const BASE = join(import.meta.dir, "../../..");
 const EVIDENCE = join(BASE, "checks/_jev/evidence.py");
-const WRITING = join(BASE, "checks/writing/rules");
-const DS_RULES = join(BASE, "checks/ds/rules");
+const WRITING = join(BASE, "checks/writing/judges");
+const DS_RULES = join(BASE, "checks/ds/judges");
 const UNCALIBRATED = join(WRITING, "uncalibrated");
 const FIX = join(BASE, "tests/fixtures/jev");
 

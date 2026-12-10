@@ -6,7 +6,7 @@
 # Dependencies are declared HERE, not in whoever runs the suite: a generic gate cannot know
 # what a suite imports, and guessing wrong fails cases on a missing module, which reads as
 # broken contracts rather than a misconfigured runner.
-"""Contract suite for ${CLAUDE_PLUGIN_ROOT}/checks/ds/constraints/ds-dq.py.
+"""Contract suite for ${CLAUDE_PLUGIN_ROOT}/checks/ds/mechanical/ds-dq.py.
 
 WHY THIS EXISTS
     The plan this runner comes from says it plainly: a check only ever seen green is the defect the
@@ -36,7 +36,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-RUNNER = Path(__file__).resolve().parents[3] / "checks" / "ds" / "constraints" / "ds-dq.py"
+RUNNER = Path(__file__).resolve().parents[3] / "checks" / "ds" / "mechanical" / "ds-dq.py"
 CHECK_SH = Path(__file__).resolve().parent / "check.sh"
 
 MODEL_EVALUATED_CHECKS = ("M1", "UNI", "DEN", "DEL", "R1")

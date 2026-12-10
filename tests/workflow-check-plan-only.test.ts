@@ -62,7 +62,7 @@ test('plan-only runs only plan-reading constraints: exactly the ds constraints d
   expect(r.status, r.out).toBe(0)
   const count = /(\d+) check\(s\)/.exec(r.out)
   expect(count, `a count line "N check(s)" in:\n${r.out}`).not.toBeNull()
-  const cdir = join(ROOT, 'checks', 'ds', 'constraints')
+  const cdir = join(ROOT, 'checks', 'ds', 'mechanical')
   const planReaders = readdirSync(cdir).filter(f => /^[^_.].*\.py$/.test(f) && /^INPUTS = "plan"$/m.test(readFileSync(join(cdir, f), 'utf8')))
   expect(planReaders.length).toBeGreaterThan(0)
   expect(Number(count![1])).toBe(planReaders.length)

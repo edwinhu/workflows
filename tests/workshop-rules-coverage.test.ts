@@ -4,11 +4,11 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
 
-// checks/workshop/rules, deterministic parts only (no model): every rule's metadata, calibration manifest
+// checks/workshop/judges, deterministic parts only (no model): every rule's metadata, calibration manifest
 // entry, diff scoping and kind scoping, each asserted on a violating input AND a compliant one.
 const ROOT = join(import.meta.dir, "..");
 const EVIDENCE = join(ROOT, "checks/_jev/evidence.py");
-const WIRED_DIR = join(ROOT, "checks/workshop/rules");
+const WIRED_DIR = join(ROOT, "checks/workshop/judges");
 const UNCAL_DIR = join(WIRED_DIR, "uncalibrated");
 const FIX = join(ROOT, "tests/fixtures/jev/typst");
 setDefaultTimeout(300_000);

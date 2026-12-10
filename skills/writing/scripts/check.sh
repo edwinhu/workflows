@@ -98,7 +98,7 @@ print(int(d.get("citesChecked") or 0))' 2>/dev/null)"; then
   report cite-claim "$LEG_STATUS" "${#SECTIONS[@]} section(s)"
 fi
 
-# Every constraint under checks/writing/constraints/ and the register's (writing/legal, writing/econ,
+# Every constraint under checks/writing/mechanical/ and the register's (writing/legal, writing/econ,
 # writing/general), on the plan's section drafts (SECTIONS, absolute paths) -- not every changed file, since a
 # writing project's references/ holds opinions, statutes and notes that no drafting task owns. bin/workflow-check
 # computes the constraint set from the layout, so a constraint dropped there is run with no edit here -- the style

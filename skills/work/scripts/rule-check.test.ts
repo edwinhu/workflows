@@ -467,7 +467,7 @@ async function runBatch(args: string[], port: number, stdin?: string) {
 }
 
 
-const WRITING_DIR = join(import.meta.dir, '../../../checks/writing/rules');
+const WRITING_DIR = join(import.meta.dir, '../../../checks/writing/judges');
 
 test('--batch: ONE Decisions call carrying every wired writing rule, none of uncalibrated/', async () => {
   const d = mkTmp('rule-check-batch-');

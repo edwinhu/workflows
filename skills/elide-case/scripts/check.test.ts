@@ -20,7 +20,7 @@ const mkTmp = useTmp();
 
 const CHECK = path.join(import.meta.dir, "check.sh");
 // The checkers are the elide workflow's constraints; check.sh drives them from there.
-const CHECKERS = path.join(import.meta.dir, "..", "..", "..", "checks", "elide", "constraints");
+const CHECKERS = path.join(import.meta.dir, "..", "..", "..", "checks", "elide", "mechanical");
 const CHECK_ADDENDUM = path.join(CHECKERS, "check-addendum.py");
 const FIXTURES = path.join(import.meta.dir, "..", "fixtures");
 const SRC_TYP = path.join(FIXTURES, "source-addendum.typ");
@@ -970,17 +970,17 @@ ${scopeSection([
       expect(code).not.toBe(0);
     }, 600_000);
 
-    // The typst plugin keeps the three under checks/workshop/constraints/ (the workshop workflow's
+    // The typst plugin keeps the three under checks/workshop/mechanical/ (the workshop workflow's
     // layout), while `typst-constraints --dir` still names its constraints/ — which then holds none of
     // them. The leg finds them through the layout, as `workflow-check workshop --list` reaches them.
-    test("the canonical checkers are found in a plugin's checks/workshop/constraints/", () => {
+    test("the canonical checkers are found in a plugin's checks/workshop/mechanical/", () => {
       const typ = fixture("canon-layout", [3], "", { calibrate: false });
       const plug = mkTmp("elide-typst-");
       fs.mkdirSync(path.join(plug, "constraints"), { recursive: true });
-      fs.mkdirSync(path.join(plug, "checks", "workshop", "constraints"), { recursive: true });
+      fs.mkdirSync(path.join(plug, "checks", "workshop", "mechanical"), { recursive: true });
       for (const n of ["widows", "orphans", "runts"]) {
         fs.writeFileSync(
-          path.join(plug, "checks", "workshop", "constraints", `${n}.py`),
+          path.join(plug, "checks", "workshop", "mechanical", `${n}.py`),
           `import sys\nprint("stub-${n} ran: " + " ".join(sys.argv[1:]))\n`,
         );
       }
@@ -1172,14 +1172,14 @@ ${scopeSection([
     expect(code).not.toBe(0);
   }, 600_000);
 
-  // Membership is the directory: a constraint dropped into checks/elide/constraints/ of any plugin
+  // Membership is the directory: a constraint dropped into checks/elide/mechanical/ of any plugin
   // root on WORKFLOW_CHECKS_PATH is run on the addendum with no edit to check.sh.
-  test("the constraints leg runs a constraint dropped into checks/elide/constraints/", () => {
+  test("the constraints leg runs a constraint dropped into checks/elide/mechanical/", () => {
     const typ = fixture("dropped", [3]);
     const plug = mkTmp("elide-plug-");
-    fs.mkdirSync(path.join(plug, "checks", "elide", "constraints"), { recursive: true });
+    fs.mkdirSync(path.join(plug, "checks", "elide", "mechanical"), { recursive: true });
     fs.writeFileSync(
-      path.join(plug, "checks", "elide", "constraints", "zz-dropped.py"),
+      path.join(plug, "checks", "elide", "mechanical", "zz-dropped.py"),
       'import sys\nprint("zz-dropped: 1 addendum(s) examined")\n' +
         'print("addenda/dropped.typ:1: zz-dropped fired, handed " + " ".join(a for a in sys.argv if a.endswith(".typ")))\nsys.exit(1)\n',
     );

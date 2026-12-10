@@ -13,7 +13,7 @@ description: "This skill should be used when the user asks to 'create a skill', 
 
 This skill wraps the built-in `skill-creator:skill-creator` with enforcement pattern awareness from the superpowers framework. It adds an enforcement audit layer to the skill-creator's draft-test-iterate loop.
 
-**A path-validation hook runs on your edits.** `hooks/guards/skill-paths.ts` runs after every Edit/Write, in-process in the plugin's mod; it reports any `${CLAUDE_SKILL_DIR}` / `${CLAUDE_PLUGIN_ROOT}` reference resolving to a file that does not exist. It is non-blocking — read what it says. `hooks/plugin-validate.ts` is **not registered** (its only finding here is a constant symlink warning); run `claude plugin validate` by hand if you need it.
+**A path-validation hook runs on your edits.** `hooks/guards/skill-paths.ts` runs after every Edit/Write, in-process in the plugin's mod; it reports any `${CLAUDE_SKILL_DIR}` / `${CLAUDE_PLUGIN_ROOT}` reference resolving to a file that does not exist. It is non-blocking — read what it says. Run `claude plugin validate` by hand if you need manifest validation.
 
 ## When This Skill Applies
 
@@ -51,7 +51,7 @@ Everything else is a local convention, so the names below are ours and worth kee
 | directory | holds | found by |
 |---|---|---|
 | `bin/` | cross-plugin entry points | **the harness puts it on PATH** — callable as a bare command from any plugin, which is the ONLY way one plugin reaches another's tooling; `${CLAUDE_PLUGIN_ROOT}` resolves to the CALLING plugin |
-| `checks/<wf>/` | a workflow's checks: `constraints/` (scripts, an exit code decides) and `rules/` (Jev-scored) | `bin/workflow-check <wf>` — the directory is the membership; `--list` names them |
+| `checks/<wf>/` | a workflow's checks: `mechanical/` (deterministic scripts, exit code decides) and `judges/` (Jev-scored) | `bin/workflow-check <wf>` — the directory is the membership; `--list` names them |
 | `references/` | knowledge | `skill-toc`, or `typst-rules` for a scoped corpus |
 | `rules/` | always-on, path-globbed | the harness injects it; `install.sh` links it to `~/.claude/rules/` |
 | `skills/` | procedures | named in an agent's `skills:`, or invoked |

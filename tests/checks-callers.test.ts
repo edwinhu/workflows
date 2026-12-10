@@ -29,7 +29,7 @@ const listed = (out: string) => [...new Set([...out.matchAll(/(?<![\w-])checks\/
 function onDisk(root: string, wf: string): string[] {
   const parts = wf.split('/')
   const out: string[] = []
-  for (let i = 1; i <= parts.length; i++) for (const kind of ['constraints', 'rules']) {
+  for (let i = 1; i <= parts.length; i++) for (const kind of ['mechanical', 'judges']) {
     const rel = `checks/${parts.slice(0, i).join('/')}/${kind}`
     if (!existsSync(join(root, rel))) continue
     for (const f of readdirSync(join(root, rel))) if (/^[^_.].*\.py$/.test(f) && statSync(join(root, rel, f)).isFile()) out.push(`${rel}/${f}`)
@@ -210,9 +210,9 @@ test('the per-edit hooks take their rule and constraint sets from workflow-check
 
 test('workflow-check prints the warning: lines of a check that exits 0, and a warning never moves the exit code', () => {
   const root = plug({
-    'checks/zzwarn/constraints/soft.py': 'import sys\nprint("soft: 1 file(s) examined")\nprint("warning: a.md:3: SOFT a deck question the notes never ask")\n'
+    'checks/zzwarn/mechanical/soft.py': 'import sys\nprint("soft: 1 file(s) examined")\nprint("warning: a.md:3: SOFT a deck question the notes never ask")\n'
       + 'print("a.md:4: an informational line")\nsys.exit(0)\n',
-    'checks/zzwarn/constraints/clean.py': 'import sys\nprint("clean: 1 file(s) examined")\nsys.exit(0)\n',
+    'checks/zzwarn/mechanical/clean.py': 'import sys\nprint("clean: 1 file(s) examined")\nsys.exit(0)\n',
   })
   const p = project({ 'a.md': 'x\n' })
   const r = wcheck(['zzwarn', '--constraints-only', '--project-dir', p, '--files', join(p, 'a.md')], { WORKFLOW_CHECKS_PATH: root })
@@ -266,15 +266,15 @@ test('every check file under checks/ is reached by workflow-check --list for som
   const walk = (rel: string) => {
     for (const e of readdirSync(join(ROOT, rel))) {
       const p = `${rel}/${e}`
-      if (!statSync(join(ROOT, p)).isDirectory()) { if (e.endsWith('.py') && !e.startsWith('_') && !/\/(constraints|rules)$/.test(rel)) stray.push(p); continue }
+      if (!statSync(join(ROOT, p)).isDirectory()) { if (e.endsWith('.py') && !e.startsWith('_') && !/\/(mechanical|judges)$/.test(rel)) stray.push(p); continue }
       if (e.startsWith('_') || e === 'uncalibrated' || e === '__pycache__') continue
-      if (e === 'constraints' || e === 'rules') continue
+      if (e === 'mechanical' || e === 'judges') continue
       workflows.push(p.slice('checks/'.length)); walk(p)
     }
   }
   expect(existsSync(join(ROOT, 'checks')), 'checks/ exists').toBe(true)
   walk('checks')
-  const everyFile = workflows.flatMap(wf => ['constraints', 'rules'].flatMap(k => onDisk(ROOT, wf).filter(f => f.startsWith(`checks/${wf}/${k}/`))))
+  const everyFile = workflows.flatMap(wf => ['mechanical', 'judges'].flatMap(k => onDisk(ROOT, wf).filter(f => f.startsWith(`checks/${wf}/${k}/`))))
   expect(workflows.length).toBeGreaterThanOrEqual(8)
   expect(stray, 'check files outside a constraints/ or rules/ directory').toEqual([])
   const reached = new Set<string>()

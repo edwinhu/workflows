@@ -11,7 +11,7 @@ setDefaultTimeout(1_200_000)
 // tree so the extractors see exactly the lines a change added. Fixture files carry a .fixture suffix
 // so no probe mistakes a fixture SKILL.md for a skill of this plugin.
 const BASE = join(import.meta.dir, "../../..");
-const RULES_DIR = join(BASE, "checks/authoring/rules");
+const RULES_DIR = join(BASE, "checks/authoring/judges");
 const FIX = join(BASE, "tests/fixtures/jev/authoring");
 const RULES = ["A-DESC", "A-FLAG", "A-GATE", "A-PAD", "A-SOFT", "A-STATE"] as const;
 const SUBJECT = "one skill, plugin or workflow authoring change (SKILL.md, agent .md, manifests, .planning/ files)";

@@ -31,8 +31,8 @@ pass. It is reported from an exit code observed on this run.
 | CITE | Every draft citation resolves to a bibliography key and to an outline-pinned source | COMPUTED | `writing_gate_probe.py` | CRITICAL |
 | CLAIM | Every drafted section carries the claims the Claim → Section Map assigns it | COMPUTED | `writing_gate_probe.py` | CRITICAL |
 | PROSE-HARD | The hard-severity structural prose constraints | COMPUTED | `writing_prose_gate.py` (wraps `prose-audit.py`) | MAJOR |
-| STYLE | Ship-table diction, ALL-CAPS emphasis, register-crossing markers; legal: full citation in body text | COMPUTED | `checks/writing/constraints/writing-style.py` | MAJOR |
-| CONSTRAINTS | Every constraint under `checks/writing/constraints/` and the register's (anchored numbers, topic sentences, outline sync, `shortjournal`, the style and AI-tell tables), on the plan's section drafts (never `references/` or other unplanned files): each reads the file types it checks | COMPUTED | `workflow-check writing[/<domain>] --constraints-only` (the writing-gate leg of `check.sh`) | MAJOR |
+| STYLE | Ship-table diction, ALL-CAPS emphasis, register-crossing markers; legal: full citation in body text | COMPUTED | `checks/writing/mechanical/writing-style.py` | MAJOR |
+| CONSTRAINTS | Every constraint under `checks/writing/mechanical/` and the register's (anchored numbers, topic sentences, outline sync, `shortjournal`, the style and AI-tell tables), on the plan's section drafts (never `references/` or other unplanned files): each reads the file types it checks | COMPUTED | `workflow-check writing[/<domain>] --constraints-only` (the writing-gate leg of `check.sh`) | MAJOR |
 | JEV-RULES | Signposting, stacked hedges, vague attribution (`W-SIGNPOST`, `W-HEDGE`, `W-ATTRIB`); legal adds `L-ID`, `L-FNARG`, `L-DIGEST`; econ adds `E-WEFIND`, `E-CITEFORM`, `E-CAUSAL`, `E-MAGNITUDE` | JUDGED, scored | `rule-check.ts --workflow writing[/<domain>]` (`ruleChecks`) | MAJOR at p >= 0.85 |
 | COVER | Every outline point is expanded in the draft | MODEL-EVALUATED | review lens | MAJOR |
 | FIDELITY | No claim goes beyond the sources its outline pinned | MODEL-EVALUATED | review lens | CRITICAL |
@@ -184,7 +184,7 @@ result.
 uv run --no-project --quiet --with lxml --with pyyaml python3 ${CLAUDE_PLUGIN_ROOT}/bin/workflow-check writing[/<domain>] --project-dir <proj> --constraints-only
 ```
 
-`<domain>` is `general`, `legal` or `econ`: `check.sh` maps `--style` to it, and any other style runs plain `writing`. The rules are `checks/writing/constraints/writing-style.py` and `checks/writing/<domain>/constraints/register-crossing.py`, which `check.sh` runs as a leg of the one `writing` entry. Four rules, each a pattern with no judgement
+`<domain>` is `general`, `legal` or `econ`: `check.sh` maps `--style` to it, and any other style runs plain `writing`. The rules are `checks/writing/mechanical/writing-style.py` and `checks/writing/<domain>/mechanical/register-crossing.py`, which `check.sh` runs as a leg of the one `writing` entry. Four rules, each a pattern with no judgement
 left: `SHIP-DICTION` (the Ship table's phrases — the table names the replacement), `ALL-CAPS` (a
 common word capitalised for emphasis), `REGISTER-CROSSING` (Bluebook short forms, `This Article`
 or `Part II.B` outside a law review; a directional `Section 2 above` or `This paper` inside one) and,
@@ -195,22 +195,22 @@ refusal — no prose under `drafts/`.
 
 ### JEV-RULES: the judged register rules, scored
 
-`ruleChecks` runs `rule-check.ts --workflow writing[/<domain>]`, which scores `checks/writing/rules/` and, for a register, `checks/writing/legal/rules/` or
-`checks/writing/econ/rules/` on top of them. Each rule's
+`ruleChecks` runs `rule-check.ts --workflow writing[/<domain>]`, which scores `checks/writing/judges/` and, for a register, `checks/writing/legal/judges/` or
+`checks/writing/econ/judges/` on top of them. Each rule's
 extractor pulls bounded candidate sentences (with `file:line` and their neighbours) from the prose
 deliverable, and Jev returns P(VIOLATED) for the rule's proposition; p >= 0.85 blocks, lower verdicts
 reach the lens ranked. Only calibrated rules sit in that directory: a rule is wired when live Jev
 scores its violating fixture >= 0.85 and an accepted passage < 0.5. `W-FIGURES` (0.71 on its
 violating fixture) and `W-BULLETS` (0.87 on an accepted numbered list) failed that bar and wait in
-`checks/writing/rules/uncalibrated/`, which the rule glob does not read; those two remain the
+`checks/writing/judges/uncalibrated/`, which the rule glob does not read; those two remain the
 lens's under the tic table.
 
 `Domain: legal` and `Domain: econ` name the workflow `writing/legal` or `writing/econ`, whose register
-rules are scored on top of the writing set. Legal (`checks/writing/legal/rules`): `L-ID` (an Id. whose antecedent is not one source), `L-FNARG`
+rules are scored on top of the writing set. Legal (`checks/writing/legal/judges`): `L-ID` (an Id. whose antecedent is not one source), `L-FNARG`
 (a footnote carrying a step the body needs), `L-DIGEST` (precedent digested case by case with no
 synthesis), `L-SUPRA` (supra for an authority rule 4.2 bars: a case, a statute even through an
 institutional author, a bill, a Federal Register adopting or proposing release; its short form is
-rule 14.6(c)). Econ (`checks/writing/econ/rules`): `E-WEFIND` (a body finding with no table, figure or
+rule 14.6(c)). Econ (`checks/writing/econ/judges`): `E-WEFIND` (a body finding with no table, figure or
 exhibit in reach), `E-CITEFORM` (a paper cited in law review or numbered form, or a parenthetical
 cite used as a noun), `E-CAUSAL` (causal language on a correlational result), `E-MAGNITUDE` (an
 estimate by sign or significance alone, or with no precision). Their extractors read footnotes

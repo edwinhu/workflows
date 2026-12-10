@@ -7,7 +7,7 @@ import { useTmp } from "../../../tests/helpers/tmp.ts";
 
 const mkTmp = useTmp();
 
-// The ds rules under checks/ds/rules: extractor state on each rule's fixtures, and rule-check.ts
+// The ds rules under checks/ds/judges: extractor state on each rule's fixtures, and rule-check.ts
 // against a local stub Jev. No network.
 
 const WIRED = ["A1", "A4", "DEN", "DQ4", "DQ6", "E7", "M1", "R1", "UNI"];
@@ -15,7 +15,7 @@ const UNCALIBRATED = ["DQ1"];
 const RULES = [...WIRED, ...UNCALIBRATED];
 const BASE_DIR = join(import.meta.dir, "../../..");
 const PY = join(BASE_DIR, "checks/_jev/evidence.py");
-const DS_DIR = join(BASE_DIR, "checks/ds/rules");
+const DS_DIR = join(BASE_DIR, "checks/ds/judges");
 const UNCAL_DIR = join(DS_DIR, "uncalibrated");
 const FIX = join(BASE_DIR, "tests/fixtures/jev");
 // Inside a work run WORK_RUN_BASELINE is exported, and rule-check would diff the temp project

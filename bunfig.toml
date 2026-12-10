@@ -25,6 +25,5 @@ pathIgnorePatterns = [
   "**/hooks/mod-tests/**",
   "**/tests/agent-contract.test.mjs",
   "**/tests/overflow-check.test.mjs",
-  "**/tests/typst-convention-guard.test.mjs",
   "**/tests/writing-prose-check.test.mjs",
 ]

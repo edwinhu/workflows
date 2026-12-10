@@ -11,7 +11,7 @@ setDefaultTimeout(120_000)
 const ROOT = join(import.meta.dir, '..')
 const EVIDENCE = join(ROOT, 'checks/_jev/evidence.py')
 const FIX = join(ROOT, 'tests/fixtures/jev')
-const RULES_DIR = join(ROOT, 'checks/ds/rules')
+const RULES_DIR = join(ROOT, 'checks/ds/judges')
 const manifest = JSON.parse(readFileSync(join(FIX, 'calibration.json'), 'utf8'))
 const dsRules: Record<string, { kind: string; path: string }[]> = manifest.sets.ds.rules
 
@@ -55,7 +55,7 @@ test('every ds rule id has a violating and a compliant calibration case, and eac
 })
 
 test('the manifest points the ds set at the rules directory on disk', () => {
-  expect(manifest.sets.ds.rulesDir).toBe('checks/ds/rules')
+  expect(manifest.sets.ds.rulesDir).toBe('checks/ds/judges')
 })
 
 test('DQ1 (uncalibrated) reports the diagnostic absent on its violating twin and present on its satisfying twin', () => {

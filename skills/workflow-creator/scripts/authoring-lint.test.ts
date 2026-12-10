@@ -130,10 +130,10 @@ function plugin(opts: { check?: string; skill?: string; extra?: Record<string, s
   trash.push(d)
   const w = (p: string, body: string) => { mkdirSync(join(d, p, '..'), { recursive: true }); writeFileSync(join(d, p), body) }
   w('bin/workflow-check', '#!/usr/bin/env python3\n')
-  w('checks/ds/constraints/ds-join-audits.py', '')
-  w('checks/ds/constraints/_helper.py', '')
-  w('checks/ds/rules/M1.py', '')
-  w('checks/ds/rules/uncalibrated/DQ1.py', '')
+  w('checks/ds/mechanical/ds-join-audits.py', '')
+  w('checks/ds/mechanical/_helper.py', '')
+  w('checks/ds/judges/M1.py', '')
+  w('checks/ds/judges/uncalibrated/DQ1.py', '')
   w('checks/_jev/evidence.py', '')
   w('skills/ds/SKILL.md', opts.skill ?? 'The plan opens with frontmatter `workflow: ds`.\n')
   w('skills/ds/scripts/check.sh', opts.check ?? 'python3 "$HERE/../../../bin/workflow-check" ds --project-dir . --constraints-only\n')
@@ -145,21 +145,21 @@ test('L5: a workflow whose constraints no check.sh reaches is flagged; a comment
   expect(gateLaw(plugin({}))).toEqual([])
   const f = gateLaw(plugin({ check: 'echo hand-listed legs\n# bin/workflow-check ds --constraints-only\n' }))
   expect(f.map(x => x.rule.slice(0, 2))).toEqual(['L5'])
-  expect(f[0]!.file).toBe('checks/ds/constraints')
+  expect(f[0]!.file).toBe('checks/ds/mechanical')
 })
 
 test('L5: a nested workflow is reached through a check.sh that passes the register as an expansion', () => {
-  const nested = { 'checks/writing/constraints/w.py': '', 'checks/writing/legal/constraints/v.py': '', 'skills/writing/SKILL.md': 'workflow: writing\n' }
+  const nested = { 'checks/writing/mechanical/w.py': '', 'checks/writing/legal/mechanical/v.py': '', 'skills/writing/SKILL.md': 'workflow: writing\n' }
   const reached = plugin({ extra: { ...nested, 'skills/writing/scripts/check.sh': 'case "$S" in legal) WF="writing/$S" ;; *) WF="writing" ;; esac\npython3 bin/workflow-check "$WF" --constraints-only\n' } })
   expect(gateLaw(reached)).toEqual([])
   const unreached = plugin({ extra: { ...nested, 'skills/writing/scripts/check.sh': 'python3 bin/workflow-check writing --constraints-only\n' } })
-  expect(gateLaw(unreached).map(x => x.file)).toEqual(['checks/writing/legal/constraints'])
+  expect(gateLaw(unreached).map(x => x.file)).toEqual(['checks/writing/legal/mechanical'])
 })
 
 test('L6: a workflow with wired Jev rules that no SKILL.md names is flagged; uncalibrated/ and helpers count for nothing', () => {
-  expect(gateLaw(plugin({ skill: 'no workflow named here\n' })).map(x => `${x.rule.slice(0, 2)} ${x.file}`)).toEqual(['L6 checks/ds/rules'])
+  expect(gateLaw(plugin({ skill: 'no workflow named here\n' })).map(x => `${x.rule.slice(0, 2)} ${x.file}`)).toEqual(['L6 checks/ds/judges'])
   expect(gateLaw(plugin({ skill: "ruleChecks: { cmd: 'bun rule-check.ts --workflow ds' }\n" }))).toEqual([])
-  expect(gateLaw(plugin({ extra: { 'checks/elide/rules/uncalibrated/EL-X.py': '', 'checks/elide/rules/_elide.py': '' } }))).toEqual([])
+  expect(gateLaw(plugin({ extra: { 'checks/elide/judges/uncalibrated/EL-X.py': '', 'checks/elide/judges/_elide.py': '' } }))).toEqual([])
 })
 
 test('L5/L6 hold only of a tree that ships the runner', () => {

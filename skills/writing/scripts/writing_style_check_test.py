@@ -3,7 +3,7 @@
 
     uv run python3 writing_style_check_test.py
 
-The style rules a regex settles are constraints on the CLI contract: checks/writing/constraints/
+The style rules a regex settles are constraints on the CLI contract: checks/writing/mechanical/
 writing-style.py (Ship diction, ALL-CAPS emphasis, every register) and checks/writing/<register>/
 constraints/register-crossing.py (legal, econ, general). Each case writes a draft into a temporary project and
 runs the member as bin/workflow-check does, asserting the exit code and the findings it prints.
@@ -16,10 +16,10 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-STYLE = ROOT / "checks" / "writing" / "constraints" / "writing-style.py"
-LEGAL = ROOT / "checks" / "writing" / "legal" / "constraints" / "register-crossing.py"
-ECON = ROOT / "checks" / "writing" / "econ" / "constraints" / "register-crossing.py"
-GENERAL = ROOT / "checks" / "writing" / "general" / "constraints" / "register-crossing.py"
+STYLE = ROOT / "checks" / "writing" / "mechanical" / "writing-style.py"
+LEGAL = ROOT / "checks" / "writing" / "legal" / "mechanical" / "register-crossing.py"
+ECON = ROOT / "checks" / "writing" / "econ" / "mechanical" / "register-crossing.py"
+GENERAL = ROOT / "checks" / "writing" / "general" / "mechanical" / "register-crossing.py"
 
 CLEAN = """---
 title: fixture

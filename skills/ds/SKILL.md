@@ -19,7 +19,7 @@ the mechanical checks, the refs, the authority text. It ships no `workflow.js` a
 `work`'s mechanics.
 
 What makes a run `ds` rather than plain `work` is one thing: **every declared data output is verified
-by a computed runner, not by the agent that produced it.** `checks/ds/constraints/ds-dq.py` reads the approved
+by a computed runner, not by the agent that produced it.** `checks/ds/mechanical/ds-dq.py` reads the approved
 plan's `## Data Outputs` table and opens each artifact itself; `work`'s JS reads its exit code.
 
 ## Write surface
@@ -114,7 +114,7 @@ Eight domain requirements on the plan:
   line `Replay command: <cmd>` in the plan (or ship `manifest/inputs.csv` with a `replay.sh`/`replay.py`
   beside it) and `check.sh`'s `ds-replay` leg runs it and reads the exit code. With none, the leg reports
   `R1 FINDING: no replay command` and the lens judges R1 against what the plan recorded.
-- **A `## Data Outputs` table**, in exactly this grammar, because `checks/ds/constraints/ds-dq.py` parses it and an
+- **A `## Data Outputs` table**, in exactly this grammar, because `checks/ds/mechanical/ds-dq.py` parses it and an
   output absent from it is one nothing will check:
 
   ```markdown
@@ -140,7 +140,7 @@ Eight domain requirements on the plan:
     the column is optional only when exactly one date column exists; an ambiguous window is a `FAIL`,
     not a pass.
 
-- **A `## Exhibits` section when CLARIFY answered `paper`** — `Mode: paper`, a `Venue:` line and the `Exhibit | Role | Result` manifest in `${CLAUDE_PLUGIN_ROOT}/rules/ds-companion-figures.md` (*Paper exhibits*). Table 1 is the summary-statistics table (`summary`); the sample-selection table, when present, is `Appendix Table 1` (`selection`). `checks/ds/constraints/ds-paper-exhibits.py` reads it at plan-lint and at the gate; an exploratory run writes no section, or `Mode: exploratory`, and nothing is checked.
+- **A `## Exhibits` section when CLARIFY answered `paper`** — `Mode: paper`, a `Venue:` line and the `Exhibit | Role | Result` manifest in `${CLAUDE_PLUGIN_ROOT}/rules/ds-companion-figures.md` (*Paper exhibits*). Table 1 is the summary-statistics table (`summary`); the sample-selection table, when present, is `Appendix Table 1` (`selection`). `checks/ds/mechanical/ds-paper-exhibits.py` reads it at plan-lint and at the gate; an exploratory run writes no section, or `Mode: exploratory`, and nothing is checked.
 - **Parallel exhibit tasks.** When a plan produces several tables or figures, structure the waves as a
   master-data task first; then one task per table or figure group, each writing only its own files (its
   script and outputs, so `writablePaths` do not overlap) and listing the data task's output in `inputs`;
@@ -228,7 +228,7 @@ const args = {
     { name: "ds",
       cmd: `bash ${CLAUDE_PLUGIN_ROOT}/skills/ds/scripts/check.sh --plan ${planPath} --project-dir ${projectDir}${testCmd ? ` --test-cmd ${shq(testCmd)}` : ' --no-test-cmd'}${lintCmd ? ` --lint-cmd ${shq(lintCmd)}` : ' --no-lint-cmd'}` },
   ],
-  // check.sh runs every checks/ds/constraints/ script through `workflow-check ds --constraints-only`. work-checks.sh runs ruleChecks as a command (no agent); the ds-replay leg runs the project's replay command for R1 (exit code decides; none = a finding for the lens); Jev scores the rules under checks/ds/rules/ (A1, A4, DEN, DQ4, DQ6, E7, M1, R1, UNI; DQ1 waits in checks/ds/rules/uncalibrated/ and ds-dq.py decides it); a rule with p >= 0.85 lands in rulesThatFailed and blocks, lower ones reach the lens as a ranked checklist.
+  // check.sh runs every checks/ds/mechanical/ script through `workflow-check ds --constraints-only`. work-checks.sh runs ruleChecks as a command (no agent); the ds-replay leg runs the project's replay command for R1 (exit code decides; none = a finding for the lens); Jev scores the rules under checks/ds/judges/ (A1, A4, DEN, DQ4, DQ6, E7, M1, R1, UNI; DQ1 waits in checks/ds/judges/uncalibrated/ and ds-dq.py decides it); a rule with p >= 0.85 lands in rulesThatFailed and blocks, lower ones reach the lens as a ranked checklist.
   ruleChecks: { name: "jev-rules", cmd: `bun ${CLAUDE_PLUGIN_ROOT}/skills/work/scripts/rule-check.ts --workflow ds --project-dir ${projectDir} --plan ${planPath}` },
 
   // One lens after verification and mechanical checks; its checklist covers all five dimensions, plus an advisory item (6) on paper exhibits that reports only `minor`.
@@ -236,12 +236,11 @@ const args = {
   // It does NOT pin Explore. Explore is a built-in agent with a PREDEFINED prompt that no preloaded
   // skill reaches, and it skips the CLAUDE.md hierarchy — so a constraint-indexed judgement
   // dispatched there is graded from memory of constraint ids it was never given. ds-reviewer's body
-  // is a file this repo controls, and it is read-only by tools allowlist AND by
-  // tests/agent-contract.test.mjs — the same structural property Explore is pinned for, in an agent
-  // whose prompt can be told what it is grading. The four aggregates are index tables in skills/ds/rules/ that point at the
+  // is a file this repo controls, and it is read-only by tools allowlist — the same structural
+  // property Explore is pinned for, in an agent whose prompt can be told what it is grading. The four aggregates are index tables in skills/ds/rules/ that point at the
   // canonical bodies under ${CLAUDE_PLUGIN_ROOT}/rules/ and are not copies of them. They reach the lens as refs,
   // with the rule bodies its checklist grades; ds-reviewer has no Skill tool, so refs are its only guaranteed route.
-  // Both texts live in ${CLAUDE_PLUGIN_ROOT}/skills/ds/presets.json, expanded at dispatch; an `extra` string on either carries plan-specific additions. The lens `refs` repeat the preset's so wc-probe P7 can resolve them; tests/agent-contract.test.mjs holds the two equal.
+  // Both texts live in ${CLAUDE_PLUGIN_ROOT}/skills/ds/presets.json, expanded at dispatch; an `extra` string on either carries plan-specific additions. The lens `refs` repeat the preset's so wc-probe P7 can resolve them.
   lens: { preset: "ds",
           refs: ["${CLAUDE_PLUGIN_ROOT}/skills/ds/references/ds-checks.md",
                  "${CLAUDE_PLUGIN_ROOT}/skills/ds/references/verification-patterns.md",

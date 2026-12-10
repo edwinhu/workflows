@@ -7,7 +7,7 @@ import importlib.util
 import json
 from pathlib import Path
 
-_C = Path(__file__).resolve().parents[1] / "checks" / "ds" / "constraints"
+_C = Path(__file__).resolve().parents[1] / "checks" / "ds" / "mechanical"
 
 
 def _load(name, filename):

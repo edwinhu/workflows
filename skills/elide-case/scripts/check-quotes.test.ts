@@ -1,4 +1,4 @@
-// Specification for checks/elide/constraints/check-quotes.py — the quotation-fidelity gate.
+// Specification for checks/elide/mechanical/check-quotes.py — the quotation-fidelity gate.
 //
 // Two holes this pins shut, both found by running the checker for real:
 //   (a) it returned 0 having checked ZERO sentences — a vacuous pass;
@@ -13,7 +13,7 @@ import path from "node:path";
 
 setDefaultTimeout(240_000)
 
-const SCRIPT = path.join(import.meta.dir, "..", "..", "..", "checks", "elide", "constraints", "check-quotes.py");
+const SCRIPT = path.join(import.meta.dir, "..", "..", "..", "checks", "elide", "mechanical", "check-quotes.py");
 let ROOT = "";
 
 beforeAll(() => {

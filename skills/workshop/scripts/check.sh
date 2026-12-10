@@ -3,7 +3,7 @@
 #
 # Two legs, none short-circuiting, so every leg reports on every run:
 #   workshop-gate  `bin/workflow-check workshop --constraints-only` over --project-dir: every constraint
-#                  under checks/workshop/constraints/ in every plugin root on WORKFLOW_CHECKS_PATH --
+#                  under checks/workshop/mechanical/ in every plugin root on WORKFLOW_CHECKS_PATH --
 #                  this plugin's workshop-deck.py (the computed deck rows) and the typst plugin's
 #                  modules -- so a constraint dropped into that directory is run with no edit here.
 #                  Its Jev rules are skipped: the plan's ruleChecks (`rule-check.ts --workflow

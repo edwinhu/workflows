@@ -3,9 +3,9 @@
 
 ONE entry point over ALL five pattern systems, emitting ONE span list with stable ids:
 
-  A  scored AI-tics   checks/writing/constraints/scored-tics-patterns.py           (system `scored-tic`)
-  B  wikipedia-*      checks/writing/constraints/wikipedia-*.py                    (system `wikipedia-*`)
-  D  domain style     checks/writing[/legal|/econ]/constraints/ style guides       (system `writing-*`)
+  A  scored AI-tics   checks/writing/mechanical/scored-tics-patterns.py           (system `scored-tic`)
+  B  wikipedia-*      checks/writing/mechanical/wikipedia-*.py                    (system `wikipedia-*`)
+  D  domain style     checks/writing[/legal|/econ]/mechanical/ style guides       (system `writing-*`)
   A, B and D are DISCOVERED from those directories, never named here (see `pattern tables` below).
   E  tiered diction   skills/de-ai-revise/references/diction.yaml                  (system `diction`)
   +  stylometrics     skills/ai-anti-patterns/scripts/style_metrics.py --lint      (system `style`)
@@ -94,7 +94,7 @@ def _worst(a: str, b: str) -> str:
 
 # ── pattern tables ───────────────────────────────────────────────────────────
 # DISCOVERED, never named: every module-level list of (regex, label) pairs in a .py under
-# checks/writing/constraints/ and, for --style S, checks/writing/S/constraints/, in each plugin root on
+# checks/writing/mechanical/ and, for --style S, checks/writing/S/mechanical/, in each plugin root on
 # WORKFLOW_CHECKS_PATH (os.pathsep-separated; default: this plugin). A table dropped there is audited
 # with no edit here. Modules are READ with ast, never executed: the directory also holds constraint CLIs.
 #   system    a label `ai-tic·sevN·…` is the scored-tic system, its severity in the label (sev>=4 is hard:
@@ -125,15 +125,16 @@ def table_modules(style: str | None = None) -> list[tuple[str, Path]]:
     A module at one checks/-relative path in two roots is read once, from the first."""
     s = (style or "general").lower()
     levels = ["writing"] + ([f"writing/{s}"] if s != "general" and _STYLE_NAME.match(s)
-                            and s not in ("constraints", "rules") else [])
+                            and s not in ("mechanical", "judges", "constraints", "rules") else [])
     out, seen = [], set()
     for level in levels:
         for root in _check_roots():
-            for f in sorted((root / "checks" / level / "constraints").glob("*.py")):
-                if f.name.startswith(("_", ".")) or f"{level}/{f.name}" in seen:
-                    continue
-                seen.add(f"{level}/{f.name}")
-                out.append((level.rsplit("/", 1)[-1], f))
+            for kind in ("mechanical", "constraints"):
+                for f in sorted((root / "checks" / level / kind).glob("*.py")):
+                    if f.name.startswith(("_", ".")) or f"{level}/{f.name}" in seen:
+                        continue
+                    seen.add(f"{level}/{f.name}")
+                    out.append((level.rsplit("/", 1)[-1], f))
     return out
 
 

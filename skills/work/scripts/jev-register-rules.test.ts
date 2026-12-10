@@ -7,15 +7,15 @@ import * as os from "os";
 
 setDefaultTimeout(240_000)
 
-// The register rules under checks/writing/legal/rules and checks/writing/econ/rules, scored on top of
-// checks/writing/rules when a writing run's Domain is legal or econ: extractor state on each
+// The register rules under checks/writing/legal/judges and checks/writing/econ/judges, scored on top of
+// checks/writing/judges when a writing run's Domain is legal or econ: extractor state on each
 // rule's fixtures, and rule-check.ts --workflow writing/<register> against a local stub. No network.
 
 const BASE = join(import.meta.dir, "../../..");
 const EVIDENCE = join(BASE, "checks/_jev/evidence.py");
-const WRITING = join(BASE, "checks/writing/rules");
-const LEGAL = join(BASE, "checks/writing/legal/rules");
-const ECON = join(BASE, "checks/writing/econ/rules");
+const WRITING = join(BASE, "checks/writing/judges");
+const LEGAL = join(BASE, "checks/writing/legal/judges");
+const ECON = join(BASE, "checks/writing/econ/judges");
 /** The workflow a register directory belongs to: writing/legal or writing/econ, which inherit writing's rules. */
 const WF_OF = (dir: string) => (dir === LEGAL ? "writing/legal" : dir === ECON ? "writing/econ" : "writing");
 /** writing's own wired rules, scored under every register. */
@@ -64,7 +64,7 @@ for (const [dir, rules] of Object.entries(WIRED)) {
 }
 
 test("the writing and default directories carry no register rule", () => {
-  for (const d of [WRITING, join(BASE, "checks/ds/rules")]) {
+  for (const d of [WRITING, join(BASE, "checks/ds/judges")]) {
     const out = evidence("L-ID", "vio", d);
     expect(Object.keys(out).some(k => /^[LE]-/.test(k))).toBe(false);
   }

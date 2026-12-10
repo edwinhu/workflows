@@ -3,7 +3,7 @@ name: ds-misleading-charts
 applies-to: [ds]
 ---
 
-**What a script already decides:** `checks/ds/constraints/ds-visualization-integrity.py` decides the detectable anti-patterns. Whether a chart misleads is a reading, and is this rule.
+**What a script already decides:** `checks/ds/mechanical/ds-visualization-integrity.py` decides the detectable anti-patterns. Whether a chart misleads is a reading, and is this rule.
 
 ## Rule
 
@@ -17,7 +17,7 @@ Charts must not mislead. Common visualization errors that look professional but 
 | Cherry-picked time window | Period selection bias | Show full available period |
 | Abbreviated or offset tick labels | `1e6` offsets and `10K` on small axes make the reader convert | Full labels with thousands separators under 10,000 on a y axis and under a million on an x axis where they fit side by side; compact (10K, 1.2M) only on an axis that reaches that scale; one style per axis (dataviz `marks-and-anatomy.md`) |
 
-**Dual axes and pies:** covered by dataviz's anti-patterns. `.twinx()` stays refused by `checks/ds/constraints/ds-visualization-integrity.py`.
+**Dual axes and pies:** covered by dataviz's anti-patterns. `.twinx()` stays refused by `checks/ds/mechanical/ds-visualization-integrity.py`.
 
 ## Rationale
 

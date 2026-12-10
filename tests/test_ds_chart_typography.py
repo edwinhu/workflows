@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LINT = os.path.join(ROOT, "checks", "ds", "constraints", "ds-chart-typography.py")
+LINT = os.path.join(ROOT, "checks", "ds", "mechanical", "ds-chart-typography.py")
 FIX = os.path.join(ROOT, "tests", "fixtures", "ds-chart-typography")
 
 _SPEC = importlib.util.spec_from_file_location("ds_chart_typography", LINT)

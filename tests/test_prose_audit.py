@@ -294,7 +294,7 @@ def test_pandoc_span_docx_clean_and_placeholders_flagged(tmp_path):
 
 def test_constraint_module_agrees_on_spans_and_placeholders(tmp_path):
     spec = importlib.util.spec_from_file_location(
-        "wta", REPO_ROOT / "checks/writing/constraints/wikipedia-template-artifacts.py")
+        "wta", REPO_ROOT / "checks/writing/mechanical/wikipedia-template-artifacts.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     clean, dirty = tmp_path / "clean.md", tmp_path / "dirty.md"
@@ -804,7 +804,7 @@ def test_the_new_tics_are_soft_not_hard():
     idiom in a register the control corpus under-covers, and `sharpest-version` sits inside a
     family the corpus proved human."""
     import re as _re
-    _, tables = PA._module_tables(REPO_ROOT / "checks" / "writing" / "constraints" / "scored-tics-patterns.py")
+    _, tables = PA._module_tables(REPO_ROOT / "checks" / "writing" / "mechanical" / "scored-tics-patterns.py")
     patterns = dict(tables)["_TIC_PATTERNS"]
     assert patterns, "the scored-tic table read empty"
     for _, label in patterns:

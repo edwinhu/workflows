@@ -60,7 +60,7 @@ leg tests "$TESTCMD"
 leg lint  "$LINTCMD"
 leg build "$BUILDCMD"
 
-# The domain gate: every constraint under checks/dev/constraints/ (diff-scan among them) on the change, so a
+# The domain gate: every constraint under checks/dev/mechanical/ (diff-scan among them) on the change, so a
 # new one is reached with no edit here. Its Jev rules are skipped: dev's ruleChecks scores them
 # (`rule-check.ts --workflow dev`). Always runs, never counts as declared: it reads the diff, not a project command.
 legcount_run dev-gate python3 "$HERE/../../../bin/workflow-check" dev --project-dir "$PROJ" --constraints-only

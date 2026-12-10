@@ -121,8 +121,12 @@ export function layoutWorkflows(target: string): { wf: string; constraints: numb
   const walkWf = (rel: string) => {
     for (const n of readdirSync(join(target, 'checks', rel)).sort()) {
       const p = rel ? `${rel}/${n}` : n
-      if (/^[_.]/.test(n) || n === 'constraints' || n === 'rules' || n === '__pycache__' || !statSync(join(target, 'checks', p)).isDirectory()) continue
-      out.push({ wf: p, constraints: runnable(join(target, 'checks', p, 'constraints')), rules: runnable(join(target, 'checks', p, 'rules')) })
+      if (/^[_.]/.test(n) || n === 'mechanical' || n === 'judges' || n === 'constraints' || n === 'rules' || n === '__pycache__' || !statSync(join(target, 'checks', p)).isDirectory()) continue
+      out.push({
+        wf: p,
+        constraints: runnable(join(target, 'checks', p, 'mechanical')) + runnable(join(target, 'checks', p, 'constraints')),
+        rules: runnable(join(target, 'checks', p, 'judges')) + runnable(join(target, 'checks', p, 'rules')),
+      })
       walkWf(p)
     }
   }
@@ -149,9 +153,9 @@ export function gateLaw(target: string): Finding[] {
   const out: Finding[] = []
   for (const { wf, constraints, rules } of layoutWorkflows(target)) {
     if (constraints && !checks.some(c => scriptReaches(c.text, wf, c.dir)))
-      out.push({ rule: 'L5 a workflow with constraints that no check.sh reaches; its constraints never run in /work', file: `checks/${wf}/constraints`, line: 1, text: `expected: a skills/*/scripts/check.sh calling workflow-check ${wf}` })
+      out.push({ rule: 'L5 a workflow with constraints that no check.sh reaches; its constraints never run in /work', file: `checks/${wf}/mechanical`, line: 1, text: `expected: a skills/*/scripts/check.sh calling workflow-check ${wf}` })
     if (rules && !docs.some(t => namesWorkflow(t, wf)))
-      out.push({ rule: 'L6 a workflow with wired Jev rules that no skill names; its rules run nowhere', file: `checks/${wf}/rules`, line: 1, text: `expected: a skills/*/SKILL.md naming workflow: ${wf} (or --workflow ${wf})` })
+      out.push({ rule: 'L6 a workflow with wired Jev rules that no skill names; its rules run nowhere', file: `checks/${wf}/judges`, line: 1, text: `expected: a skills/*/SKILL.md naming workflow: ${wf} (or --workflow ${wf})` })
   }
   return out
 }

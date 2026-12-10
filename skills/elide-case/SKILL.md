@@ -226,7 +226,7 @@ const args = {
   // check-addendum.py --target, the strays leg (canonical widows.py/orphans.py/runts.py
   // plus check-stranded-headings.py), check-marks.py (one elision mark per addendum; every
   // retained footnote renumbered 1..k and paired), and `bin/workflow-check elide
-  // --constraints-only`, which runs every constraint under checks/elide/constraints/ (where the six
+  // --constraints-only`, which runs every constraint under checks/elide/mechanical/ (where the six
   // checkers live) over the addendum and the plan — none short-circuiting. A second entry here would spread the
   // verdict over two commands and lose one silently; P10 refuses it.
   // The plan leg FAILS CLOSED: pass `--plan <md>` on a real run or `--no-plan` on a fixture run,
@@ -250,7 +250,7 @@ const args = {
     },
   ],
 
-  // Jev scores the calibrated excerpt rules under checks/elide/rules/: an elision mark cutting
+  // Jev scores the calibrated excerpt rules under checks/elide/judges/: an elision mark cutting
   // inside a holding or rule sentence, a heading or ordinal sequence that skips with nothing
   // marking it, editors' voice set as the court's, stress inside a quotation with no emphasis
   // notation, and a reading's note that is only mechanical boilerplate. p >= 0.85 lands in
@@ -288,7 +288,7 @@ const args = {
       // Task-specific: check-quotes.py for THIS caption alone. Not the run's entry point — a task
       // graded by the shared command can be reported done because a DIFFERENT task's work made it
       // pass, which leaves `work`'s per-task Verify channel nothing task-specific to judge.
-      acceptance: "python3 ${CLAUDE_PLUGIN_ROOT}/checks/elide/constraints/check-quotes.py /home/eh/areas/secreg/addenda/NN-addendum-<slug>.typ /home/eh/areas/secreg/docs/<source> --caption '<this reading's caption>' --skip-editorial exits 0, having checked a non-zero number of sentences for that caption. <source> is the file the plan's source column names for this reading: the .westlaw.docx, or the .txt on the Route-2 fallback.",
+      acceptance: "python3 ${CLAUDE_PLUGIN_ROOT}/checks/elide/mechanical/check-quotes.py /home/eh/areas/secreg/addenda/NN-addendum-<slug>.typ /home/eh/areas/secreg/docs/<source> --caption '<this reading's caption>' --skip-editorial exits 0, having checked a non-zero number of sentences for that caption. <source> is the file the plan's source column names for this reading: the .westlaw.docx, or the .txt on the Route-2 fallback.",
       redDisposition: "The behaviour this task must satisfy is already executed by the run's one mechanical entry point, whose check-quotes.py leg is red before the excerpt exists and green after; a redCommand here would be that same command run a second time by a second agent.",
       refs: [
         "${CLAUDE_PLUGIN_ROOT}/skills/elide-case/references/authenticity.md",
@@ -304,7 +304,7 @@ const args = {
       // Task-specific: check-addendum.py's own arity, table-truth and length legs against the
       // compiled PDF. The run's entry point stays the WHOLE mechanical verdict without also being
       // this task's only grader.
-      acceptance: "python3 ${CLAUDE_PLUGIN_ROOT}/checks/elide/constraints/check-addendum.py /home/eh/areas/secreg/addenda/NN-addendum.typ /home/eh/areas/secreg/output/addenda/NN-addendum.pdf --target <the page target the plan's `## Readings In Scope` rows carry; when the rows differ, run the run's entry point instead, which reads each row's own target> exits 0 — summary-table rows equal readings found (arity), every stated page range matches the compiled PDF (table truth), and each reading is inside its target (length).",
+      acceptance: "python3 ${CLAUDE_PLUGIN_ROOT}/checks/elide/mechanical/check-addendum.py /home/eh/areas/secreg/addenda/NN-addendum.typ /home/eh/areas/secreg/output/addenda/NN-addendum.pdf --target <the page target the plan's `## Readings In Scope` rows carry; when the rows differ, run the run's entry point instead, which reads each row's own target> exits 0 — summary-table rows equal readings found (arity), every stated page range matches the compiled PDF (table truth), and each reading is inside its target (length).",
       dependsOn: ["cut-<slug>" /* , one id per reading row; `retrieve` is reached transitively */],
       redDisposition: "Work whose whole acceptance is the run's mechanical entry point; `work` re-runs that command in a shell to adjudicate it, so a redCommand would duplicate the gate rather than gate the task.",
       refs: [

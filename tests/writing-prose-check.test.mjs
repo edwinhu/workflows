@@ -89,7 +89,7 @@ const write = (dir, name, body) => { const p = join(dir, name); writeFileSync(p,
     spans.some((s) => s.includes('emphasis') && s.includes('bold-bare-number')), JSON.stringify(spans))
 }
 {
-  // checks/writing/constraints/writing-no-bold-lead delegates to prose-audit, so the structural pass
+  // checks/writing/mechanical/writing-no-bold-lead delegates to prose-audit, so the structural pass
   // would report the SAME span the audit already reported. The split (the layout minus what the
   // audit owns) is what keeps it to one line.
   const d = tmp()

@@ -2,7 +2,7 @@
 
 Run: python3 -m pytest tests/test_ds_constraints_fail_pass.py -v
 
-Each constraint runs through its real CLI (checks/ds/constraints/_contract.py). The bad input must
+Each constraint runs through its real CLI (checks/ds/mechanical/_contract.py). The bad input must
 exit 1 with a finding that names the constraint; the good input must exit 0 having examined at
 least one file or plan, so a constraint that quietly stops looking cannot pass as clean. A
 constraint neutered to report nothing fails the bad half; one that scopes itself empty fails the
@@ -17,7 +17,7 @@ import sys
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CONSTRAINTS = os.path.join(ROOT, "checks", "ds", "constraints")
+CONSTRAINTS = os.path.join(ROOT, "checks", "ds", "mechanical")
 GATE = os.path.join(ROOT, "tests", "fixtures", "ds-gate")
 
 

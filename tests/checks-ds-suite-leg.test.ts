@@ -1,5 +1,5 @@
 // ds's one mechanicalChecks entry (skills/ds/scripts/check.sh) must run the ds-dq contract suite:
-// a break in checks/ds/constraints/ds-dq.py's parse has to turn the gate red, not pass over it.
+// a break in checks/ds/mechanical/ds-dq.py's parse has to turn the gate red, not pass over it.
 import { expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -82,7 +82,7 @@ test('a test command containing quotes and $ reaches check.sh intact through the
 })
 
 test('polars is pinned identically in check.sh and ds-dq.py, and the version is printed', () => {
-  const dq = readFileSync(join(ROOT, 'checks', 'ds', 'constraints', 'ds-dq.py'), 'utf8')
+  const dq = readFileSync(join(ROOT, 'checks', 'ds', 'mechanical', 'ds-dq.py'), 'utf8')
   const pin = /^POLARS_PIN = "(\d+\.\d+\.\d+)"/m.exec(dq)?.[1]
   expect(pin, 'ds-dq.py defines no POLARS_PIN').toBeDefined()
   expect(dq).toContain('"--with", f"polars=={POLARS_PIN}"')

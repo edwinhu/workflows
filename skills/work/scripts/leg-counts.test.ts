@@ -204,7 +204,7 @@ describe('every Jev rule declares EXAMINED, and no calibration case reads as exa
     e.isDirectory() ? (e.name === '__pycache__' || e.name.startsWith('_') ? [] : ruleFiles(join(dir, e.name), inRules || e.name === 'rules'))
       : inRules && /^[^_].*\.py$/.test(e.name) ? [join(dir, e.name)] : [])
 
-  test('every rule file under checks/<workflow>/rules, wired or uncalibrated, names its count', () => {
+  test('every rule file under checks/<workflow>/judges, wired or uncalibrated, names its count', () => {
     const files = ruleFiles(JEV)
     expect(files.length).toBeGreaterThanOrEqual(46)
     const missing = files.filter(f => !/^EXAMINED = '\w+'$/m.test(readFileSync(f, 'utf8')))

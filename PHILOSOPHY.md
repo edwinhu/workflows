@@ -386,7 +386,7 @@ Before graduation:
   rules/no-inline-checks.md             ← convention (judgment-based)
 
 After graduation:
-  checks/<workflow>/constraints/no-inline-checks.py   ← check script (the directory is membership);
+  checks/<workflow>/mechanical/no-inline-checks.py   ← check script (the directory is membership);
                                           the rule is gone, its rationale now in the module docstring
 ```
 

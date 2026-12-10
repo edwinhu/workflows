@@ -30,7 +30,7 @@ const listed = (out: string) => [...new Set([...out.matchAll(/(?<![\w-])checks\/
 function onDisk(root: string, wf: string): string[] {
   const parts = wf.split('/')
   const out: string[] = []
-  for (let i = 1; i <= parts.length; i++) for (const kind of ['constraints', 'rules']) {
+  for (let i = 1; i <= parts.length; i++) for (const kind of ['mechanical', 'judges']) {
     const rel = `checks/${parts.slice(0, i).join('/')}/${kind}`
     if (!existsSync(join(root, rel))) continue
     for (const f of readdirSync(join(root, rel))) if (/^[^_.].*\.py$/.test(f) && statSync(join(root, rel, f)).isFile()) out.push(`${rel}/${f}`)
@@ -72,13 +72,13 @@ const T4_SKILLS = ['workshop', 'elide-case', 'workflow-creator', 'skill-creator'
 
 test('workshop, elide and authoring rules and elide\'s checkers live under checks/<workflow>/ and the old locations hold none of them', () => {
   const moved: [string, string[]][] = [['workshop', TYPST_RULES], ['elide', ELIDE_RULES], ['authoring', AUTHORING_RULES]]
-  for (const [wf, names] of moved) for (const n of names) expect(existsSync(join(ROOT, 'checks', wf, 'rules', `${n}.py`)), `checks/${wf}/rules/${n}.py`).toBe(true)
+  for (const [wf, names] of moved) for (const n of names) expect(existsSync(join(ROOT, 'checks', wf, 'judges', `${n}.py`)), `checks/${wf}/judges/${n}.py`).toBe(true)
   for (const d of ['typst', 'elide', 'authoring']) expect(pyIn(`constraints/jev/${d}`), `constraints/jev/${d} must hold no .py`).toEqual([])
   for (const f of ELIDE_CHECKS) {
-    expect(existsSync(join(ROOT, 'checks', 'elide', 'constraints', f)), `checks/elide/constraints/${f}`).toBe(true)
+    expect(existsSync(join(ROOT, 'checks', 'elide', 'mechanical', f)), `checks/elide/mechanical/${f}`).toBe(true)
     expect(existsSync(join(ROOT, 'skills', 'elide-case', 'scripts', f)), `skills/elide-case/scripts/${f} must be gone`).toBe(false)
   }
-  expect(existsSync(join(ROOT, 'checks', 'workshop', 'constraints', 'workshop-deck.py')), 'the deck check is a workshop constraint').toBe(true)
+  expect(existsSync(join(ROOT, 'checks', 'workshop', 'mechanical', 'workshop-deck.py')), 'the deck check is a workshop constraint').toBe(true)
   expect(existsSync(join(ROOT, 'skills', 'workshop', 'scripts', 'workshop-deck.py')), 'skills/workshop/scripts/workshop-deck.py must be gone').toBe(false)
 })
 
@@ -95,7 +95,7 @@ test('workflow-check resolves workshop, elide and authoring and each --list is e
 test('the elide checkers honour the CLI contract: nothing relevant is an explicit empty scope, an addendum is counted', () => {
   const p = project({ 'LICENSE.txt': 'MIT\n', 'addenda/01-case.typ': '= A case\n\nSome text.\n' })
   for (const f of ELIDE_CHECKS) {
-    const script = join(ROOT, 'checks', 'elide', 'constraints', f)
+    const script = join(ROOT, 'checks', 'elide', 'mechanical', f)
     const empty = sh('python3', [script, '--project-dir', p, '--files', join(p, 'LICENSE.txt')])
     expect(empty.status, `${f}\n${empty.stdout}${empty.stderr}`).toBe(0)
     expect(first(empty.stdout), f).toMatch(EMPTY)
@@ -106,7 +106,7 @@ test('the elide checkers honour the CLI contract: nothing relevant is an explici
 }, 1_100_000)
 
 test('workshop check.sh honours --project-dir: the constraints it runs receive the project, whatever the cwd', () => {
-  const dropped = plug({ 'checks/workshop/constraints/zzws.py': 'import sys\nprint("zzws: 1 file(s) examined")\nprint("slides.typ:1: ZZWS fired " + " ".join(sys.argv[1:]))\nsys.exit(1)\n' })
+  const dropped = plug({ 'checks/workshop/mechanical/zzws.py': 'import sys\nprint("zzws: 1 file(s) examined")\nprint("slides.typ:1: ZZWS fired " + " ".join(sys.argv[1:]))\nsys.exit(1)\n' })
   const p = project({ 'slides.typ': '= A deck\n', 'plan.md': '# Plan\n' })
   const elsewhere = mkTmp('wfc-cwd-')
   // Only the workshop-gate leg is under test. The probe-tests leg is 121 typst-compiling pytest cases (~45 s on a quiet

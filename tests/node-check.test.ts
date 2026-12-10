@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 setDefaultTimeout(90_000) // each case spawns python3 + node (60 s cap)
-const SCRIPT = join(import.meta.dir, '..', 'checks', 'authoring', 'constraints', 'node-check.py')
+const SCRIPT = join(import.meta.dir, '..', 'checks', 'authoring', 'mechanical', 'node-check.py')
 const dir = mkdtempSync(join(tmpdir(), 'node-check-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 

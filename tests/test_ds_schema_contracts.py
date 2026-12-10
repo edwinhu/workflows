@@ -8,7 +8,7 @@ from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location(
     "ds_schema_contracts",
-    Path(__file__).resolve().parents[1] / "checks" / "ds" / "constraints" / "ds-schema-contracts.py")
+    Path(__file__).resolve().parents[1] / "checks" / "ds" / "mechanical" / "ds-schema-contracts.py")
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 check = _mod.check

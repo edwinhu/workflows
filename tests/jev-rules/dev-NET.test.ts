@@ -6,7 +6,7 @@ import { collectEvidence } from '../../skills/work/scripts/rule-check.ts';
 import { caseInput } from '../../skills/work/scripts/rule-calibrate.ts';
 
 const ROOT = join(import.meta.dir, '../..');
-const RULES_DIR = join(ROOT, 'checks/dev/rules');
+const RULES_DIR = join(ROOT, 'checks/dev/judges');
 const temps: string[] = [];
 afterAll(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
 

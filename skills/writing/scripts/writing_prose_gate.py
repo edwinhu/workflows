@@ -44,7 +44,7 @@ ENGINE = Path(os.environ.get("WRITING_PROSE_ENGINE")
 RUNNER = ["uv", "run", "--with", "lxml", "--with", "pyyaml", "python3"]
 
 INDEX = Path(__file__).resolve().parent / "writing_section_index.py"
-CONSTRAINTS = Path(__file__).resolve().parents[3] / "checks" / "writing" / "constraints"
+CONSTRAINTS = Path(__file__).resolve().parents[3] / "checks" / "writing" / "mechanical"
 sys.path.insert(0, str(CONSTRAINTS))
 from _writing import declared_placeholders, writing_stage  # noqa: E402  the constraints' one stage/declaration parser
 

@@ -3,7 +3,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["pypdf", "pytest"]
 # ///
-"""Contract suite for ${CLAUDE_PLUGIN_ROOT}/checks/workshop/constraints/workshop-numbers.py (FID's numeric half).
+"""Contract suite for ${CLAUDE_PLUGIN_ROOT}/checks/workshop/mechanical/workshop-numbers.py (FID's numeric half).
 
 Each test stages fixtures/clean/ into tmp_path, applies one mutation beside its assertion, and asserts on the
 emitted count line, the `path:line:` finding and the exit code.
@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
-RUNNER = SKILL_ROOT.parent.parent / "checks" / "workshop" / "constraints" / "workshop-numbers.py"
+RUNNER = SKILL_ROOT.parent.parent / "checks" / "workshop" / "mechanical" / "workshop-numbers.py"
 CLEAN = SKILL_ROOT / "fixtures" / "clean"
 
 PAPER_EXTRA = """

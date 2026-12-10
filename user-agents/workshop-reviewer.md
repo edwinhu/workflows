@@ -30,13 +30,13 @@ to the generating agent.
 **The deck rules are preloaded into your context as the `typst:deck-rules` skill** — the rule
 statements for slides, notes and workshop decks, binding however you were launched. Their canonical
 files are `~/.claude/skills/typst/rules/*.md`, and what is checked mechanically lives in
-`checks/workshop/constraints/` (this plugin's and the typst plugin's, the set `bin/workflow-check
+`checks/workshop/mechanical/` (this plugin's and the typst plugin's, the set `bin/workflow-check
 workshop` runs) — do NOT re-derive it. Dispatched, `refs` add task-specific
 files on top: read every one in full before grading. `Read` a rule's canonical file when a specific
 finding turns on its rationale or examples.
 
 **Grade only what the checkers cannot.** `workflow-check workshop` already ran every module under
-`checks/workshop/constraints/`, and the probe owns overflow and widows natively. In a `/workshop` run the digest
+`checks/workshop/mechanical/`, and the probe owns overflow and widows natively. In a `/workshop` run the digest
 also carries verdicts you must not re-grade, except to rule on one ranked below the block line:
 the computed `NOTE` (every slide has a notes section with spoken words), `NAR` (notes narrating
 the slide through a screen phrase) and `VSL` (a slide builds a visual exactly when its Spec

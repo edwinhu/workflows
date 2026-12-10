@@ -35,7 +35,7 @@ let live = 0
 let syncWhileLive = 0
 
 /** Each rules directory's owning workflows, from ONE walk of the layout: the layout's answer, not a table
- *  (writing/legal for checks/writing/legal/rules). A level with no rules of its own (writing/general)
+ *  (writing/legal for checks/writing/legal/judges). A level with no rules of its own (writing/general)
  *  inherits its parent's as its last ruleDir, so it does not count as an owner. */
 let owners: Map<string, string[]> | undefined
 function workflowOfDir(dir: string): string {
@@ -44,9 +44,9 @@ function workflowOfDir(dir: string): string {
     const walk = (rel: string) => {
       for (const n of readdirSync(join(ROOT, 'checks', rel))) {
         const p = rel ? `${rel}/${n}` : n
-        if (/^[_.]/.test(n) || n === 'constraints' || n === 'rules' || !statSync(join(ROOT, 'checks', p)).isDirectory()) continue
+        if (/^[_.]/.test(n) || n === 'mechanical' || n === 'judges' || n === 'constraints' || n === 'rules' || !statSync(join(ROOT, 'checks', p)).isDirectory()) continue
         const r = spawnSync('python3', [join(ROOT, 'bin', 'workflow-check'), p, '--list'], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, WORKFLOW_CHECKS_PATH: ROOT } })
-        const own = resolve(ROOT, 'checks', p, 'rules')
+        const own = resolve(ROOT, 'checks', p, 'judges')
         if (r.status === 0 && JSON.parse(r.stdout).ruleDirs.at(-1) === own) found.set(own, [...(found.get(own) ?? []), p])
         walk(p)
       }

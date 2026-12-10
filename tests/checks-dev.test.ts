@@ -29,7 +29,7 @@ const listed = (out: string) => [...new Set([...out.matchAll(/(?<![\w-])checks\/
 function onDisk(root: string, wf: string): string[] {
   const parts = wf.split('/')
   const out: string[] = []
-  for (let i = 1; i <= parts.length; i++) for (const kind of ['constraints', 'rules']) {
+  for (let i = 1; i <= parts.length; i++) for (const kind of ['mechanical', 'judges']) {
     const rel = `checks/${parts.slice(0, i).join('/')}/${kind}`
     if (!existsSync(join(root, rel))) continue
     for (const f of readdirSync(join(root, rel))) if (/^[^_.].*\.py$/.test(f) && statSync(join(root, rel, f)).isFile()) out.push(`${rel}/${f}`)
@@ -67,9 +67,9 @@ const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
 const DEV_RULES = ['LOOP', 'MOCK', 'NET', 'SHELL', 'WEAK'].map(n => `${n}.py`)
 
 test('dev rules and diff-scan live under checks/dev/ and the old locations hold none of them', () => {
-  for (const f of DEV_RULES) expect(existsSync(join(ROOT, 'checks', 'dev', 'rules', f)), `checks/dev/rules/${f}`).toBe(true)
-  expect(existsSync(join(ROOT, 'checks', 'dev', 'rules', '_dev.py')), 'the rules\' helper moves with them').toBe(true)
-  expect(existsSync(join(ROOT, 'checks', 'dev', 'constraints', 'diff-scan.py')), 'checks/dev/constraints/diff-scan.py').toBe(true)
+  for (const f of DEV_RULES) expect(existsSync(join(ROOT, 'checks', 'dev', 'judges', f)), `checks/dev/judges/${f}`).toBe(true)
+  expect(existsSync(join(ROOT, 'checks', 'dev', 'judges', '_dev.py')), 'the rules\' helper moves with them').toBe(true)
+  expect(existsSync(join(ROOT, 'checks', 'dev', 'mechanical', 'diff-scan.py')), 'checks/dev/mechanical/diff-scan.py').toBe(true)
   expect(existsSync(join(ROOT, 'skills', 'dev', 'scripts', 'diff-scan.py')), 'skills/dev/scripts/diff-scan.py must be gone').toBe(false)
   expect(pyIn('constraints/jev/dev'), 'constraints/jev/dev must hold no .py').toEqual([])
 })
@@ -83,7 +83,7 @@ test('workflow-check dev --list is exactly the runnable files on disk', () => {
 })
 
 test('diff-scan honours the CLI contract: leg count first, path:line finding on an added test.only, empty scope when nothing was added', () => {
-  const scan = join(ROOT, 'checks', 'dev', 'constraints', 'diff-scan.py')
+  const scan = join(ROOT, 'checks', 'dev', 'mechanical', 'diff-scan.py')
   const p = project({ 'src/a.test.ts': "test.only('x', () => {})\n", 'src/b.ts': 'export const b = 1\n' })
   const bad = sh('python3', [scan, '--project-dir', p, '--files', join(p, 'src/a.test.ts')])
   expect(bad.status, bad.stdout + bad.stderr).toBe(1)
@@ -116,7 +116,7 @@ test('workflow-check dev --rules-only scores the dev rules: a VIOLATED verdict i
 })
 
 test('dev check.sh reaches workflow-check dev: a constraint dropped into the layout fails the gate with no edit to check.sh', () => {
-  const dropped = plug({ 'checks/dev/constraints/zzdev.py': FIRES('zzdev') })
+  const dropped = plug({ 'checks/dev/mechanical/zzdev.py': FIRES('zzdev') })
   const p = project({ 'src/a.ts': 'export const a = 1\n' })
   const r = sh('bash', [join(ROOT, 'skills', 'dev', 'scripts', 'check.sh'), '--project-dir', p, '--test-cmd', "echo 'Ran 1 test across 1 file.'", '--no-plan', '--lint-cmd', 'echo lint-ok', '--no-build-cmd'], { WORKFLOW_CHECKS_PATH: dropped })
   expect(r.status, r.stdout + r.stderr).toBe(1)
@@ -218,7 +218,7 @@ test('workflow-check walk outside git never descends into a nested git repo', ()
   expect(gitIn(sub, 'init', '-q').status).toBe(0)
   put(d, { 'top.txt': 'ok\n', 'subrepo/inner.txt': 'nope\n' })
   const recorder = plug({
-    'checks/dev/constraints/listfiles.py': [
+    'checks/dev/mechanical/listfiles.py': [
       'import sys',
       'files = sys.argv[sys.argv.index("--files") + 1:]',
       'print(f"listfiles: {len(files)} file(s) examined")',
@@ -327,7 +327,7 @@ test('committed change inside a nested worktree is judged against merge-base wit
   const devProbe = [
     'import json, sys',
     `sys.path.insert(0, ${JSON.stringify(join(ROOT, 'checks', '_jev'))})`,
-    `sys.path.insert(0, ${JSON.stringify(join(ROOT, 'checks', 'dev', 'rules'))})`,
+    `sys.path.insert(0, ${JSON.stringify(join(ROOT, 'checks', 'dev', 'judges'))})`,
     'from _dev import hunks, added_lines',
     'p = sys.argv[1]',
     'print(json.dumps({"hunks": hunks(p), "added": sorted(added_lines(p))}))',
@@ -583,7 +583,7 @@ test('a farmed row is gated only on files under --cwd: a logged write and an --e
   const edit = (f: string) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: f } }] } })
   writeFileSync(log, [outsideWrite, join(p, 'ok.md')].map(f => JSON.stringify(edit(f))).join('\n') + '\n')
   const recorder = plug({
-    'checks/dev/constraints/stubscan.py': [
+    'checks/dev/mechanical/stubscan.py': [
       'import sys',
       'files = sys.argv[sys.argv.index("--files") + 1:]',
       'print(f"stubscan: {len(files)} file(s) examined")',
