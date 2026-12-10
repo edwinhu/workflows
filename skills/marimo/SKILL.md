@@ -43,11 +43,7 @@ Only edit code INSIDE `@app.cell` function bodies. This is not negotiable.
 
 ### IRON LAW #2: NO EXECUTION CLAIM WITHOUT OUTPUT VERIFICATION
 
-Before claiming ANY marimo notebook works:
-1. **VALIDATE** syntax and structure: `marimo check notebook.py`
-2. **EXECUTE** with outputs: `marimo export ipynb notebook.py -o __marimo__/notebook.ipynb --include-outputs`
-3. **VERIFY** using notebook-debug skill's verification checklist
-4. **CLAIM** success only after verification passes
+No claim that a marimo notebook works until, after `marimo check notebook.py`, `nb-check.py` (Runtime Verification) exits 0 on the export from `marimo export ipynb notebook.py -o __marimo__/notebook.ipynb --include-outputs`; then read its outputs.
 
 This is not negotiable. Skipping execution and output inspection is NOT HELPFUL — the user gets a notebook that fails when they open it.
 
@@ -89,29 +85,8 @@ Before every marimo edit:
 **Runtime Verification:**
 - [ ] Execute with `marimo export ipynb notebook.py -o __marimo__/notebook.ipynb --include-outputs`
 - [ ] Verify export succeeded (exit code 0)
-- [ ] Verify output ipynb exists and is non-empty
-- [ ] Apply notebook-debug verification checklist
-- [ ] Verify no tracebacks in any cell
-- [ ] Verify all cells executed (execution_count not null)
-- [ ] Verify outputs match expectations
-
-**Only after ALL checks pass:**
-- [ ] Claim "notebook works"
-
-### Gate Function: Marimo Verification
-
-Follow this sequence for EVERY marimo task:
-
-```
-1. EDIT     → Modify code inside @app.cell function bodies only
-2. CHECK    → marimo check notebook.py
-3. EXECUTE  → marimo export ipynb notebook.py -o __marimo__/notebook.ipynb --include-outputs
-4. INSPECT  → Use notebook-debug verification
-5. VERIFY   → Outputs match expectations
-6. CLAIM    → "Notebook works" only after all gates passed
-```
-
-**NEVER skip verification gates.** Marimo's reactivity means changes propagate unpredictably.
+- [ ] `python3 ${CLAUDE_PLUGIN_ROOT}/skills/notebook-debug/scripts/nb-check.py __marimo__/notebook.ipynb` exits 0 — the proof it executed cleanly
+- [ ] Verify outputs match expectations, by eye
 
 ## Key Concepts
 

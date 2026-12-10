@@ -258,7 +258,7 @@ Superpowers enforcement patterns are the regularization that counteracts drift:
 - **Iron Laws** — absolute constraints, not guidelines
 - **Rationalization Tables** — preempt the agent's excuses before they form
 - **Red Flags + STOP** — pattern interrupts for common failure modes
-- **Gate Functions** — multi-step verification (can't claim done without evidence)
+- **Gate Functions** — phase exit: exit code; judgment: calibrated Jev rule
 - **Drive-Aligned Framing** — frame violation as failure of the motivating drive, targeting helpfulness first (the strongest drive)
 - **Delete & Restart** — nuclear option for protocol violations
 

@@ -13,7 +13,7 @@
 | **Iron Laws** | "NO X WITHOUT Y FIRST" - absolute constraints, not guidelines | ☐ |
 | **Fact Rows** | Incident-grounded declarative facts (numbers, thresholds, named incidents, tool quirks) with drive-consequence framing — supersedes excuse/reality Rationalization Tables (v5.36.0; litmus: delete any row a strong model could derive from the rule itself) | ☐ |
 | **Red Flags + STOP** | Action-targeted interrupts: "About to X → STOP (consequence)" — never intention-targeted ("if you catch yourself thinking"); mechanically-checkable flags become hooks | ☐ |
-| **Gate Functions** | IDENTIFY → RUN → READ → VERIFY → CLAIM (5-step verification) | ☐ |
+| **Gate Functions** | Phase exit: exit code; judgment: calibrated Jev rule; no prose steps | ☐ |
 | **Flowcharts as Spec** | Process diagrams as authoritative definition, not just documentation | ☐ |
 | **Staged Review Loops** | Multiple review stages with re-review on issues | ☐ |
 | **Delete & Restart** | "Write code before test? Delete it. No exceptions." | ☐ |

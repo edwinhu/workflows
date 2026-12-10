@@ -85,7 +85,7 @@ No wrapper tag, no all-caps sentence and no "this is absolute" line: the heading
 
 **When to use:** Phase transitions. Every phase should have an exit gate.
 
-**What it does:** Multi-step verification that prevents claiming completion without evidence.
+**What it does:** A phase exit is a command whose exit code decides it; a judgment is a calibrated Jev rule; a prose step sequence is neither.
 
 **Template:**
 ```markdown
@@ -96,11 +96,8 @@ No wrapper tag, no all-caps sentence and no "this is absolute" line: the heading
 
 ## Gate: Exit [Phase Name]
 Before proceeding to [next phase]:
-1. IDENTIFY: What artifact proves this phase is complete?
-2. RUN: Execute the verification (read file, run test, check output)
-3. READ: Examine the actual result
-4. VERIFY: Does the result match the gate condition?
-5. CLAIM: Only if steps 1-4 pass, proceed to next phase
+- Exit: `[command]` exits 0
+- Judgment: Jev rule `[rule-id]`
 ```
 
 **Example** (dev-verify):

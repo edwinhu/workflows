@@ -75,21 +75,6 @@ TEXT (statutes):           18 U.S.C. § 1001 (2018)
 If you are writing for a law review and used text-format conventions, delete the citation and
 reformat it, because a journal will not accept the court-document form.
 
-## The Gate Function
-
-Before writing ANY citation:
-
-```
-1. IDENTIFY → What type of source? (case, statute, article, book)
-2. LOCATE   → Find the correct rule in Bluebook
-3. VERIFY   → Confirm ALL elements (volume, page, court, year)
-4. FORMAT   → Apply correct typeface and punctuation
-5. CHECK    → Does this match examples in the rule?
-6. WRITE    → Only after steps 1-5
-```
-
-**Skipping any step produces unreliable citations.**
-
 ## Citation Facts
 
 - An intervening citation breaks *id.* — *id.* after an intervening cite is ambiguous and must become a full short form. *Supra* only works when the full citation it points to actually exists earlier in the document.

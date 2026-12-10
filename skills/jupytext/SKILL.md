@@ -27,12 +27,7 @@ Jupytext converts Jupyter notebooks to/from text formats (.py, .R, .md), enablin
 
 ### IRON LAW: NO EXECUTION CLAIM WITHOUT OUTPUT VERIFICATION
 
-Before claiming ANY jupytext script executed successfully, follow this sequence:
-1. **EXECUTE** using the papermill pipeline: `jupytext --to notebook --output - script.py | papermill - output.ipynb`
-2. **CHECK** for execution errors (papermill exit code and stderr)
-3. **VERIFY** output.ipynb exists and is non-empty
-4. **INSPECT** outputs using notebook-debug skill verification
-5. **CLAIM** success only after verification passes
+No claim that a jupytext script ran until `nb-check.py` (Execution Verification Checklist) exits 0 on the output.ipynb of `jupytext --to notebook --output - script.py | papermill - output.ipynb`; then read its outputs.
 
 This is non-negotiable. Skipping papermill execution is NOT HELPFUL — the user gets a notebook that fails on first run.
 
@@ -59,13 +54,9 @@ Before EVERY "notebook works" claim:
 - [ ] Used recommended papermill pipeline: `jupytext --to notebook --output - script.py | papermill - output.ipynb`
 - [ ] Papermill exit code is 0
 - [ ] No errors in stderr
-- [ ] output.ipynb file created
-- [ ] output.ipynb is non-empty (>100 bytes)
+- [ ] `python3 ${CLAUDE_PLUGIN_ROOT}/skills/notebook-debug/scripts/nb-check.py output.ipynb` exits 0 — the proof it executed cleanly
 
-**Output Verification:**
-- [ ] Used notebook-debug skill's verification checklist
-- [ ] No tracebacks in any cell
-- [ ] All cells have execution_count (not null)
+**Output Verification** (by eye):
 - [ ] Expected outputs present (plots, dataframes, metrics)
 - [ ] No unexpected warnings or errors
 
@@ -73,24 +64,6 @@ Before EVERY "notebook works" claim:
 - [ ] Correct kernel specified in header
 - [ ] Interchange files created (parquet/DTA)
 - [ ] Downstream notebooks can read interchange files
-
-**Only after ALL checks pass:**
-- [ ] Claim "notebook executed successfully"
-
-### Gate Function: Jupytext Execution
-
-Follow this sequence for EVERY jupytext task involving execution:
-
-```
-1. CONVERT  → jupytext --to notebook --output -
-2. EXECUTE  → papermill - output.ipynb (with params if needed)
-3. CHECK    → Verify exit code and stderr
-4. INSPECT  → Use notebook-debug verification
-5. VERIFY   → Outputs match expectations
-6. CLAIM    → "Notebook works" only after all gates passed
-```
-
-**NEVER skip execution gate.** Converting without executing proves nothing about correctness.
 
 ## Core Concepts
 
