@@ -1,6 +1,7 @@
 ---
 name: lexis
 description: "Use when the user says 'Lexis Public Records', 'Secretary of State entity status via Lexis', 'corporate filings', 'is this company revoked / in good standing in Nevada', 'judgments and liens', 'UCC lookup', 'Lexis bankruptcy search', 'FEIN lookup', or 'locate a business'. Also use when the user says 'get this case from Lexis', 'pull it off Lexis+', 'export the opinion from Nexis', or names Lexis/Lexis+/Nexis/Protege as a case-retrieval source. NEGATIVE ROUTING: news archive search (Lexis+ News, Factiva) goes to workflows:news-search; case and opinion retrieval is NOT implemented here — use workflows:westlaw; Delaware entity status is not available on Lexis at all."
+user-invocable: false
 ---
 
 # Lexis: Public Records measured; case retrieval not implemented

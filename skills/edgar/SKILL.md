@@ -1,6 +1,7 @@
 ---
 name: edgar
 description: "ALWAYS use for anything from SEC EDGAR or SEC.gov, and before writing code that fetches or parses it - 'pull SEC filings', 'download the 10-Ks', '10-K / 10-Q / 8-K / DEF 14A / S-1 text', 'filing text', 'get the exhibits', 'charters and bylaws', 'agreements from filings', 'EX-3.1 / EX-10', 'list a company's filings', 'search inside filings', 'EDGAR full-text search', 'wrds_forms', 'build a filing parser', 'get the rules release PDF', 'proposing/adopting release', 'SEC company facts', any sec.gov or data.sec.gov URL, or a 403 from sec.gov. NEGATIVE ROUTING: parsed WRDS datasets (Compustat, CRSP, ISS, Thomson 13F and insider tables, SDC) go to wrds."
+user-invocable: false
 ---
 
 # EDGAR and SEC.gov

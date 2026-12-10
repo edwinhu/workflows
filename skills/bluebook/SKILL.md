@@ -1,6 +1,6 @@
 ---
 name: bluebook
-description: "ALWAYS use for ANY legal citation question, even if the user never says 'Bluebook' - 'cite this case', 'how do I cite a statute', 'is this footnote formatted right', 'id. or supra here', 'cite a law review article', 'what signal goes here', 'format these footnotes', 'short form for this cite', 'block quote this', 'where does the ellipsis go', 'is this quote altered right', or writing or checking any citation or quotation in a legal manuscript. NOT for auditing a whole manuscript's footnotes (use bluebook-audit) and NOT for rendering these rules in Typst (use docx-typst)."
+description: "ALWAYS use for ANY legal citation question or manuscript footnote audit, even if the user never says 'Bluebook' - 'cite this case', 'how do I cite a statute', 'is this footnote formatted right', 'id. or supra here', 'cite a law review article', 'what signal goes here', 'format these footnotes', 'short form for this cite', 'block quote this', 'where does the ellipsis go', 'is this quote altered right', 'audit footnotes', 'check Bluebook formatting', 'run footnote audit', 'bluebook audit', or writing, checking, or auditing citations and footnotes in a legal manuscript. NOT for rendering these rules in Typst (use docx-typst) and NOT for checking whether sources support claims (use cite-check)."
 user-invocable: false
 ---
 
@@ -357,6 +357,7 @@ Prefer Pinpoint above. Reach for the notebook only for Rule 1 or the Quick Refer
 ### When to Load References
 
 Load the specific reference when:
+- Running a full-manuscript DOCX or markdown footnote audit → **`references/audit-workflow.md`** (7-phase workflow: markdown signal lint, mechanical scanner, Gemini formatted audit, lxml XML corrections, re-scan verification, Perma.cc archive handoff) and **`references/audit-crossrefs.md`** (NOTEREF cross-reference conversion & target drift repair)
 - Formatting an unfamiliar source type
 - Encountering edge cases (unpublished cases, foreign sources)
 - Checking state-specific reporter requirements

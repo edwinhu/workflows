@@ -15,7 +15,7 @@ those fields duplicates a single query. Measured 2026-10-01 (hidden-figures, AGK
 
 Use `edwin_hu`. The same table appears as the view `audit.feed31_shareholder_activism` and the
 table `audit_corp_legal.feed31_shareholder_activism`. Also in `audit_corp_legal`: `f14_lit_legal_case`
-(securities litigation; see `source-verify`).
+(securities litigation; see `cite-check` `references/existence.md`).
 
 ## Tables
 

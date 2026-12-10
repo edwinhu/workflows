@@ -1,6 +1,6 @@
 ---
 name: cite-check
-description: "ALWAYS use when a draft's citations need checking against what the sources actually say — 'check citations', 'check my cites', 'verify cites', 'cite-check', 'run citation review', 'are my citations grounded', 'does this source actually support that claim', 'does source X support claim Y', 'what does source X say about Y', 'did I cite that right', 'make sure the cites hold up before I send this'. Use proactively before a draft goes out. NOT for Bluebook formatting (use bluebook / bluebook-audit) and NOT for detecting citations that do not exist at all (use source-verify)."
+description: "ALWAYS use when a draft's citations need checking against what the sources actually say OR whether cited references exist — 'check citations', 'check my cites', 'verify cites', 'verify my sources', 'are my cites real', 'did I make this cite up', 'fact-check the footnotes', 'cite-check', 'run citation review', 'are my citations grounded', 'does this source actually support that claim', 'does source X support claim Y', 'what does source X say about Y', 'check this quote against the source', 'did I cite that right', 'make sure the cites hold up before I send this'. Use proactively before a draft goes out. NOT for Bluebook formatting (use bluebook)."
 user-invocable: true
 ---
 
@@ -206,7 +206,7 @@ bun cite-check.ts --bib paperpile.bib --drafts ./drafts --sequential
 
 ## Reference Existence (`--existence`)
 
-Runs source-verify's field-level check (`${CLAUDE_PLUGIN_ROOT}/skills/source-verify/scripts/existence.ts`) on every cited bibkey and appends `## Reference existence`: a `| Bibkey | Status | Failing fields |` table with statuses CORRECT, MINOR_INCONSISTENCY, MAJOR_INCONSISTENCY and SKIPPED, then a `Needs web search:` line. Web-search only the keys on that line. Status meanings and the standalone CLI are in source-verify's Checks 1-2. `CROSSREF_MAILTO` is optional: when set, it is sent as the contact address on CrossRef and OpenAlex requests.
+Runs the field-level CrossRef/OpenAlex check (`${CLAUDE_SKILL_DIR}/existence.ts`) on every cited bibkey and appends `## Reference existence`: a `| Bibkey | Status | Failing fields |` table with statuses CORRECT, MINOR_INCONSISTENCY, MAJOR_INCONSISTENCY and SKIPPED, then a `Needs web search:` line. Web-search only the keys on that line. Standalone CLI usage, matching rules, status meanings, and WRDS federal-case existence lookup live in `references/existence.md`. `CROSSREF_MAILTO` is optional: when set, it is sent as the contact address on CrossRef and OpenAlex requests.
 
 ## Audit Mode
 
@@ -239,4 +239,5 @@ cite-check.ts            -- CLI orchestrator (extract -> triage -> load + tag ->
 findings.ts              -- Run record (cite-check-run/1) read/write; audit-findings/1 export
 fulltext-fetch.ts        -- Sequential paperpile -> OA -> proxy fetcher with the proxy page budget
 recheck.ts               -- `recheck` subcommand: fetch NO_FULLTEXT sources, re-judge only their points
+existence.ts             -- Field-level CrossRef/OpenAlex reference existence check (`--existence` or standalone)
 ```

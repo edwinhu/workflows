@@ -1,6 +1,7 @@
 ---
 name: westlaw
 description: "Use when the user says 'get this case from Westlaw', 'export the case as Word', 'download the opinion', 'pull 87 F.3d 536', 'I need the Westlaw version', 'get me the real text of this case', or 'the OCR is garbled, get the publisher text'. NEGATIVE ROUTING: excerpting an opinion already in hand into a course reading is workflows:elide-case; free case law with no subscription is workflows:courtlistener. This skill only retrieves and exports from Westlaw."
+user-invocable: false
 ---
 
 # Westlaw: retrieve a case as publisher-keyed DOCX

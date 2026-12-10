@@ -25,7 +25,7 @@ Each correction costs the user time and erodes trust. The DRY principle applies 
 - User says "I keep telling you..." or "Again, don't..."
 - You notice you're receiving the same type of correction
 - At end of session, to audit what feedback was given
-- Proactively, when continuous-learning detects `user_corrections` patterns
+- Proactively, when recurring `user_corrections` patterns appear across sessions
 - User explicitly asks to capture a pattern or DRY their prompting
 
 ## Process
@@ -241,7 +241,6 @@ When invoked without a specific pattern (e.g., "find repeated feedback"), scan a
 
 | System | How Pattern-Capture Integrates |
 |--------|-------------------------------|
-| **continuous-learning** | Consumes `user_corrections` patterns as input; pattern-capture classifies and routes them |
 | **skill-creator** | Delegates learned skill generation; provides evidence and enforcement level |
 | **workflow-creator** | Informational — when adding enforcement to a workflow skill, consult workflow-creator's audit mode to verify the addition fits the workflow's phase structure |
 | **Memory system** | Primary output target — most patterns become feedback memories |
@@ -310,5 +309,4 @@ Container runs jq 1.6. Always use explicit syntax: `{title: .title}` not `{title
 - **Classification quick reference:** `references/classification-guide.md` — fast-path matrix and enforcement strength ladder
 - **Artifact templates:** `references/artifact-templates.md` — copy-paste templates for all artifact types with formatting guidance
 - **Enforcement checklist:** `${CLAUDE_PLUGIN_ROOT}/references/enforcement-checklist.md` — full 12-pattern reference (when adding enforcement to existing skills)
-- **Continuous-learning:** `../continuous-learning/SKILL.md` — upstream pattern detection (feeds into this skill)
 - **Skill-creator:** `../skill-creator/SKILL.md` — downstream skill generation (this skill delegates to it for learned skills)

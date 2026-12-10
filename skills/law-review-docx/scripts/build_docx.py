@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "bluebook-audit" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "bluebook" / "scripts"))
 from bluebook_signal_linter import lint as bluebook_lint, find_stacked_footnotes  # noqa: E402
 
 TEMPLATE = Path(__file__).resolve().parents[3] / "references" / "templates" / "law_review_template.docx"

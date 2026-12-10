@@ -1,6 +1,7 @@
 ---
 name: blaw-edgar-search
 description: "Use when the user wants to search SEC filings or exhibits on Bloomberg Law — 'search EDGAR on Bloomberg Law', 'BLAW EDGAR search', 'find exhibits with this clause', 'which 8-Ks attach a consulting agreement', 'pull the Bloomberg Law results list', 'capture the BLAW results' — or needs exhibit-level phrase search with proximity operators that the SEC and WRDS full-text routes handle badly."
+user-invocable: false
 ---
 
 # Bloomberg Law EDGAR search

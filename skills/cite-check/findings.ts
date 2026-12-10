@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { relative } from "node:path";
 import type { Citation } from "./cite-extract.js";
-import type { LookupResult } from "../source-verify/scripts/existence.ts";
+import type { LookupResult } from "./existence.ts";
 
 export const RUN_SCHEMA = "cite-check-run/1" as const;
 export const FINDINGS_SCHEMA = "audit-findings/1" as const;

@@ -104,19 +104,9 @@ login already held by the CDP browser on 9222.
 
 ## Status of this skill
 
-**Rebuilt against the 22nd, over a complete corpus, and the claim is computed rather than asserted.**
+**Rebuilt and adversarially verified against the complete 22nd edition corpus.**
 
-```bash
-bun scripts/bluebook-coverage.ts        # human-readable
-bun scripts/bluebook-coverage.ts --json | jq -e .complete   # exits 0 when done
-```
-
-That command is the definition of done, and it holds four conditions at once: every rule and table
-the reference files cite is in the corpus, every file carries an adversarial verification report,
-and every report reads PASS. Prose status tables went stale within a day of being written — twice,
-including this section — which is the argument for deriving the status instead of restating it.
-
-**The corpus is now the whole 22e structure**: 280 pages, all 23 rules including the subsection
+**The corpus covered the whole 22e structure**: 280 pages, all 23 rules including the subsection
 bodies of rule 2, and all 16 tables including T1's five subtables (T1.3 as 51 individual state and
 DC pages), T2's 47 foreign-jurisdiction entries, T3's nine subtables and T4's three. Nothing a
 reference file cites is outside it.

@@ -39,9 +39,9 @@ skills/wrds/scripts/parse_def14a_own/local_runner_test.py
 skills/afk/scripts/arm_test.py
 skills/ai-anti-patterns/scripts/style_metrics_test.py
 skills/bib-manage/scripts/bibman_test.py
-skills/bluebook-audit/scripts/apply_corrections_test.py
-skills/bluebook-audit/scripts/audit_crossref_targets_test.py
-skills/bluebook-audit/scripts/bluebook_signal_linter_test.py
+skills/bluebook/scripts/apply_corrections_test.py
+skills/bluebook/scripts/audit_crossref_targets_test.py
+skills/bluebook/scripts/bluebook_signal_linter_test.py
 skills/de-ai-revise/scripts/de_ai_audit_test.py
 skills/docx-repair/scripts/check_crossrefs_test.py
 skills/docx-typst/scripts/bib_to_entries_test.py
@@ -84,4 +84,4 @@ skills/edgar/scripts/edgar_filing_test.py
 skills/ds/scripts/ds_replay_test.py
 skills/batch-router/scripts/paper_manifest_test.py
 skills/claude-batch/scripts/claude_batch_test.py
-skills/bluebook-audit/scripts/bib_integrate_test.py
+skills/bluebook/scripts/bib_integrate_test.py

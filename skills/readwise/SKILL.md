@@ -1,9 +1,10 @@
 ---
 name: readwise
-description: 'ALWAYS use for ANY query against the user''s own reading library — "search Readwise", "find highlights", "what did I highlight about X", "get quotes from my reading", "search my annotations", "find that thing I saved about Y", "pull the full text of that article", "what do my notes say on this", "add my highlights to a notebook", "add tagged documents to notebook". Use even when the user never says "Readwise" but is asking about something they read or saved. NOT for web or academic search — this searches only their curated library.'
+description: 'ALWAYS use for ANY query or operation against the user''s own Readwise / Reader library — "search Readwise", "find highlights", "what did I highlight about X", "get quotes from my reading", "search my annotations", "find that thing I saved about Y", "pull the full text of that article", "what do my notes say on this", "ask readwise", "summarize my reading on X", "add to reader", "save this article", "what''s in my reading inbox", "archive/tag/delete from Reader", "prune reader", "clean up readwise", "add tagged documents to notebook". Use even when the user never says "Readwise" but is asking about something they read or saved. NOT for web or academic search — this covers only their curated library.'
 version: 1.0.0
 context: fork
 agent: librarian
+background: false
 user-invocable: false
 ---
 
@@ -132,14 +133,14 @@ Add `--json` to any command for machine-readable output.
 | Ghostreader | `readwise-custom ghostread summarize <id>` |
 | Full document (HTML) | `readwise-custom get <id> --html` |
 
-**Sub-skills with detailed reference:**
+**Detailed references (in `references/`):**
 
-| Skill | Purpose |
-|-------|---------|
-| `readwise-search` | Vector + fulltext highlight search |
-| `readwise-docs` | Document CRUD (list, get, save, move, bulk edit, export) |
-| `readwise-chat` | GPT-5.1 RAG chat over highlights (fallback — prefer search + Claude synthesis) |
-| `readwise-prune` | Two-pass stale document cleanup |
+| File | Purpose |
+|------|---------|
+| `references/search.md` | Vector + fulltext highlight search and document filtering |
+| `references/docs.md` | Document CRUD (list, get, save, move, bulk edit, tags, export, upload) |
+| `references/chat.md` | GPT-5.1 RAG chat over highlights (fallback — prefer search + Claude synthesis) |
+| `references/prune.md` | Two-pass stale document cleanup (Iron Law: dry run first) |
 
 ---
 
@@ -170,4 +171,4 @@ If a document is in Readwise, the full text is already there. Never go back to t
 ### Scripts
 
 - **`scripts/readwise_to_nlm.py`** - Export Readwise documents into a NotebookLM notebook
-- **`scripts/readwise_prune.py`** - Direct-API pruning implementation. The sanctioned path is `readwise-custom prune` (see `/readwise-prune`), which exposes the same flags; keep this only for API-level work the CLI doesn't expose.
+- **`scripts/readwise_prune.py`** - Direct-API pruning implementation. The sanctioned path is `readwise-custom prune` (see `references/prune.md`), which exposes the same flags; keep this only for API-level work the CLI doesn't expose.

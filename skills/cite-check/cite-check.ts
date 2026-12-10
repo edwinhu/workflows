@@ -85,7 +85,7 @@ import {
   parseBibFields,
   type LookupResult,
   type RefFields,
-} from "../source-verify/scripts/existence.ts";
+} from "./existence.ts";
 
 // ---------------------------------------------------------------------------
 // Helpers (formerly imported from librarian-cli internals).
@@ -665,7 +665,7 @@ export function renderReport(rec: RunRecord): string {
   if (rec.existence) {
     lines.push("## Reference existence");
     lines.push("");
-    lines.push("Field-level CrossRef/OpenAlex check of each cited bib entry (source-verify).");
+    lines.push("Field-level CrossRef/OpenAlex check of each cited bib entry (`existence.ts`).");
     lines.push("");
     lines.push(formatExistenceReport(new Map(Object.entries(rec.existence))));
     lines.push("");

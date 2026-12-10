@@ -1,6 +1,6 @@
 ---
 name: research
-description: ALWAYS use for ANY request to find academic papers - "find papers on X", "what does the literature say about X", "is there research on this", "who has written about X", "find me cites for this claim", "literature search", "any papers in the journals I like", "top journals only", "recent work on X", "has anyone studied this". Use proactively before answering an empirical or doctrinal question from memory, and never run scholar/consensus/paperpile by hand in sequence - this skill parallelizes them. NOT for open-web report writing (deep-research).
+description: ALWAYS use for ANY request to find academic papers or run the scholar/consensus CLIs - "find papers on X", "what does the literature say about X", "is there research on this", "who has written about X", "find me cites for this claim", "literature search", "any papers in the journals I like", "top journals only", "recent work on X", "has anyone studied this", "search Google Scholar", "search Consensus", "get BibTeX", "find RCT papers", "systematic reviews / meta-analyses of X", "filter by journal quartile", "papers in these specific journals". Use proactively before answering an empirical or doctrinal question from memory, and never run scholar/consensus/paperpile by hand in sequence - this skill parallelizes them (and carries targeted CLI references for single-source Consensus filters and Google Scholar BibTeX/auth). NOT for open-web report writing (deep-research).
 version: 0.2.0
 user-invocable: false
 ---
@@ -153,3 +153,10 @@ With `--stream`, the script emits one NDJSON line per event as it happens:
 - `final` event: deduplicated + CrossRef-resolved unified set
 
 Process `source` events as they arrive to present early results; use `final` for the complete deduplicated list. Pass `--no-stream` for batch mode (pretty-printed JSON after all sources complete).
+
+## Targeted Single-Source CLI References
+
+For targeted single-source queries that `research.py` does not expose (study-type/RCT/quartile/publisher/specific-journal Consensus filters, or direct `scholar` BibTeX/cluster-ID/cookie-auth commands):
+
+- **`references/consensus.md`** — `consensus` CLI flags (`--rct`, `--type`, `--rank`, `--journal`, `--journals-file`, `--publisher`, `consensus journals`), CDP setup, and SSRN DOI resolution.
+- **`references/google-scholar.md`** — `scholar` CLI (`search`, `lookup`, `cite`, `download`, `--bibtex`, `scholar auth --port 9222`) and metadata verification rules.

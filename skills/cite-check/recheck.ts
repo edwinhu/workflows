@@ -13,7 +13,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { parseBibFields } from "../source-verify/scripts/existence.ts";
+import { parseBibFields } from "./existence.ts";
 import {
   combine,
   errMsg,

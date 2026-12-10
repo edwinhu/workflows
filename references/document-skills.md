@@ -55,8 +55,7 @@ neither.
 ### Render — export to PDF/PNG
 | Skill / tool | Role |
 |---|---|
-| `docx-render` | The faithful .docx→PDF path (Word's engine, incl. from background jobs) |
-| `pptx-render` | .pptx→PDF/PNG |
+| `docx-render` | The faithful .docx/.doc/.pptx/.xlsx→PDF/PNG path (Word's engine, incl. from background jobs) |
 | `scripts/doc_render.py` | Shared converter: **Word > LibreOffice > x2t** by fidelity, each with its fixes. Word path **composes `docx_repair`** as a preflight so a Google export "just renders." |
 
 ### Verify — confirm rendered output

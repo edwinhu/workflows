@@ -1,6 +1,7 @@
 ---
 name: news-search
 description: "Use when the user says 'search Factiva', 'Factiva', 'Lexis news', 'Lexis+ News', 'news archive search', 'find press releases about a CEO change', 'who preceded the CEO', or 'newspaper coverage of a company'. NEGATIVE ROUTING: Lexis Public Records (entity status, liens, judgments) goes to workflows:lexis; case law goes to workflows:westlaw."
+user-invocable: false
 ---
 
 # News archive search: Lexis+ News and Factiva

@@ -7,7 +7,7 @@
 The reference doc is generated fresh from pandoc's default each run, so the
 build never depends on a stale checked-in binary. --pdf renders through
 scripts/doc_render.py (Word via word-remote when available). Footnote "supra/infra note N"
-text becomes NOTEREF fields (docx-repair create_crossrefs, then the bluebook-audit retarget and
+text becomes NOTEREF fields (docx-repair create_crossrefs, then the bluebook retarget and
 bib steps), so the numbers follow the footnotes.
 """
 
@@ -29,8 +29,8 @@ from make_general_template import build as build_template  # noqa: E402
 DOC_RENDER = HERE.parents[2] / "scripts" / "doc_render.py"
 SKILLS = HERE.parents[1]
 CREATE_CROSSREFS = SKILLS / "docx-repair" / "scripts" / "create_crossrefs.py"
-AUDIT_TARGETS = SKILLS / "bluebook-audit" / "scripts" / "audit_crossref_targets.py"
-BIB_INTEGRATE = SKILLS / "bluebook-audit" / "scripts" / "bib_integrate.py"
+AUDIT_TARGETS = SKILLS / "bluebook" / "scripts" / "audit_crossref_targets.py"
+BIB_INTEGRATE = SKILLS / "bluebook" / "scripts" / "bib_integrate.py"
 XREF = re.compile(r"\b(?:supra|infra)\s+notes?\s+\d", re.I)
 
 

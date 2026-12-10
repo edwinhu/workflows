@@ -397,6 +397,7 @@ For detailed patterns and advanced techniques, consult:
 - **`references/debugging.md`** - Error patterns, runtime debugging, environment-specific issues
 - **`references/widgets.md`** - Interactive UI components and mo.ui patterns
 - **`references/sql.md`** - SQL cells and database integration techniques
+- **`references/serve.md`** - Serving a directory of marimo notebooks (`scripts/serve.py`) and exposing via Tailscale Serve
 
 Live-session references (finding the marimo binary, cached-module gotchas, rich representations,
 notebook improvements) ship with the `marimo-pair` plugin — invoke `Skill(skill="marimo-pair:marimo-pair")`.
@@ -413,6 +414,7 @@ Working examples available in `examples/`:
 Validation and live-session utilities:
 - **`scripts/check_notebook.sh`** - Primary validation: syntax check, marimo validation, cell structure overview
 - **`scripts/get_cell_map.py`** - Extract cell metadata (invoked by check_notebook.sh)
+- **`scripts/serve.py`** - Multi-notebook ASGI / `--edit` directory server (see `references/serve.md`)
 
 ### Related Skills
 

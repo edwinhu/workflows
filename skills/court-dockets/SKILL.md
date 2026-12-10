@@ -1,6 +1,7 @@
 ---
 name: court-dockets
 description: This skill should be used when the user asks to "get the complaint PDFs", "harvest court documents", "pull the docket", "download the opinions", "get filings from Lex Machina", "Docket Alarm", "Bloomberg Law docket", "Delaware Chancery filings", "who filed this case", or needs court filings, docket entries or written decisions out of a commercial legal database.
+user-invocable: false
 ---
 
 # Court dockets: retrieving filings from Lex Machina, Docket Alarm and Bloomberg Law

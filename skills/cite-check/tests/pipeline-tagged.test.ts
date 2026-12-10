@@ -16,7 +16,7 @@ import { useTmp } from "../../../tests/helpers/tmp.ts";
 import { cmdCiteCheck } from "../cite-check";
 import { __setGeminiClientForTesting } from "../gemini";
 
-const existence: any = await import("../../source-verify/scripts/existence").catch((e) => ({
+const existence: any = await import("../existence").catch((e) => ({
   __loadError: String(e),
 }));
 
