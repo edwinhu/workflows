@@ -1075,7 +1075,7 @@ function curlPost(url: string, key: string, payload: string, maxTime: number): {
 }
 
 const OPENAI_DECISIONS_URL = 'https://api.openai.com/v1/decisions'
-const LUNA_MODEL = 'gpt-6-luna'
+export const LUNA_MODEL = 'gpt-6-luna'
 
 /**
  * The fallback when Jev failed: OpenAI's Decisions API on gpt-6-luna, its answer translated to Jev's
@@ -1083,12 +1083,13 @@ const LUNA_MODEL = 'gpt-6-luna'
  * question goes as a predicate — a noul's instructions verbatim, a choice's instructions with its
  * VIOLATED criterion, whose probability becomes probabilities.VIOLATED. Null (the caller keeps Jev's
  * own result) when there is no key, a question it cannot pose, or no complete answer. Never cached.
+ * scripts/judge-replay.ts calls it directly to score gpt-6-luna.
  *
  * $OPENAI_DECISIONS_URL names the endpoint. A stubbed Jev never falls through to the real OpenAI
  * endpoint: every suite that points Jev at a dead port or a 5xx stub would otherwise spend live calls
  * once the key is on the machine.
  */
-function lunaFallback(state: string, questions: Record<string, Question>, rec: Record<string, unknown>, maxTime: number): DecisionResult | null {
+export function lunaFallback(state: string, questions: Record<string, Question>, rec: Record<string, unknown>, maxTime: number): DecisionResult | null {
   const url = process.env.OPENAI_DECISIONS_URL || (jevStubbed() ? null : OPENAI_DECISIONS_URL)
   if (!url) return null
   const preds: { type: 'predicate'; name: string; instructions: string }[] = []
@@ -1239,16 +1240,16 @@ export function decisionsCall(
   return status === 429 || status === 402 || status >= 500 || !answered ? orLuna(jev) : jev
 }
 
-function judgeViaDecisions(
-  state: string,
-  goal: string,
-  hasFacts = false,
-): { verdict: 'MET' | 'UNMET' | 'UNAVAILABLE'; reason: string } {
-  // The threshold is DELIBERATELY high. Releasing a hold ends the work, so "probably done" is not
-  // done: an uncertain answer should keep the session working, which is the failure this whole
-  // mechanism exists to prevent.
-  const threshold = Number(process.env.WORK_HOLD_DECISIONS_THRESHOLD || 0.8)
-  const r = decisionsCall(state, {
+/**
+ * The goal judge's default bar, overridden by $WORK_HOLD_DECISIONS_THRESHOLD. DELIBERATELY high.
+ * Releasing a hold ends the work, so "probably done" is not done: an uncertain answer should keep the
+ * session working, which is the failure this whole mechanism exists to prevent.
+ */
+export const GOAL_THRESHOLD = 0.8
+
+/** The goal judge's one Decisions question, under `met`: judgeViaDecisions asks it, scripts/judge-replay.ts replays it. */
+export function goalQuestions(goal: string, hasFacts: boolean): Record<string, Question> {
+  return {
     met: {
       // TWO CLAUSES, because the stall this exists to stop happens at a moment of legitimate
       // completion: the stated goal reads done and the session has just named the next thing it
@@ -1266,7 +1267,16 @@ function judgeViaDecisions(
           `count against it, and the whole-plan verdict is not the goal. Goal: ${goal}`
         : `This goal is met AND no obvious open work remains that the session should do next: ${goal}`,
     },
-  }, { caller: 'work-hold' })
+  }
+}
+
+function judgeViaDecisions(
+  state: string,
+  goal: string,
+  hasFacts = false,
+): { verdict: 'MET' | 'UNMET' | 'UNAVAILABLE'; reason: string } {
+  const threshold = Number(process.env.WORK_HOLD_DECISIONS_THRESHOLD || GOAL_THRESHOLD)
+  const r = decisionsCall(state, goalQuestions(goal, hasFacts), { caller: 'work-hold' })
   if (r.stdout === null) return { verdict: 'UNAVAILABLE', reason: r.unavailable }
   return parseNoul(r.stdout, 'met', threshold)
 }

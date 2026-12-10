@@ -68,8 +68,8 @@ import {
 export const MAX_BLOCKS_PER_TURN = 2
 
 /**
- * The bar on Jev's probability. On the 62-stop calibration set (tests/fixtures/early-stop-cal,
- * scripts/early-stop-cal.ts) no bar separates EARLY from LEGIT stops, so the bar stays high and the
+ * The bar on Jev's probability. On the 62-stop calibration set (~/.local/state/workflows/early-stop-cal/cases.json,
+ * replayed by scripts/judge-replay.ts) no bar separates EARLY from LEGIT stops, so the bar stays high and the
  * deterministic `noWakeUnderMandate` leg catches the stops the judge cannot.
  */
 export const DEFAULT_THRESHOLD = 0.8
