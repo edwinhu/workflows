@@ -177,6 +177,8 @@ reads the file. Percentiles are nearest-rank, a rowId's last verdict wins, and f
 | implementer effort | `workflow.js` (`implementerEffort`, `tasks[].effort`); work rows' `effort` | per effort over work rows, `null` as `unset`: rows, labelled, wrong rate (`work.byEffort`) |
 | problems legs report | work rows' `problems` | their sum over work rows (`work.problems`) |
 
+Two readings measure the cap note rather than a limit: `farm.capNote` splits measured farm rows by whether `farm.sh` showed the child the cap sentence (`shown`, `hidden` under `FARM_CAP_NOTE=off`, `unset` for rows that do not record it) into rows and capped rows, and `farm.resumedAfterCap` counts capped rows a later row continued through `resumedFrom`, which `relaunchedAfterCap` then leaves out.
+
 **Decision rule.** No value changes until it has been measured, and a change quotes the
 `limits-measure` output that justifies it in its commit. The thresholds below are proposed; the first
 change under them is the time to confirm or replace them.

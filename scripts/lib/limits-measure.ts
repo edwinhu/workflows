@@ -17,8 +17,10 @@
  * Work runs come from `source:"work"` rows, rowId `work:<runId>:r<round>:<taskId>`; a run's round
  * count is its highest round. `runs` joins those to the farm rows stamped with the same `runId`.
  * relaunchedAfterCap counts capped farm rows that a later row (another rowId) re-ran with the same
- * non-empty `promptSha256`. work.byEffort groups work rows by `effort` (missing or null is `unset`);
- * work.problems sums their numeric `problems`.
+ * non-empty `promptSha256`; resumedAfterCap counts capped farm rows another row names in `resumedFrom`,
+ * and a resumed row is never also a relaunch. capNote splits measured farm rows by their `capNote`
+ * (true shown, false hidden, anything else unset) into rows and capped rows. work.byEffort groups work
+ * rows by `effort` (missing or null is `unset`); work.problems sums their numeric `problems`.
  * Text output is the markdown body of the weekly audit's section.
  *
  * Exit 0; 2 on a bad argument or a missing outcomes file (stderr says which).
@@ -74,6 +76,8 @@ export interface LimitsReport {
     capped: { requests: number; tokens: number }
     cappedShare: number | null
     relaunchedAfterCap: number
+    resumedAfterCap: number
+    capNote: Record<CapNoteGroup, { rows: number; capped: number }>
     cacheHitRate: number | null
     apiShare: number | null
     subtypes: Record<string, number>
@@ -82,6 +86,8 @@ export interface LimitsReport {
   work: { runs: number; maxRounds: number; atMaxRounds: number; rounds: Stats; byEffort: EffortGroup[]; problems: number }
   runs: RunGroup[]
 }
+
+export type CapNoteGroup = 'shown' | 'hidden' | 'unset'
 
 const isObj = (v: unknown): v is Record<string, any> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -169,6 +175,10 @@ export function measure(text: string, since: string, maxRounds = 6): LimitsRepor
     seen.push({ id, ts: tsOf(r) })
   }
   let relaunchedAfterCap = 0
+  let resumedAfterCap = 0
+  const resumed = new Set<string>()
+  for (const [id, r] of rows) if (typeof r.resumedFrom === 'string' && r.resumedFrom !== id) resumed.add(r.resumedFrom)
+  const capNote: Record<CapNoteGroup, { rows: number; capped: number }> = { shown: { rows: 0, capped: 0 }, hidden: { rows: 0, capped: 0 }, unset: { rows: 0, capped: 0 } }
 
   for (const [id, r] of rows) {
     const ts = tsOf(r)
@@ -207,7 +217,12 @@ export function measure(text: string, since: string, maxRounds = 6): LimitsRepor
     if (isNum(r.tokensW)) tokens.push(r.tokensW)
     if (r.capped === 'requests') capped.requests++
     else if (r.capped === 'tokens') capped.tokens++
-    if ((r.capped === 'requests' || r.capped === 'tokens') && bySha.get(shaOf(r))?.some(o => o.id !== id && o.ts > ts)) relaunchedAfterCap++
+    const isCapped = r.capped === 'requests' || r.capped === 'tokens'
+    if (isCapped && resumed.has(id)) resumedAfterCap++
+    else if (isCapped && bySha.get(shaOf(r))?.some(o => o.id !== id && o.ts > ts)) relaunchedAfterCap++
+    const note = capNote[r.capNote === true ? 'shown' : r.capNote === false ? 'hidden' : 'unset']
+    note.rows++
+    if (isCapped) note.capped++
     addRatios(farmRatios, r)
     const subtype = typeof r.subtype === 'string' ? r.subtype : '(none)'
     subtypeCounts.set(subtype, (subtypeCounts.get(subtype) ?? 0) + 1)
@@ -262,6 +277,8 @@ export function measure(text: string, since: string, maxRounds = 6): LimitsRepor
       capped,
       cappedShare: turns.length ? (capped.requests + capped.tokens) / turns.length : null,
       relaunchedAfterCap,
+      resumedAfterCap,
+      capNote,
       ...ratiosOf(farmRatios),
       subtypes,
     },
@@ -287,6 +304,7 @@ export function renderMarkdown(r: LimitsReport, file: string): string {
     `- tokensW per row (cap 4,000,000 W): ${line(f.tokensW)}`,
     `- capped shares: requests ${pct(f.capped.requests, f.rows)}, tokens ${pct(f.capped.tokens, f.rows)}`,
     `- capped rows relaunched later with the same prompt: ${pct(f.relaunchedAfterCap, f.capped.requests + f.capped.tokens)}`,
+    `- capped rows by cap note: shown ${pct(f.capNote.shown.capped, f.capNote.shown.rows)}, hidden ${pct(f.capNote.hidden.capped, f.capNote.hidden.rows)}, unset ${pct(f.capNote.unset.capped, f.capNote.unset.rows)}; capped rows resumed from their session: ${pct(f.resumedAfterCap, f.capped.requests + f.capped.tokens)}`,
     `- cache hit rate: ${share(f.cacheHitRate)}`,
     `- API time share: ${share(f.apiShare)}`,
     `- result subtypes: ${subtypes}`,
