@@ -56,11 +56,26 @@ function graders(caseName: string): Grader[] {
     .map((f) => ({ ...splitFrontmatter(join(dir, f)).fm, file: f }));
 }
 
-/** Every directory under evals/ other than the new case. */
+/**
+ * Every case directory under evals/ tracked in HEAD, other than the new case. Read from git, not the
+ * disk, so a later case not yet committed is not counted as existing; throws rather than return [].
+ */
 function existingCaseDirs(): string[] {
-  return readdirSync(EVALS)
-    .filter((n) => n !== CASE && statSync(join(EVALS, n)).isDirectory())
-    .sort();
+  const ls = Bun.spawnSync(["git", "ls-tree", "-d", "--name-only", "HEAD", "evals/"], {
+    cwd: REPO,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (ls.exitCode !== 0) {
+    throw new Error(`git ls-tree -d --name-only HEAD evals/ failed (exit ${ls.exitCode}): ${ls.stderr.toString()}`);
+  }
+  const dirs = ls.stdout
+    .toString()
+    .split("\n")
+    .filter((l) => l.startsWith("evals/"))
+    .map((l) => l.slice("evals/".length));
+  if (dirs.length === 0) throw new Error("git ls-tree -d --name-only HEAD evals/ listed no case directories");
+  return dirs.filter((n) => n !== CASE).sort();
 }
 
 function inputMatches(g: Grader, s: string): boolean {
@@ -333,6 +348,7 @@ describe("case", () => {
 
   test(`unchanged: every evals/ case other than ${CASE}, and bin/weekly-audit, match HEAD`, () => {
     const dirs = existingCaseDirs();
+    expect(dirs.length, "existing case directories: none listed from HEAD").toBeGreaterThan(0);
     expect(dirs, "existing case directories").toContain(SHAPE_CASE);
     const paths = [...dirs.map((d) => `evals/${d}`), "bin/weekly-audit"];
     const status = Bun.spawnSync(["git", "status", "--porcelain", "--untracked-files=all", "--", ...paths], {
