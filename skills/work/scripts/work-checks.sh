@@ -7,7 +7,8 @@
 # RAW   the AGENTS stage's output (farm.sh --workflow --out), whose checkPlan names the commands
 # OUT   {red:[{id,command,exitCode,output}], acceptance:[…], mechanical:[{name,cmd,exitCode,output}],
 #        rules:[{name,cmd,exitCode,stdout,output}], suite:{checked, changed:[{path,before,after,owner}]},
-#        scored:{"<key>::<item>": fingerprint|null} (only with object-form scoredChecks items)}
+#        scored:{"<key>::<item>": fingerprint|null} (only with object-form scoredChecks items),
+#        specHash:{expected, actual, match}}
 #
 # A command that cannot run — timeout, cannot spawn, exit 126/127 — records exitCode -1, which the
 # gate reads as unproven, never as a pass. Output keeps the LAST 60 lines: the evidence is at the end.
@@ -21,6 +22,8 @@
 # else -1. Its stderr tail (and the runner's report) goes to output.
 # A red-suite file whose sha256 differs from the dispatcher's is a change owned by the task whose
 # writablePaths reach it, else by 'plan'. WORK_CHECK_TIMEOUT (seconds, default 1800) bounds each command.
+# specHash re-runs work-dispatch.sh --spec-hash on args.planPath after every leg and compares it with
+# args.specHash; `actual` is null when no hash could be computed, and that is a mismatch, never a pass.
 # A rules command running rule-check.ts (directly or through workflow-check) AND naming --project-dir gets `--since args.runBaseline`
 # appended: the tree work-dispatch.sh snapshotted, so only lines THIS run changed are scored, not the tree's WIP.
 # Mechanical and rule commands see WORK_RUN_BASELINE, and WORK_ROUND_BASELINE / WORK_PRIOR_ROUND_END from args.roundBaseline /
@@ -235,6 +238,21 @@ for path, before in sorted(hashes.items()):
     if after != before:
         changed.append({'path': path, 'before': before, 'after': after, 'owner': owner(path)})
 out['suite'] = {'checked': len(hashes), 'changed': changed}
+# The plan's spec hash, re-computed after the agents and every leg ran: a spec block edited during the round
+# fails the round in the gate, which no agent has to be told to check.
+def spec_hash(plan):
+    if not isinstance(plan, str) or not plan:
+        return None
+    try:
+        p = subprocess.run(['bash', os.path.join(sys.argv[1], 'work-dispatch.sh'), '--spec-hash',
+                            plan if os.path.isabs(plan) else os.path.join(cwd, plan)],
+                           cwd=cwd, capture_output=True, text=True, errors='replace', timeout=120)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    h = p.stdout.strip()
+    return h if p.returncode == 0 and re.fullmatch(r'[0-9a-f]{64}', h) else None
+want, got = args.get('specHash'), spec_hash(args.get('planPath'))
+out['specHash'] = {'expected': want, 'actual': got, 'match': got is not None and got == want}
 # Scored carry-forward: the inputs' fingerprints AFTER the agents ran. A fresh score is stamped with
 # these (they are what the agent read); a carried one whose value moved is no longer a measurement.
 scored_fp = fingerprints(args)
@@ -247,6 +265,6 @@ with open(out_path, 'w') as fh:
 bad = [f"{k}:{r.get('id') or r.get('name')}={r['exitCode']}" for k in ('red', 'acceptance', 'mechanical', 'rules') for r in out[k] if r['exitCode'] != 0]
 vac = [f"{k}:{key} {v.split(' — ')[0]}" for k, key, cmd in jobs for v in VACUOUS.get(cmd, [])]
 print(f"work-checks: {len(jobs)} command(s), {len(bad)} non-zero{(' (' + ', '.join(bad) + ')') if bad else ''}; "
-      f"red suite {len(hashes)} file(s), {len(changed)} changed -> {out_path}"
+      f"red suite {len(hashes)} file(s), {len(changed)} changed; spec hash {'match' if out['specHash']['match'] else 'MISMATCH'} -> {out_path}"
       + (f"\nwork-checks: COULD-NOT-CHECK {'; '.join(vac)}" if vac else ''))
 PY

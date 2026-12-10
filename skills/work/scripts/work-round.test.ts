@@ -271,8 +271,19 @@ function round(args: any, lensReply: any = { routes: [], findings: [], carried: 
   }
 }
 
+// work-checks.sh re-hashes args.planPath, so an unedited round needs a plan whose spec hash is args.specHash.
+let roundPlan: { planPath: string, specHash: string } | null = null
+function plan() {
+  if (roundPlan) return roundPlan
+  const p = join(tmp(), 'plan.md')
+  writeFileSync(p, `# Plan\n\n<!-- work:dispatch\n${JSON.stringify({ runId: 'r', args: { goal: 'g' } })}\n-->\n`)
+  const r = spawnSync('bash', [join(HERE, 'work-dispatch.sh'), '--spec-hash', p], { timeout: 120_000, encoding: 'utf8' })
+  if (r.status !== 0) throw new Error(r.stderr)
+  return (roundPlan = { planPath: p, specHash: r.stdout.trim() })
+}
+
 const roundArgs = (dir: string, over: any = {}) => ({
-  ...baseArgs, projectDir: dir,
+  ...baseArgs, ...plan(), projectDir: dir,
   tasks: [task({ writablePaths: ['src/'], redCommand: 'bash scripts/red.sh', acceptanceCmd: 'true' })],
   redBefore: { T1: { exitCode: 1, output: '1 failed' } },
   mechanicalChecks: [{ name: 'tests', cmd: 'true' }],
@@ -404,6 +415,18 @@ describe('work-result.sh verdicts on an assembled round are unchanged', () => {
     expect(r.verdict!.status).toBe(1)
   })
 
+  test('FAIL: a plan whose spec no longer hashes to args.specHash is a CRITICAL routed to the plan, in the digest the lens reads', () => {
+    const dir = repo({ 'scripts/red.sh': 'echo "1 passed"; exit 0', 'src/a.ts': 'a' })
+    const r = round(roundArgs(dir, { specHash: 'b'.repeat(64) }))
+    expect(r.result.overallPass).toBe(false)
+    expect(r.result.planFindings.map((f: any) => f.severity)).toEqual(['critical'])
+    const row = json(join(r.runDir, 'digest.json')).failures.find((f: any) => f.kind === 'spec')
+    expect(row).toMatchObject({ owner: 'plan', severity: 'critical' })
+    expect(row.output).toContain('b'.repeat(64))
+    expect(readFileSync(join(r.runDir, 'digest.md'), 'utf8')).toMatch(/spec block changed during the round/)
+    expect(r.verdict!.status).toBe(1)
+  })
+
   test('FAIL: a lens that never wrote lens.json is a CRITICAL, not a pass', () => {
     const dir = repo({ 'scripts/red.sh': 'echo "1 passed"; exit 0', 'src/a.ts': 'a' })
     const r = round(roundArgs(dir), null)
@@ -445,7 +468,7 @@ describe('the lens returns schema-validated structured output; farm.sh writes le
     const dir = repo({ 'scripts/red.sh': 'echo "1 passed"; exit 0', 'src/a.ts': 'a' })
     const r = round(roundArgs(dir), null, { so: lensObj })
     const schema = r.rows[0].schema
-    expect(Object.keys(schema.properties).sort()).toEqual(['carried', 'dispositions', 'findings', 'routes'])
+    expect(Object.keys(schema.properties).sort()).toEqual(['carried', 'dispositions', 'findings', 'problems', 'routes'])
     expect(schema.required).toEqual(['carried', 'findings'])
     expect(schema.properties.findings.items.properties.severity.enum).toEqual(['critical', 'major', 'minor'])
     const i = r.lensArgv.indexOf('--json-schema')

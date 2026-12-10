@@ -15,7 +15,7 @@ argue with a specific row.
 | positive-match-failure-vocabulary | 12 | 14 | 11 | 3 |
 | single-distinct-literal | 9 | 207 | 190 | 17 |
 | existence-only-artifact | 2 | 2 | 2 | 0 |
-| injected-key-never-varied | 17 | 44 | 44 | 0 |
+| injected-key-never-varied | 16 | 44 | 44 | 0 |
 
 **The cited-findings column is the one this repository's suite pins, and the only one re-executed on
 every run.** It counts, per rule, the distinct findings cited in that rule's own section below.
@@ -346,9 +346,8 @@ the `ACTIVE: "PROCESSING"` finding at `skills/cite-check/tests/gemini.test.ts::p
 (`state: getCalls >= 2 ? "ACTIVE" : "PROCESSING"`) together with its three `scratch/` copies. The
 gemini case is doubly wrong: that line exists precisely to vary the state across polls.
 
-**Prose and comments read as configuration (4 findings).** `tests/agent-contract.test.mjs::<file scope>` is a
-comment sentence, "THE DIRECTORY STATES THE SCOPE: `agents/` is auto-discovered…", reported as the key
-`SCOPE`. `tests/bluebook-cites.test.ts::<file scope>` is a comment quoting a DOI, reported as `URL`.
+**Prose and comments read as configuration (4 findings).**
+`tests/bluebook-cites.test.ts::<file scope>` is a comment quoting a DOI, reported as `URL`.
 `tests/test_prose_audit.py::<file scope>` is a fixture comment containing the word "CHANGED:". And
 `skills/work/scripts/dev-lens-contract.test.ts::<file scope>` is a header comment explaining that the suite
 deliberately does **not** read `git show HEAD:`, reported as the key `HEAD` — a finding produced by
@@ -367,11 +366,12 @@ dry-run switch has one meaningful value, and a scope opt-out has none at all; th
 the harness then feeds the script. `WORK_NO_SCOPE` joined on 2026-09-28 when that suite stopped
 using the dry-run flag as its way of observing the committed round and began dispatching for real
 against a stub farm, which needs it alongside `WORK_FARM` — one more key held constant for the same
-reason as the rest, read and false like them. The estimate helper in
-`tests/farm-runner.test.ts::<file scope>` adds three more: the task cap, the session cap and the
-override opt-out (`FARM_TASK_BUDGET`, `FARM_SESSION_BUDGET`, `FARM_BUDGET_OVERRIDE`), all configuring
-the stubbed runner rather than the behaviour under test; its session identity, once a fourth, is now
-set in three literals and no longer fires.
+reason as the rest, read and false like them. The session cap in
+`tests/farm-runner.test.ts::FARM_SESSION_BUDGET still sets the run cap when FARM_RUN_BUDGET is unset`
+adds one more (`FARM_SESSION_BUDGET`), configuring the stubbed runner rather than the behaviour under
+test. That suite's estimate helper once added the task cap and the override opt-out
+(`FARM_TASK_BUDGET`, `FARM_BUDGET_OVERRIDE`) as well, and its session identity as a fourth; each is now
+set in more than one literal and no longer fires.
 
 One of these is worth calling out because it is the rule's own target shape, correctly handled by
 the test. `skills/work/scripts/compose-goal.test.ts::WORK_GOAL_MAX_HOURS still settles a goal composed before the switch` sets `CRAFT_GOAL_MAX_HOURS: '2'` once, and

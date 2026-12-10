@@ -152,7 +152,7 @@ Trusted papers first (confirmed then resolved), then unresolved, then non-truste
 
 ## IRON LAW: Always Use the CLI Binary
 
-**NEVER use `mcp__consensus__search`. ALWAYS use the `~/projects/consensus-cli/consensus` binary. This is not negotiable.**
+**Never use `mcp__consensus__search`. Always use the `~/projects/consensus-cli/consensus` binary. This is not negotiable.**
 
 The MCP tool is rate-limited to 3 results per search and requires a free account. The CLI binary drives the signed-in enterprise session in the CDP browser and returns up to 100 results.
 

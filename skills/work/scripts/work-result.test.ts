@@ -246,6 +246,49 @@ describe('work-result.sh accepts a well-formed gate return', () => {
   })
 })
 
+// `problems`: a leg naming a broken task or environment. Printed after the score table, never gated,
+// so its presence, absence or shape never moves the exit code.
+describe('work-result.sh prints the problems legs reported', () => {
+  const TWO = [
+    { leg: 'implement:T1', what: 'input path missing', tool: 'Read' },
+    { leg: 'lens', what: 'credential rejected', tool: 'Bash', error: 'HTTP 401' },
+  ]
+
+  test('a PASS carrying problems prints the heading with the count and one line per entry, and still exits 0', () => {
+    const r = runJson({ ...valid(), problems: TWO })
+    expect(r.code).toBe(0)
+    const lines = r.stdout.split('\n')
+    const at = lines.indexOf('Problems reported by legs (2):')
+    expect(at).toBeGreaterThan(-1)
+    expect(lines.slice(at + 1, at + 3)).toEqual(['- implement:T1: input path missing', '- lens: credential rejected'])
+  })
+
+  test('a FAIL carrying problems still exits 1 and prints them', () => {
+    const r = runJson({ ...validFail(), problems: TWO.slice(0, 1) })
+    expect(r.code).toBe(1)
+    expect(r.stdout).toContain('Problems reported by legs (1):\n- implement:T1: input path missing')
+  })
+
+  test('an old result with no problems key, or an empty one, prints no problems heading', () => {
+    for (const extra of [{}, { problems: [] }]) {
+      const r = runJson({ ...valid(), ...extra })
+      expect(r.code).toBe(0)
+      expect(r.stdout).toContain('verdict: PASS')
+      expect(r.stdout).not.toContain('Problems reported')
+    }
+  })
+
+  test('a malformed problems value or entry neither refuses nor changes the exit code', () => {
+    for (const bad of ['oops', 3, {}, null]) {
+      const r = runJson({ ...valid(), problems: bad })
+      expect({ bad, code: r.code, heading: r.stdout.includes('Problems reported') }).toEqual({ bad, code: 0, heading: false })
+    }
+    const r = runJson({ ...valid(), problems: ['a bare string', { leg: 'verify:T1', what: 'fixture dir absent' }] })
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('Problems reported by legs (2):\n- ?: ?\n- verify:T1: fixture dir absent')
+  }, 240_000)
+})
+
 /**
  * THE WORKFLOW TOOL'S ENVELOPE.
  *

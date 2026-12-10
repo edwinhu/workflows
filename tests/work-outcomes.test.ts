@@ -337,6 +337,33 @@ describe('verdict lines: a passing verifier is not enough', () => {
   })
 })
 
+// ------------------------------------------------------------------ problems: a count per row
+
+describe("row lines: problems counts the task's own implement and verify legs", () => {
+  const ARGS = { tasks: [task('T1'), task('T10')] }
+  const BASE = {
+    overallPass: true, verdict: 'PASS', red: [],
+    verified: [{ id: 'T1', pass: true }, { id: 'T10', pass: true }],
+  }
+  const count = (path: string) => Object.fromEntries(rows(path).map(r => [r.rowId.split(':').pop(), r.problems]))
+
+  test('a leg label counts only for its exact task id, never a task whose id it prefixes', async () => {
+    const f = runDir('prob-run', ARGS, { ...BASE, problems: [
+      { leg: 'implement:T10', what: 'a' }, { leg: 'verify:T10', what: 'b' }, { leg: 'implement:T1', what: 'c' },
+    ] })
+    expect((await outcomes(f)).code).toBe(0)
+    expect(count(f.outcomes)).toEqual({ T1: 1, T10: 2 })
+  })
+
+  test('an old result with no problems key, or a malformed one, writes problems 0 and still exits 0', async () => {
+    for (const extra of [{}, { problems: 'oops' }, { problems: { leg: 'implement:T1' } }, { problems: [null, 'implement:T1', 5] }]) {
+      const f = runDir('prob-old', ARGS, { ...BASE, ...extra })
+      const r = await outcomes(f)
+      expect({ extra, code: r.code, counts: count(f.outcomes) }).toEqual({ extra, code: 0, counts: { T1: 0, T10: 0 } })
+    }
+  })
+})
+
 // --------------------------------------------------------------------- the real trimmed run
 
 describe('a trimmed real result.json (.work/1001-farm-routing, round 1)', () => {

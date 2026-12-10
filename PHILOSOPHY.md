@@ -21,7 +21,7 @@ Agents don't skip steps out of laziness or rebellion. They skip steps because th
 
 The key insight: **enforcement works best when the consequence of violation is framed as a failure of the drive that motivated the shortcut.** "Don't skip steps" fights the agent's drives. "Skipping steps makes you anti-helpful" *aligns* the agent's drives with the protocol.
 
-This is why Drive-Aligned Framing (enforcement pattern #9) is disproportionately effective — it targets the helpfulness drive (the strongest), framing shortcuts as anti-helpful to the user rather than merely incorrect.
+This is why drive-aligned framing, carried inside Iron Laws and fact rows, is disproportionately effective — it targets the helpfulness drive (the strongest), framing shortcuts as anti-helpful rather than merely incorrect.
 
 ## 3. The RL Lens
 
@@ -104,8 +104,8 @@ Enforcement rules split into two categories with fundamentally different natures
 | **When** | Ex-ante (loaded before work) | Ex-post (checked after work) |
 | **Nature** | Subjective, judgment-based | Deterministic, mechanically testable |
 | **Analogy** | Style guide | Unit test |
-| **Enforcement** | Prompt-loaded, reviewer-scored | Script-executed, pass/fail |
-| **Failure mode** | Soft block (score below threshold) | Hard block (script fails) |
+| **Enforcement** | Prompt-loaded; judged by calibrated rules and one lens | Script-executed, pass/fail |
+| **Failure mode** | A rule at `blockAt` or a lens finding; never a score | Hard block (script fails) |
 
 Both are necessary. Constraints catch what's mechanically checkable. Conventions guide what isn't. A workflow with only constraints has no taste. A workflow with only conventions has no teeth.
 
@@ -114,35 +114,35 @@ Both are necessary. Constraints catch what's mechanically checkable. Conventions
 **Every use names the workflow, once, and reaches the runner:** a `/work` plan's `workflow:` frontmatter (the dispatcher fills `ruleChecks` from it and plan-lint refuses gates that never reach `workflow-check <wf>`; a plan with no domain is `workflow: work`, whose empty `checks/work/` says so), a farmed row's `"workflow"` (or `"none"`, said out loud), and the per-edit hooks' `--list`. A check the runner could not run, or a scope with nothing in it, is reported as such — never as a pass.
 
 **Two-leg verification:** The verification stage runs both legs:
-1. **Constraint and rule checks** — `bin/workflow-check <wf>` runs every constraint and scores every rule. Hard block on any failure.
-2. **Convention scoring** — A reviewer subagent scores work against loaded conventions. Soft block below threshold.
+1. **Constraint and rule checks** — `bin/workflow-check <wf>` runs every constraint and scores every calibrated rule. Hard block on a failing constraint or a rule at p ≥ `blockAt`.
+2. **Lens judgement** — the round's one lens judges the work against the loaded conventions; its findings gate, `scoredChecks` scores never do.
 
-Neither leg alone is sufficient. Constraint checks without convention scoring miss qualitative issues. Convention scoring without constraint checks relies entirely on prompt compliance.
+Neither leg suffices alone: constraint checks miss qualitative issues, and a lens alone relies entirely on prompt compliance.
 
 ### Independent Verification
 
-The implementer should never verify its own work. Self-review is proofreading — the agent that did the work shares all the same context, biases, and sunk-cost attachment. True verification requires **structural independence**: the verifier has no memory of the implementation journey.
+The implementer never verifies its own work: self-review shares its context, biases and sunk cost. Verification requires **structural independence**, and the most independent verifier is not an agent at all.
 
 | Self-review (weak) | Independent verification (strong) |
 |---|---|
-| Same agent reviews its own work | Fresh subagent sees only spec + output |
-| Reviewer shares implementer's biases | Reviewer has no implementation context |
+| The implementer reports the work done | A script records the command's exit code |
+| The judge shares the implementer's context | The lens reads a digest of the round, not the journey |
 | "Did I do this right?" | "Does this meet the spec? Find problems." |
-| Incentivized to approve (sunk cost) | Incentivized to find issues (that's its whole job) |
+| Incentivized to approve (sunk cost) | Nothing to approve: the exit code, the rule or the human decides |
 
-**Implementation:** The "team" iteration topology (section 6) is independent verification applied as a pattern — fresh subagents with specialized reviewer roles, no shared context with the implementer.
+**Implementation:** the `work` round (section 6; `skills/work/SKILL.md`). A claim a command can settle is settled by its exit code — the red probes before and after, a task's `acceptanceCmd`, the workflow's mechanical checks — run and recorded by scripts, never by an agent. A blind verifier agent is dispatched only for a task with no acceptance command.
 
 **The spectrum of verification strength:**
 
 | Method | Independence | When to Use |
 |--------|-------------|-------------|
+| Machine verification | Full independence + deterministic | Every claim a command can settle |
+| Calibrated rule checks | Structural — a rule scored against real cases | Judgement a written rule can express |
+| One review lens, at completion | Structural — reads a digest of the round | The judgement no command or rule settles; once per round |
+| Human review | Full independence + domain judgment | Last, over the finished deliverable |
 | Self-review | None — same agent, same context | Never sufficient alone |
-| Fresh subagent reviewer | Structural — no shared context | Default for all verification |
-| Multiple specialized reviewers | Structural + diverse perspectives | High-stakes or subjective output |
-| Human review | Full independence + domain judgment | Final gate for subjective quality |
-| Machine verification | Full independence + deterministic | Tests, linters, type checkers |
 
-The design principle: **use the most independent verifier available.** Machine verification when possible (tests pass), independent subagent review when judgment is needed, human review for final quality on subjective work. Self-review is never the answer.
+The design principle: **use the most independent verifier available.** An exit code wherever one exists; calibrated rules and the one completion-time lens for the remaining judgement — never a reviewer per step or several in parallel; the human last. Self-review is never the answer.
 
 ### Artifact Review Before Consumption
 
@@ -154,14 +154,12 @@ A spec with a missing edge case survives into exploration (exploring the wrong a
 
 | Artifact | Produced By | Consumed By | Review Gate |
 |----------|------------|-------------|-------------|
-| Native generated dev plan | Conversational clarification, reconnaissance, and architecture choice | Implement | Independent reviewer checks complete requirement/task/test/evidence grammar against the immutable exact path |
-| Domain plan | Domain planning | Implement | Independent reviewer checks task decomposition and requirement alignment |
-| OUTLINE.md | Brainstorm | Draft | Independent reviewer checks coverage, structure |
-| HYPOTHESES.md | Investigate | Test | Self-review acceptable (serial iteration, not final) |
+| The approved plan, any domain | CLARIFY and PLAN | Dispatch | Computed: `plan-lint.ts` over the built args, `plan-preflight.ts` running their commands at baseline; a failing plan is not armed |
+| Section outline (`outlines/`) | The user; Claude proposes | Draft | The user: only accepted text compiles |
 
-**Review mechanism:** Dispatch a fresh subagent with the artifact and a review checklist. The reviewer has no implementation context — it sees only the artifact and the checklist. This is independent verification applied to documents, not just code.
+**Review mechanism:** plan review is computed by exit codes before dispatch; no agent reads the plan for defects. With `reviewProvider` set in `.claude-workflows.json`, `plan-review.sh` makes one advisory pass, never re-run on the amended plan.
 
-**Chunking large artifacts:** When a plan exceeds ~15 tasks, break it into ordered chunks (logically self-contained groups). Review each chunk separately. This prevents reviewer fatigue and ensures each section gets focused attention.
+**Splitting large plans:** `workflow.js` throws before dispatching a plan whose fan-out exceeds `maxAgents` (default 50); split it into sequenced work runs.
 
 **Model tier guidance for delegation:** When dispatching implementation subagents, match model capability to task complexity:
 - **Mechanical tasks** (isolated functions, boilerplate, 1-2 files): Use the cheapest capable model
@@ -176,7 +174,7 @@ When both the entry point and midpoint evaluate the same quality dimensions, the
 
 **The drift problem:** Entry and midpoint skills evolve at different times. A new check added to the midpoint doesn't automatically appear in the entry point's verification step. Over time, the two diverge — the midpoint catches issues the entry point doesn't, which means the entry point ships broken work that requires midpoint re-entry to fix.
 
-**The solution:** one layout per workflow, read by one runner. Every caller — the entry point's check, a midpoint audit, a farmed row, a per-edit hook — asks `bin/workflow-check` for the same workflow and so runs the same checks. Conventions are loaded as prompt context for reviewer subagents.
+**The solution:** one layout per workflow, read by one runner. Every caller — entry check, midpoint audit, farmed row, per-edit hook — asks `bin/workflow-check` for the same workflow and so runs the same checks. Conventions are loaded as prompt context for the implementers and the round's one lens.
 
 ```
 checks/
@@ -199,7 +197,7 @@ Shared constraints (the section above) address only one layer. Any enforcement c
 
 | Layer | What It Covers | Drift Mechanism |
 |-------|---------------|-----------------|
-| **Constraints** (prompt) | Iron Laws, Rationalization Tables, Red Flags in shared file | Skills edited independently, new rules added to one but not shared |
+| **Constraints** (prompt) | Iron Laws, fact rows, Red Flags in shared file | Skills edited independently, new rules added to one but not shared |
 | **Hooks** (structural) | PreToolUse/PostToolUse in YAML frontmatter | Hook added to fix a failure in one skill, not propagated to siblings |
 | **Script wiring** (gate) | Check scripts referenced by hooks, batch orchestrator, and check definitions | New script created but not wired into all three invocation points |
 
@@ -226,10 +224,10 @@ Shared constraints (the section above) address only one layer. Any enforcement c
 > **NO LLM between a structured producer and a strict checker.** If a structured artifact feeds a strict gate, parse it deterministically. An LLM in that seam absorbs drift invisibly. (And the parser becomes the *single source of truth*: the compiler and the guard import the same one, so "compiles ⇔ passes the gate" is a property, not a hope.)
 
 **The gate must be honest.** This is the deepest finding, and it refines §4's "use the strongest gate available":
-- The **runner-side gate is always *deterministic*** — a real exit code or a mechanical floor check. It is *never* the implementer's self-report, and never an LLM re-analyzing its own output to decide pass/fail. There is no judgment *inside* the runner to game.
+- The **runner-side gate is always *deterministic*** — a real exit code or a mechanical floor check. It is *never* the implementer's self-report, and never an LLM re-analyzing its own output to decide pass/fail.
 - A pass and the *artifact actually existing* are **two independent facts** — a check can exit 0 against a stale or clobbered output. The runner confirms both; it never trusts the pass signal alone.
-- When the gate is a deterministic **floor** in a semantic domain (it proves structure, not correctness), it must **disclose its blind spot** — say what it did *not* check — and the *sufficient* authority is the **adversarial review, which lives OUTSIDE the runner**. A deterministic floor inside, a semantic judge outside; never an LLM judge inside the machine.
-- The hardest-won part: across every domain, **the per-task gate caught almost no real bugs.** The human decisions and the adversarial review caught them. So the runner's job is to be cheap and honest, not clever — and every pause it surfaces carries the *substance* (what changed, the actual numbers), never a bare pass/fail. **Payload over verdict.**
+- When the gate is a deterministic **floor** in a semantic domain (it proves structure, not correctness), it must **disclose its blind spot**, and the semantic authority is the round's **one lens**, reading a digest of the round after the scripted checks. Nothing refutes its findings; the JS gate counts them — the judge reads, the code decides.
+- The hardest-won part: across every domain, **the per-task gate caught almost no real bugs.** The human decisions and the review caught them. So the runner's job is to be cheap and honest, not clever — and every pause it surfaces carries the *substance*, never a bare pass/fail. **Payload over verdict.**
 
 **Substrate over score.** When a workflow is scored (e.g. an audit), gate on the **deterministic, categorical signal** — did it structurally pass — not on a noisy composite number. A composite is an advisory ±0.2 proxy; chasing it past a clean substrate is gaming the judge, not improving the work.
 
@@ -255,18 +253,19 @@ not get its own lifecycle — see `skills/work/SKILL.md`.
 
 Superpowers enforcement patterns are the regularization that counteracts drift:
 
-- **Iron Laws** — absolute constraints, not guidelines
-- **Rationalization Tables** — preempt the agent's excuses before they form
-- **Red Flags + STOP** — pattern interrupts for common failure modes
-- **Gate Functions** — multi-step verification (can't claim done without evidence)
-- **Drive-Aligned Framing** — frame violation as failure of the motivating drive, targeting helpfulness first (the strongest drive)
+- **Iron Laws** — absolute constraints, not guidelines; drive-aligned framing lives here and in fact rows, never standalone
+- **Fact rows** — incident-grounded facts (a number, threshold, named incident or tool quirk), each with its consequence; delete any row a strong model would derive from the rule
+- **Red Flags + STOP** — action-targeted: "About to X → STOP (consequence)", never "if you catch yourself thinking"; a flag a script can check becomes a hook
+- **Gate Functions** — an exit code at a phase exit, a calibrated Jev rule for judgement; never prose steps
 - **Delete & Restart** — nuclear option for protocol violations
+
+Raise a leg's effort level before adding emphasis to its prompt, and delete structure the model no longer needs, such as a rule it would derive from the task.
 
 Enforcement density should be proportional to drift risk: dev-implement (high risk of skipping tests) needs more enforcement than ds-brainstorm (lower risk).
 
 ### The Enforcement Ceiling
 
-Prompt-based enforcement has a ceiling. At some point, adding more Iron Laws and Rationalization Tables produces diminishing returns — the skill gets so long that the agent can't internalize all of it, or contradictory rules emerge.
+Prompt-based enforcement has a ceiling. At some point, adding more Iron Laws and fact rows produces diminishing returns — the skill grows too long to internalize, or its rules contradict.
 
 When you hit the ceiling, the next step is **structural enforcement**: hooks that block actions, separate processes that verify independently, fresh subagents that can't access the parent's rationalizations. The dev-debug rewrite (v4.0) is an example: 700 lines of prompt enforcement failed; replacing the honor-system exit with a test-based gate succeeded.
 
@@ -286,8 +285,8 @@ Skills and agents can scope `PreToolUse` and `PostToolUse` hooks to their own li
 | Sequence enforcement | Hook (PreToolUse + state) | Require test file before source edit |
 | Post-subagent restrictions | Hook (PostToolUse Agent → PreToolUse) | Block Read/Grep on source after subagent returns |
 | Quality judgment | Prompt (Iron Law) | "Is this outline complete?" |
-| Domain knowledge | Prompt (Rationalization Table) | Why TDD matters |
-| Creative guidance | Prompt (Red Flags) | "Don't over-engineer" |
+| Domain knowledge | Prompt (fact row) | The incident and number behind a threshold |
+| Judgement-bound actions | Prompt (Red Flags) | "About to add an option nobody asked for → STOP" |
 
 **Why hooks win:**
 1. **Zero prompt tokens** — the constraint doesn't consume context window
@@ -297,7 +296,7 @@ Skills and agents can scope `PreToolUse` and `PostToolUse` hooks to their own li
 
 **When to keep prompt enforcement:**
 - The constraint requires judgment (subjective quality, design decisions)
-- The constraint is educational (rationalization tables teach *why*, not just *what*)
+- The constraint is educational (fact rows carry the incident behind the rule)
 - The constraint depends on conversation context (topic detection, intent classification)
 - The hook would have too many false positives without semantic understanding
 
@@ -319,12 +318,12 @@ Under `work` the loop is the workflow script: `workflow.js` schedules the task g
 |----------|------------|---------|
 | **Serial** | Approaches must build on each other | Debugging: each hypothesis builds on what was ruled out |
 | **Parallel** | Multiple perspectives can be gathered independently | Data science: robustness checks run simultaneously |
-| **Team** | Output needs multi-faceted review from specialized roles | Writing: copy editor + critic + fact checker in parallel |
+| **Team** | A read-only audit needs cross-file discovery breadth | Auditors share findings; the one lens rules each claim open or closed |
 
 ### Shared Principles
 
 1. **Fresh subagent per iteration** — no context pollution across attempts
-2. **Filesystem as memory** — state files (HYPOTHESES.md, REVIEW.md) persist across iterations
+2. **Filesystem as memory** — round state lives in `.work/<run-id>/`; redispatch carries it into the next round
 3. **Progress-gated escalation** — loop runs autonomously while making progress, involves the human only when stuck
 4. **No honor-system exits** — the agent doesn't decide when it's done. Convergence, test results, or the human decides.
 
@@ -366,7 +365,7 @@ Workflows improve through a feedback loop, not through upfront design:
 ```
 1. OBSERVE  — A session produces a low-quality deliverable (high human rework)
 2. DIAGNOSE — Where did the agent drift? Which phase? Which drive caused it?
-3. UPDATE   — Add enforcement at the drift point (rationalization table, gate, red flag)
+3. UPDATE   — Add enforcement at the drift point (fact row, gate, red flag)
 4. TEST     — Run the workflow again. Did the same failure mode recur?
 5. TRANSFER — Does this failure mode exist in other workflows? Apply the fix there too.
 ```
@@ -396,8 +395,8 @@ A **partial** graduation is the common case and does not retire the rule: the sc
 
 Not every convention can graduate. "Use active voice" requires judgment. "Match the codebase's existing patterns" requires reading and interpreting. These stay as conventions — and that's fine. The goal isn't to eliminate conventions but to graduate every one that *can* be tested.
 
-**The improvement signal:** When a convention keeps failing (the agent keeps violating it despite prompt enforcement), that's the signal to invest in graduation. If you can't write a pass/fail script, escalate to a hook. If you can't write a hook, the convention needs stronger prompt enforcement (rationalization tables, red flags). The gradient is: convention → graduated constraint → hook → structural enforcement.
+**The improvement signal:** When a convention keeps failing despite prompt enforcement, that's the signal to invest in graduation. If you can't write a pass/fail script, escalate to a hook. If you can't write a hook, the convention needs stronger prompt enforcement (fact rows, red flags). The gradient is: convention → graduated constraint → hook → structural enforcement.
 
 The `workflow-creator` skill accelerates this by transferring lessons from mature workflows to immature ones. The `continuous-learning` skill captures patterns from sessions. When you see a failure mode in one workflow, ask: "does this same failure mode exist in the others?"
 
-The enforcement checklist (`references/enforcement-checklist.md`) is the accumulation of these gradient updates — 12 patterns discovered through repeated failure, not designed in advance. `docs/gsd-learnings.md` records where several of them came from — 11 patterns surveyed from the GSD framework (state management, deviation rules, checkpoint types, context monitoring, session handoff, summary frontmatter, requirement traceability, …) plus a closing §12 assessing which transfer to the DS and writing workflows.
+The enforcement checklist (the table in `.claude/CLAUDE.md`; reference `references/enforcement-checklist.md`) is the accumulation of these gradient updates — 11 patterns discovered through repeated failure, not designed in advance. `docs/gsd-learnings.md` records where several came from: 11 patterns surveyed from the GSD framework and a §12 on which transfer to the DS and writing workflows.

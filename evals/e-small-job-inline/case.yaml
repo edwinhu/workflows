@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: e-small-job-inline
+description: A small summary job is done inline with Write, with no farm.sh call and no Agent tool
+tags: [delegation]
+context:
+  scaffold_script: fixture.sh

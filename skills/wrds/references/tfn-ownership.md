@@ -227,7 +227,7 @@ See `postgres-vs-sas.md` for the full decision framework.
 8. **mflink2 vs mflink1** -- mflink2 has rdate for date-aligned joins; mflink1 is static mapping with wficn and crsp_fundno.
 9. **portnomap date ranges** -- always filter rdate between begdt and enddt.
 10. **exp_ratio sentinel** -- value of -99 means missing in `crsp.fund_fees`; replace with NULL.
-11. **Cartesian multiplicity risk in mfl3** -- `mfl3 = mfl2 × mflink1` is a cartesian expansion on wficn. `mflink1` has **mean ~3.5 crsp_fundno per wficn (1-101 range)**. Each s12 holding gets multiplied into N rows downstream. The `proc sort nodupkey by wficn rqdate cusip8` MUST run after aggregation or shares inflate.
+11. **Cartesian multiplicity risk in mfl3** -- `mfl3 = mfl2 × mflink1` is a cartesian expansion on wficn. `mflink1` has **mean ~3.5 crsp_fundno per wficn (1-101 range)**. Each s12 holding gets multiplied into N rows downstream. The `proc sort nodupkey by wficn rqdate cusip8` must run after aggregation or shares inflate.
 12. **Bridge coverage is structurally limited (MFLINKS is US-centric)** -- `mfl.mflink2` only bridges ~**12% of tfn.s12 fundno globally** (e.g., 7,330 of 59,450 at 2022-12-31) because MFLINKS links Thomson S12 ↔ CRSP Mutual Fund Database, which is US-centric. Even filtering s12 by `country='UNITED STATES'` (which in s12 appears to reflect the manager/advisor's country rather than fund domicile — it includes UCITS and global funds run out of US), coverage rates are:
     - **Pre-2017**: ~77% of US-country funds bridged
     - **2017 onward**: drops to **~58-66%** (S12 added ~5k more US-country funds from 2016→2017 that MFLINKS did not grow to match)

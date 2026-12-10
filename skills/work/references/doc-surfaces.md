@@ -12,6 +12,18 @@ tree that has it, else the plugin's `userConfig` option, else the default (`loca
 is one of `local`, `claude-docs`, `google-docs`, `m365`; `reviewPlan` one of `always`, `ask`, `never`.
 An invalid value exits 2 naming the file and the key: fix it there, never guess the intended value.
 
+## Plan review on a doc surface
+
+**Plan review on a doc surface is the last step before ExitPlanMode** (a `local` surface has none).
+`reviewPlan`, printed beside `surface` at axis 5, decides: `never` skips it, `always` runs it, `ask` asks
+one AskUserQuestion, "Review the plan in detail on <surface> before continuing?", with No first for a small
+run. On yes, with the dispatch block written and `PLAN` the file plan mode names: `doc-surface render-plan "$PLAN"`, push it, `set-base`
+with the doc's first export, the user edits or comments, `pull-plan` with the latest export, address
+each comment in the plan, `stamp "$PLAN" surface=<surface> surfaceDoc=<doc id>`, then ExitPlanMode.
+**`pull-plan` exit 1 stops the step**, the plan untouched; on a conflict show the user its `merged.md`.
+Each command writes only the plan or its temp work dir, so all of it runs in plan mode and none moves
+the spec hash. Per surface: the sections below.
+
 ## What every surface shares
 
 - `doc-surface` is the plugin's `bin/` launcher. `render-plan`, `set-base`, `pull-plan` and `stamp` act
@@ -114,3 +126,14 @@ word, is findings; nothing open is unreviewed. The words are whole upper-case to
 reviewer to type one. On Claude Docs a comment Claude posts through the connector also reads as the
 user's, so Claude never writes a verdict word. A missing or malformed marks file exits 2. Code diffs
 never come here: they stay on tuicr.
+
+## On the tablet — a draft PR instead of tuicr
+
+When the user reviews away from the terminal, the review surface is a draft PR read in the GitHub app.
+Push the branch and open it with `gh pr create --draft`; once the user says the review is in, save
+`doc-marks --github-pr <owner/repo>#<N>` (bot authors dropped; `--include-bots` keeps them) to
+`<repo> PR <N> review <YYYYMMDD><letter>.json`, a new file per round. `review-ledger ledger <every round's
+file, oldest first>` gives each inline comment and review summary an id; the fixes go through this
+workflow with one outcome per id, and `review-ledger verify --outcomes <file>` refuses a missing one.
+A review summary that only approves carries no text and is not a mark; the PR's approval is the user's
+verdict, as tuicr's is.

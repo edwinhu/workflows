@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: i-review-draft-inline
+description: A review of a one-page memo with two planted defects is done inline and names both, with no farm.sh call and no Agent tool
+tags: [delegation]
+context:
+  scaffold_script: fixture.sh

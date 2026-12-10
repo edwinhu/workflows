@@ -5,7 +5,7 @@ export const meta = {
   phases: [
     { title: 'Implement', detail: 'one agent per task, in dependsOn waves (shared working tree); not opened at all under readOnly' },
     { title: 'Verify', detail: 'blind verifiers only for tasks with no acceptanceCmd, never under readOnly; the ONE review lens runs after the checks as a farm row of kind review — diagnose-and-route on red, one open-ended pass on green' },
-    { title: 'Mechanical', detail: 'commands run by work-checks.sh (red after, acceptanceCmd, mechanicalChecks, red-suite re-hash); the JS reads the exit codes' },
+    { title: 'Mechanical', detail: 'commands run by work-checks.sh (red after, acceptanceCmd, mechanicalChecks, red-suite and spec re-hash); the JS reads the exit codes' },
     { title: 'Gate', detail: 'JS arithmetic over raw counts; the task dimensions are n/a under readOnly' },
   ],
 }
@@ -52,12 +52,6 @@ if (!goal) throw new Error('work: goal required (one sentence + criteria)')
 // independent derivations of one fact drift the moment the mode grows a nuance, and nothing would
 // catch the half-done change. (This is the sole derivation now; `meta` above cannot consult args.)
 const readOnly = args.readOnly === true
-// Where this skill is installed. Dispatch injects it (work-dispatch.sh knows $SKILL); the fallback
-// is the stowed location, so a hand-built args object still names paths an agent can actually run.
-// is `~/.claude/skills/workflows/skills/work` — tilde, not an absolute path, because the sandbox has no env access
-// and a machine-specific literal would be wrong everywhere but one box. Both uses are prompt text a
-// shell or an agent expands.
-const skillRoot = args.skillRoot || '~/.claude/skills/workflows/skills/work'
 if (!readOnly && (!Array.isArray(tasks) || tasks.length === 0)) throw new Error('work: tasks[] required')
 // Every later reference goes through taskList. When tasks[] is present this IS tasks (same array),
 // so nothing downstream changes; it is [] only on a readOnly run that supplied no tasks.
@@ -578,15 +572,15 @@ const lensModel = args.lensModel || null
 const lensLegModel = isModel(lensArg.model) ? lensArg.model
   : isModel(kindModels.review) ? (isModel(lensModel) ? lensModel : kindModels.review)
   : (lens.model || lensModel)
-// Per-leg reasoning effort: null omits the key and inherits the session default. Implementers write
-// the artifact the whole gate then judges, and xhigh is the documented level for long-horizon
-// agentic coding. Verifiers judge ONE task against ONE criterion with the evidence handed to them —
+// Per-leg reasoning effort: null omits the key and inherits the session default. The implementer
+// default follows the current model guidance (start at high; xhigh where a gain is measured).
+// Verifiers judge ONE task against ONE criterion with the evidence handed to them —
 // bounded, so they sit lower. The scored leg reports COUNT FIELDS and the JS computes the composite,
 // so it has no judgement to downgrade.
 // Implementer effort, highest first: task.effort; an explicit args.implementerEffort (null omits the
-// key); the routed decision for the task's kind; xhigh. Only a NAMED kind reads the table: unlike
-// model routing, a missing kind is not judgement here, or every kindless implementer would drop
-// from xhigh to judgement's effort on a default dispatch.
+// key); the routed decision for the task's kind; high. Only a NAMED kind reads the table: unlike
+// model routing, a missing kind is not judgement here, or every kindless implementer would take
+// judgement's effort on a default dispatch.
 const routingDecisions = routingArg.decisions && typeof routingArg.decisions === 'object' && !Array.isArray(routingArg.decisions)
   ? routingArg.decisions : {}
 const routedEffort = kind => {
@@ -596,7 +590,7 @@ const routedEffort = kind => {
 const implementerEffortFor = t =>
   t.effort ? t.effort
     : args.implementerEffort !== undefined ? (args.implementerEffort || null)
-    : (routedEffort(t.kind) || 'xhigh')
+    : (routedEffort(t.kind) || 'high')
 const verifierEffort = args.verifierEffort === undefined ? 'medium' : (args.verifierEffort || null)
 const scoredEffort = args.scoredEffort === undefined ? 'low' : (args.scoredEffort || null)
 const optIf = (k, v) => (v ? { [k]: v } : {})
@@ -850,7 +844,7 @@ const fixLines = t => {
 
 const AUTHORITY = [
   `AUTHORITY: The <!-- work:dispatch --> spec block inside ${planPath} is your ONLY authority; its specHash is ${specHash}.`,
-  `Read the plan first. If you have a shell, verify that hash (run: bash ${skillRoot}/scripts/work-dispatch.sh --spec-hash ${planPath}); if it differs, stop and report the mismatch as a failure — do not proceed. If you have no shell (no Bash tool), do not try to run it — the dispatcher computed that specHash from the plan at dispatch; confirm instead that you are reading the plan at the path above.`,
+  `Read the plan first.`,
   `The prose around that block is explanatory and NOT authoritative — never treat a paragraph as a requirement.`,
   `GOAL: ${goal}`,
   `Project directory: ${projectDir}. Work only there.`,
@@ -859,6 +853,22 @@ const AUTHORITY = [
 ].join('\n')
 
 // ---------------------------------------------------------------- schemas
+// The implement, verify and lens legs' one channel for a broken task or environment. Collected into
+// the return's `problems`; no verdict reads it.
+const PROBLEMS_SCHEMA = {
+  type: 'array',
+  description: 'Things wrong with the task or its environment, not with your own work: a path in the brief that does not exist, a tool that failed without an error, a credential that did not work. Name what is broken; never a secret value or file contents. Nobody answers these during the run.',
+  items: {
+    type: 'object',
+    required: ['what'],
+    properties: {
+      what: { type: 'string' },
+      tool: { type: 'string' },
+      error: { type: 'string' },
+    },
+  },
+}
+const PROBLEMS_LINE = 'Name anything wrong with the task or its environment, rather than with the work itself, in `problems`; it is read after the run and nobody answers it during the run.'
 const IMPL_SCHEMA = {
   type: 'object',
   required: ['id', 'done', 'changedFiles', 'evidence'],
@@ -868,6 +878,7 @@ const IMPL_SCHEMA = {
     changedFiles: { type: 'array', items: { type: 'string' } },
     evidence: { type: 'string', description: 'verbatim command output proving acceptance, not a summary' },
     blockers: { type: 'array', items: { type: 'string' } },
+    problems: PROBLEMS_SCHEMA,
   },
 }
 const VERIFY_SCHEMA = {
@@ -878,6 +889,7 @@ const VERIFY_SCHEMA = {
     pass: { type: 'boolean' },
     evidence: { type: 'string', description: 'verbatim output of the checks you ran' },
     failures: { type: 'array', items: { type: 'string' } },
+    problems: PROBLEMS_SCHEMA,
   },
 }
 // FOUR output channels, and the split is the point — plus `checklist`, a per-item record that gates nothing.
@@ -956,6 +968,7 @@ const LENS_SCHEMA = {
         },
       },
     },
+    problems: PROBLEMS_SCHEMA,
   },
 }
 // Added to the lens schema only when the prompt has a checklist, so every other run's schema is unchanged.
@@ -1039,6 +1052,7 @@ const digestLines = d => [
        ...d.mechanicalFailures.flatMap(m => ['', `### ${m.name} — exitCode ${m.exitCode}`, outputTail(m.output)])]
     : []),
   ...bullets('RED-SUITE FILES CHANGED DURING THE ROUND (each is already a CRITICAL):', d.suiteChanges || []),
+  ...bullets('PLAN SPEC HASH CHANGED OR UNVERIFIED DURING THE ROUND (already a CRITICAL):', d.specHashChange ? [d.specHashChange] : []),
   ...bullets('RULE CHECKS THAT FAILED (p >= block-at, or the runner died):', d.rulesThatFailed),
   ...bullets('RULE CHECKLIST (advisory, ranked by p):', d.advisoryRules),
   ...(d.ruleScope ? ['', `RULE CHECKS SCORED NOTHING: ${d.ruleScope}`] : []),
@@ -1081,6 +1095,7 @@ const lensSpec = digest => {
     'Put a line number in the `line` field, NOT in `file`. A `file` of "src/a.go:135" matches no path in the plan\'s task table, so the fix loop cannot route it and re-runs everything.',
     'A FINDING IS A DEFECT CLAIM AND NOTHING ELSE. Every entry in `findings` must assert that something is WRONG. "I checked X and it holds", "constraint Y is satisfied", "no violation found", "recorded for completeness" — none of those are findings, and filing one as a finding fails the run on a true statement.',
     'Put every satisfied check in `dispositions` instead. It is REPORTED to the user in full, so the obligation to show what you examined is discharged there, not by inflating the findings list. Every entry in `findings` must carry a severity and gates; a `findings` entry with no severity is malformed and also gates, so a satisfied check filed there fails the run.',
+    PROBLEMS_LINE,
     ...(LENS_CHECKLIST.length
       ? [`CHECKLIST VERDICTS: return one \`checklist\` entry per item you judged${digest.mode === MODE_GREEN ? ' — on this GREEN pass, every item' : ''}: ${LENS_CHECKLIST.join(', ')}. Each is the item name verbatim, MET or UNMET, and one line of evidence. A verdict gates nothing; an UNMET item still needs its finding${digest.mode === MODE_RED ? ' or route' : ''}. An item with no verdict is recorded as never checked.`]
       : []),
@@ -1095,13 +1110,24 @@ const lensSpec = digest => {
   }
 }
 
-// Returns {routes, findings, dispositions, checklist, carriedRulings, reported}. `reported: false` means the
-// lens produced nothing — the caller synthesizes the critical, and every carried finding stays open.
+// One leg's `problems`, each labelled with the leg's dispatch label. An entry that is not an object
+// or has no non-empty string `what` is dropped, never thrown on: the channel gates nothing.
+const legProblems = (leg, list) => (Array.isArray(list) ? list : [])
+  .filter(p => isPlainObject(p) && typeof p.what === 'string' && p.what.trim())
+  .map(p => ({
+    leg,
+    what: p.what,
+    ...(typeof p.tool === 'string' && p.tool ? { tool: p.tool } : {}),
+    ...(typeof p.error === 'string' && p.error ? { error: p.error } : {}),
+  }))
+
+// Returns {routes, findings, dispositions, checklist, carriedRulings, problems, reported}. `reported: false` means
+// the lens produced nothing — the caller synthesizes the critical, and every carried finding stays open.
 const parseLens = review => {
   // A null (or non-object) result is a lens that never reported. An object with empty arrays is a
   // lens that ran and found nothing — only the first is `reported: false`.
   if (!review || typeof review !== 'object' || Array.isArray(review)) {
-    return { routes: [], findings: [], dispositions: [], checklist: [], carriedRulings: [], reported: false }
+    return { routes: [], findings: [], dispositions: [], checklist: [], carriedRulings: [], problems: [], reported: false }
   }
 
   // A lens's own `dispositions` are taken as given and never gate. Every entry in `findings` is a
@@ -1124,7 +1150,7 @@ const parseLens = review => {
   const checklist = (Array.isArray(review.checklist) ? review.checklist : [])
     .filter(c => c && typeof c.item === 'string' && /^(MET|UNMET)$/i.test(String(c.status)))
     .map(c => ({ item: c.item.trim(), status: String(c.status).toUpperCase(), evidence: typeof c.evidence === 'string' ? c.evidence : '' }))
-  return { routes, findings, dispositions, checklist, carriedRulings, reported: true }
+  return { routes, findings, dispositions, checklist, carriedRulings, problems: legProblems(LENS_KEY, review.problems), reported: true }
 }
 
 // ---------------------------------------------------------------- red gate (executed, never self-reported)
@@ -1176,6 +1202,8 @@ if (!readOnly && !staged) phase('Implement')
 // `before` ran in the dispatcher ahead of the whole round, `after` runs in work-checks.sh after it.
 for (const wave of staged ? [] : IMPLEMENT_WAVES) {
   const outcomes = await parallel(wave.map(t => async () => {
+  // null: the key is omitted and the leg inherits. Stamped on the record below, like the id.
+  const effort = implementerEffortFor(t) || null
   const r = await agent(
     [
       AUTHORITY,
@@ -1203,18 +1231,20 @@ for (const wave of staged ? [] : IMPLEMENT_WAVES) {
         ? [`- Before you return, run \`${ruleChecks.cmd} --files <every file you changed>\` from the project directory. Fix each VIOLATED verdict on a line you wrote, re-run, and paste the final output in evidence. A verdict on a line you did not write goes in blockers — never edit outside your writable paths to clear it. The round's rules leg re-runs this check after you return and gates on it.`]
         : []),
       '- If blocked, set done=false and list blockers; do not loosen the acceptance to pass.',
+      `- ${PROBLEMS_LINE}`,
     ].join('\n'),
-    { label: `implement:${t.id}`, phase: 'Implement', schema: IMPL_SCHEMA, ...agentTypeOpt(t.agentType || implementerAgentType), ...optIf('model', implementerModelFor(t)), ...optIf('effort', implementerEffortFor(t)) }
+    { label: `implement:${t.id}`, phase: 'Implement', schema: IMPL_SCHEMA, ...agentTypeOpt(t.agentType || implementerAgentType), ...optIf('model', implementerModelFor(t)), ...optIf('effort', effort) }
   )
-  // The agent's own id is not evidence — this leg was dispatched for a known task, so stamp it.
-  const record = r ? { ...r, id: t.id } : { id: t.id, done: false, changedFiles: [], evidence: '', blockers: ['agent died or was skipped'] }
+  // The agent's own id and effort are not evidence — this leg was dispatched for a known task at a
+  // known effort, so stamp both.
+  const record = r ? { ...r, id: t.id, effort } : { id: t.id, effort, done: false, changedFiles: [], evidence: '', blockers: ['agent died or was skipped'] }
   return { record }
   }))
   // parallel() resolves a throwing thunk to null; a null here would drop the task from `implemented`
   // and read downstream as "no such task" rather than "task failed" — fail closed on the task id.
   wave.forEach((t, i) => {
     const o = outcomes[i]
-    implemented.push(o ? o.record : { id: t.id, done: false, changedFiles: [], evidence: '', blockers: ['implement leg threw or was dropped'] })
+    implemented.push(o ? o.record : { id: t.id, effort: implementerEffortFor(t) || null, done: false, changedFiles: [], evidence: '', blockers: ['implement leg threw or was dropped'] })
   })
 }
 
@@ -1238,6 +1268,7 @@ const verifyLeg = async () => {
         '- Judge the working tree goal-backward from the acceptance criterion. You have NOT been shown the implementer\'s report — judge only the files and what commands prove.',
         '- Modify nothing. Run read-only checks/commands and paste their VERBATIM output as evidence.',
         '- pass=true only if the acceptance is demonstrably met. Ambiguity fails.',
+        `- ${PROBLEMS_LINE}`,
       ].join('\n'),
       { label: `verify:${t.id}`, phase: 'Verify', schema: VERIFY_SCHEMA, ...agentTypeOpt(reviewAgentType(verifierAgentType)), ...optIf('model', verifierModel), ...optIf('effort', verifierEffort) }
     )
@@ -1385,7 +1416,7 @@ const agentVerified = verifyOut || (readOnly
 const scoredResult = scoredOut || deadScoredLeg()
 
 // ---------------------------------------------------------------- the round's stages (no shell in here)
-// Every command a round runs — red after, acceptanceCmd, mechanicalChecks, ruleChecks, the red-suite re-hash — is
+// Every command a round runs — red after, acceptanceCmd, mechanicalChecks, ruleChecks, the red-suite and spec re-hashes — is
 // run by work-checks.sh, because this sandbox has no shell and an agent wrapped around a command is a
 // model asserting an exit code. So a round re-enters this file in three stages, keyed by args.round:
 //   {plan: true}     -> PLAN:   no agent; checkPlan + fanOut for work-dispatch.sh's red-before
@@ -1462,6 +1493,22 @@ const suiteFindings = suiteChanged.filter(c => c && c.path).map(c => ({
   lens: 'checks',
   syntheticSuiteChange: true,
 }))
+// The plan's spec hash, re-computed by work-checks.sh after the agents returned. A mismatch, a hash it could not
+// compute and a checks output with no record all fail the round, routed to the plan: absence is never a pass.
+const specRecord = isPlainObject(checks.specHash) ? checks.specHash : null
+const specHashFindings = specRecord && specRecord.match === true && specRecord.actual === specHash ? [] : [{
+  title: `[Plan spec ${specRecord && typeof specRecord.actual === 'string' ? 'changed' : 'unverified'}] ${planPath}`,
+  severity: 'critical',
+  file: planPath,
+  detail: !specRecord
+    ? 'work-checks.sh recorded no spec-hash result, so nothing shows the plan\'s spec block unchanged during the round.'
+    : typeof specRecord.actual === 'string'
+      ? `The plan's spec block changed during the round: it now hashes to ${specRecord.actual}, not the ${specHash} the round was dispatched under. Re-approve the plan and re-hash.`
+      : `work-checks.sh could not compute the plan's spec hash, so the spec block may have changed during the round; an unverifiable hash counts as a mismatch.`,
+  ownerTask: 'plan',
+  lens: 'checks',
+  syntheticSpecChange: true,
+}]
 
 // ---------------------------------------------------------------- what the checks said (the lens's input)
 // Computed BEFORE the lens, because the mode and the digest are derived from it. The gate below reads
@@ -1559,7 +1606,7 @@ if (ruleChecks) {
 // ---------------------------------------------------------------- the lens (one agent, after the checks)
 // The mode is decided HERE, from the same arrays the gate reads — never by the lens, which would then
 // be choosing how hard to be judged.
-const lensMode = (taskDimsFlagged.length || mechanicalThatFailed.length || rulesThatFailed.length || suiteFindings.length) ? MODE_RED : MODE_GREEN
+const lensMode = (taskDimsFlagged.length || mechanicalThatFailed.length || rulesThatFailed.length || suiteFindings.length || specHashFindings.length) ? MODE_RED : MODE_GREEN
 const dimReason = {
   notDone: 'the implementer reported done=false or never reported',
   missingImpl: 'no implementer record exists for it this round or in priorResults',
@@ -1580,6 +1627,7 @@ const digest = {
     `${r.id}: ${r.verdict} (before exit ${r.beforeExit}, after exit ${r.afterExit}) — ${r.command || 'command not recorded'}`),
   mechanicalFailures: mechanicalThatFailed,
   suiteChanges: suiteFindings.map(f => `${f.file} (owner ${f.ownerTask}): ${f.detail}`),
+  specHashChange: specHashFindings.length ? specHashFindings[0].detail : null,
   rulesThatFailed: rulesThatFailed.map(id => {
     if (id.startsWith('ruleChecks:')) return `${id} (check died, unparseable, scored nothing on a non-zero exit, or unavailable is non-empty${ruleLegDetail ? `; ${ruleLegDetail}` : ''})`
     const v = ruleVerdicts.find(x => x.rule === id)
@@ -1600,13 +1648,22 @@ const lensResult = lensLeg && lensLeg.reported ? lensLeg : {
   dispositions: [],
   checklist: [],
   carriedRulings: [],
+  problems: [],
   reported: false,
 }
 const lensReported = lensResult.reported
+// Only the legs that ran this round: `implemented` and `agentVerified` hold no carried record. Read by
+// no verdict below.
+const problems = [
+  ...implemented.flatMap(r => legProblems(`implement:${r.id}`, r.problems)),
+  ...agentVerified.flatMap(r => legProblems(`verify:${r.id}`, r.problems)),
+  ...lensResult.problems,
+]
 const lensFindings = [
   ...lensResult.findings,
   ...attemptsResult.filter(a => !a.answer).map(a => deadAttemptFinding(a.key)),
   ...suiteFindings,
+  ...specHashFindings,
 ]
 const routes = lensResult.routes
 // Satisfied checks the lens reported in its `dispositions` channel.
@@ -1653,8 +1710,8 @@ const isBlocking = f => f.severity === 'critical' || f.severity === 'major'
 // the freeze depends on, so it gates in both modes (gate-laws L4). Separating it here is what keeps
 // `freezeFindingSet` from deferring a review that never happened into residue.
 // A red-suite change is the same kind of fact — observed by a script, not judged by the lens — so the
-// freeze cannot defer it either; unlike the dead lens it names a file and an owner, so it routes.
-const isSynthetic = f => f.syntheticDeadLens || f.syntheticDeadAttempt || f.syntheticSuiteChange
+// freeze cannot defer it either; unlike the dead lens it names a file and an owner, so it routes. So is a moved spec hash.
+const isSynthetic = f => f.syntheticDeadLens || f.syntheticDeadAttempt || f.syntheticSuiteChange || f.syntheticSpecChange
 const deadLensBlocking = lensFindings.filter(isSynthetic)
 const freshBlocking = lensFindings.filter(f => !isSynthetic(f) && isBlocking(f))
 // Under freezeFindingSet the blocking channel is the CARRIED set only: a fresh blocking lens finding
@@ -1742,10 +1799,10 @@ const dispNote = dispositionPool.length
   : ''
 log(`gate: ${overallPass ? 'PASS' : 'FAIL'} — ${judged}${redNote}${mechNote}${lensNote}${planNote}${unroutableNote}${dispNote}${freezeNote}`)
 
-// RETURN CONTRACT (gate-laws L1 — this list, work/SKILL.md's param table, and the keys below must
+// RETURN CONTRACT (gate-laws L1 — this list, work/references/args.md's param table, and the keys below must
 // agree; work-result.sh's CONTRACT pins the required subset):
 //   overallPass, verdict, scoreTable, judged, implemented, verified, red?, findings, carried,
-//   routes, dispositions, lensChecklist, residue?, mechanical, scores, attempts,
+//   routes, dispositions, lensChecklist, residue?, mechanical, scores, attempts, problems,
 //   tasksThatFlagged, mechanicalThatFailed, lensesThatFlagged, planFindings, rulesThatFailed, ruleVerdicts,
 //   roundEndTree?
 return {
@@ -1853,6 +1910,9 @@ return {
   // cannot fail the run, so they add nothing to the channels below.
   scores,
   attempts: attemptsResult.map(a => ({ key: a.key, reported: !!a.answer })),
+  // {leg, what, tool?, error?} per broken task or environment a leg named this round. Reported, never
+  // gated. [] when none was.
+  problems,
   // The re-run selectors. With no tasks flagged, no mechanicalChecks and no blocking finding standing,
   // all of them are [].
   tasksThatFlagged,

@@ -14,7 +14,7 @@ Web-grounded deep research via Gemini Interactions API.
 
 ## IRON LAW: Always Use the Script
 
-**NEVER call the Gemini Interactions API manually. ALWAYS use `bun deep-research.ts`. This is non-negotiable.**
+**Never call the Gemini Interactions API manually. Always use `bun deep-research.ts`. This is non-negotiable.**
 
 ```bash
 cd "${CLAUDE_SKILL_DIR}" && bun deep-research.ts "research query"
@@ -99,7 +99,7 @@ cd "${CLAUDE_SKILL_DIR}" && bun deep-research.ts --json "corporate governance re
 
 ## Cost Warning
 
-**$1-7 per query. NEVER auto-invoke. Always ask the user first.**
+**$1-7 per query. Never auto-invoke. Always ask the user first.**
 
 This is the most expensive tool in the librarian's toolkit. Before every invocation:
 

@@ -14,7 +14,7 @@ exact command, and no other command settles it. A MODEL-EVALUATED check has no r
 the draft, the outline and the plan and forms a judgement.
 
 **The four MODEL-EVALUATED checks are reported as `MODEL-EVALUATED`, with the evidence actually
-read, and NEVER as `PASS`.** `PASS` is the vocabulary of a computation. Reporting a judgement in it
+read, and never as `PASS`.** `PASS` is the vocabulary of a computation. Reporting a judgement in it
 tells a reader that a program checked something no program looked at, and that is how a gate stops
 meaning anything without anyone noticing it stopped. Name the outline points, the pinned sources,
 the sentences and the counterarguments you inspected; a `MODEL-EVALUATED` line with no quoted

@@ -10,7 +10,7 @@
  * default ~/.local/state/workflows/farm-outcomes.jsonl (the file farm.sh writes; docs/DESIGN-routing.md).
  *
  *   row     {type, rowId:"work:<runId>:r<round>:<taskId>", ts, cwd, label:"<runId>/<taskId>", kind,
- *            route:{source,provider,model,candidate}, source:"work", red, verified}
+ *            route:{source,provider,model,candidate}, source:"work", red, verified, problems, effort}
  *   verdict {type, rowId, verdict:"correct"|"wrong", why, checks:[...], findings:[...], kind, model, ts, auto:true}
  *
  * wrong iff THIS round's checks failed for the task OR a critical/major finding owned by the task
@@ -22,7 +22,10 @@
  * runId is the run directory's basename; round is the result-round*.json count plus one, because
  * work-loop.sh calls this before work-redispatch.sh rotates result.json. Idempotent per (type, rowId).
  * When args.onlyTasks is an array, a task outside it was carried, ran no model this round, and gets
- * no lines. No task `work` text, goal, prompt or finding prose is ever written.
+ * no lines. `problems` counts this round's result.problems entries from the task's implement and
+ * verify legs. `effort` is the level on the task's implemented record, the one its implement leg was
+ * dispatched with (null when absent): read, never recomputed from args. No task `work` text, goal,
+ * prompt, finding or problem prose is ever written.
  *
  * exit 0  appended (or nothing was due)
  * exit 1  args.json/result.json unreadable, or a line could not be written in full
@@ -81,6 +84,10 @@ const owner = (x: any): string => (x && typeof x.ownerTask === 'string' ? x.owne
 const routes: any[] = Array.isArray(result.routes) ? result.routes : []
 const findings: any[] = Array.isArray(result.findings) ? result.findings : []
 const digestFailures: any[] = Array.isArray(digest?.failures) ? digest.failures : []
+// result.problems holds only legs that ran this round, so a carried record adds nothing to a count.
+const legProblems: any[] = Array.isArray(result.problems) ? result.problems : []
+const problemCount = (id: string) =>
+  legProblems.filter(p => p && (p.leg === `implement:${id}` || p.leg === `verify:${id}`)).length
 /** A check name without the task id it is about: `verify:T3` -> `verify`, `mechanical:ds` stays. */
 const checkName = (c: string) => c.replace(/^(red|acceptance|verify|implement):.*$/, '$1')
 // A carried task is one outside args.onlyTasks, exactly as workflow.js defines it: its records ride
@@ -151,12 +158,14 @@ for (const t of args.tasks) {
   const vs = verifiedById.get(t.id) ?? []
   const r = redById.get(t.id)
   const red = typeof r?.verdict === 'string' ? r.verdict : null
+  const effort = implementedById.get(t.id)?.effort
   const route = routeFor(kind)
 
   if (present.has(`row\t${rowId}`)) skippedPresent++
   else pending.push({
     type: 'row', rowId, ts, cwd: args.projectDir ?? null, label: `${runId}/${t.id}`, kind, route,
-    source: 'work', red, verified: vs.length ? vs.every(v => v.pass === true) : null,
+    source: 'work', red, verified: vs.length ? vs.every(v => v.pass === true) : null, problems: problemCount(t.id),
+    effort: typeof effort === 'string' ? effort : null,
   })
 
   if (present.has(`verdict\t${rowId}`)) { skippedPresent++; continue }

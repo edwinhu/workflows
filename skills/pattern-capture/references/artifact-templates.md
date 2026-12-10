@@ -53,7 +53,7 @@ Add a bullet to an existing skill's `### <Topic> Facts` section (create the sect
   <Consequence of ignoring it, stated as a property of the action: "...is an unverified claim presented as fact — a form of dishonesty" / "...is counterproductive on its own terms" / "...is the exact incompetence this step exists to prevent".>
 ```
 
-**Source requirement:** The fact MUST come from an observed failure, not a hypothetical (no speculative enforcement). It must also pass the litmus: *could a strong model with no project history derive this from the rule itself?* If yes, don't add it — the rule statement carries it.
+**Source requirement:** The fact must come from an observed failure, not a hypothetical (no speculative enforcement). It must also pass the litmus: *could a strong model with no project history derive this from the rule itself?* If yes, don't add it — the rule statement carries it.
 
 ## Red Flag Entry
 

@@ -31,7 +31,7 @@ Read top to bottom; the first row that matches wins.
 | extraction, coding, labeling or classification applied to each of many documents (roughly 10 or more), INCLUDING gold sets, "hand-coding" and annotation | `workflows:batch-router` | it picks Claude, OpenAI or Gemini batch; never an agent fan-out — the bulk-guard mod denies the 10th distinct document read |
 | a specialist's job with no workflow shape | **farm out to the agent** | see the Iron Law below |
 | a substantive question, or any search for sources | **your own library FIRST** | see the Iron Law below — not `WebSearch` |
-| image, PDF, video, audio — understanding its content | **look-at** | never the `Read` tool |
+| image, PDF, video, audio — understanding its content | **look-at** | `Read` images to 2 MB |
 | creating or substantially editing a skill / workflow / plugin | `workflows:skill-creator`, `workflows:workflow-creator`, `workflows:plugin-creator` | never the built-in creators |
 | setting a stopping condition, or briefing a session that will outlive your attention | `/work` | `Skill(skill="workflows:work")` — its hold section owns the goal check and the arm |
 | a lookup, a one-line answer, a typo fix, conversation | do it inline | no ceremony |
@@ -44,11 +44,12 @@ the workflow's own first phase.
 
 ## Delegating to the persona agents
 
-When a job matches a persona below, hand it to that agent without asking first.
-
-The persona agents exist so the main thread does not do their work. Doing it inline throws away
-their preloaded constraints and their deliberately narrow toolset, and spends main-thread context
-on file dumps a subagent would have absorbed.
+A subagent costs a cold start and a second read of what this session already knows. Delegate when
+the job would fill this context with file dumps, when several independent pieces can run in
+parallel, or when the work is a review that should not share the author's context. Otherwise work
+here and load the persona's rules skill (`ds-rules`, `prose-rules*`, `deck-rules`) so the same
+constraints apply. The agents below carry those rules preloaded and a narrow toolset; a brief names
+the goal, what has been ruled out and the artifact to produce.
 
 | The job is | Agent |
 |---|---|
@@ -70,34 +71,21 @@ jq -n '[{prompt:"…", expect:"/abs/out.md", label:"…", agent:"ds"}]' > /tmp/t
 bash $S/farm.sh --tasks /tmp/t.json --cwd /repo
 ```
 
-Omit `"agent"` on a row that must itself plan, fan out, or run a `work` skill — persona agents are
-sealed and hold no `Agent`/`Skill`/`Workflow`. Read the farm-out skill before your first call in a
+Omit `"agent"` on a row that must itself plan, fan out, or run a `work` skill — persona agents
+hold `Skill` but no `Agent` or `Workflow`. Read the farm-out skill before your first call in a
 session; a returned summary is never evidence, so always pass `--expect`.
 
-`~/.claude/hooks/main-thread-guard.sh` enforces the routing once you have chosen to delegate; it
-cannot make the choice for you. That choice is this rule. Stay inline only for trivial,
-conversational, or already-verified work — "the user did not ask me to delegate" is not a reason,
-because this rule is the asking.
+`~/.claude/hooks/main-thread-guard.sh` enforces the routing once you have chosen to delegate; the
+choice is the session's, by the test above.
 
 ## IRON LAW: Search what the user already has before searching the web
 
-**`WebSearch`/`WebFetch` is the LAST resort for a substantive question, not the first move.** The
-user has read, saved and written more on their own subjects than an open-web sweep will surface,
-and their own material is more current and more specific than your weights.
-
 Order, and stop at the first that answers:
 
-1. **The wiki** — ~490 concept/QA articles plus ~880 case notes in `~/notes`, covering con law,
-   corporations, civ pro, contracts, evidence, tax, securities, corporate governance and
-   finance/econ. Try `zvec_grep_search` with `root: /home/eh/notes` first — sub-second and good on
-   paraphrase, but only when that MCP tool is in your toolset (persona agents do not have it) and
-   its daemon is up. Otherwise `qmd query "<question>" -n 10` then `qmd get "#docid"`: global index,
-   works from any directory and any agent with Bash. Answer from the note and cite it by path.
-2. **`librarian`** — the user's curated library and the academic literature: NotebookLM,
-   Readwise/Reader highlights and saved articles, Google Scholar, Google Drive. Farm it out; main
-   chat NEVER calls the `readwise` CLI directly.
-3. **The open web** — `WebSearch`, `WebFetch`, or the `deep-research` skill for a synthesized
-   multi-source report.
+1. **The wiki** — `zvec_grep_search` (`root: /home/eh/notes`) if you have it, else `qmd query`.
+   Answer from the note and cite it by path.
+2. **`librarian`** — farm it out; main chat never calls the `readwise` CLI directly.
+3. **The open web** — `WebSearch`, `WebFetch`, or the `deep-research` skill.
 
 Answering a domain question from training data alone, without step 1, is the failure this rule
 exists to prevent — you will sound confident and miss what the user actually thinks.
@@ -120,9 +108,7 @@ is not a spawned session for the same reason.
 
 ## IRON LAW: Media goes through look-at
 
-**Never pass an image, PDF, video, or audio path to `Read`.** `Read` on an image costs 1,000+
-context tokens; look-at returns 50–200 tokens of extracted content. File size is irrelevant —
-content type decides. look-at is for you, not the user; it applies whether or not they asked.
+**Look-at first for all media.** An image of at most 2 MB may go to `Read` if the extraction falls short; a larger image, PDF, video or audio never does.
 
 ```bash
 Bash(
@@ -131,28 +117,17 @@ Bash(
 )
 ```
 
-Use `Read` for source code, text, and config — anything needing exact bytes for editing. If a
-look-at extraction is insufficient, escalate to `Read`.
+## IRON LAW: A loaded skill's commands and parameters bind
 
-## IRON LAW: Follow a loaded skill exactly
-
-When a skill loads, follow its patterns, required parameters, and step sequence as written.
-Simplifying a skill's required pattern discards the reason it was loaded.
+Follow a loaded skill's commands and required parameters as written; its step order binds only
+where the skill says order matters.
 
 ## Red flags — STOP
 
 | About to | Do instead |
 |---|---|
-| Invoke a skill the user already invoked this turn | check for `<command-name>`; it is loaded — proceed |
 | Read code to "understand the bug" before `/dev` | invoke `/dev` first; that reading IS the investigation |
-| Do a specialist's work inline because it "looks quick" | farm it out — the toolset restriction is the point |
-| Call `Agent` or `Workflow` directly | `farm.sh` (the guard hook will deny it anyway) |
-| Pass a `.png`/`.pdf` to `Read` | look-at |
-| `WebSearch` a question in the user's own domains | search the wiki first, then `librarian` |
-| Answer a law/finance question straight from training data | the wiki holds the user's own view — check it |
-| Call the `readwise` CLI from main chat | farm out to `librarian` |
 | Invoke `skill-creator:skill-creator` or `plugin-dev:*` directly | the `workflows:` wrapper — the built-ins have no validation hooks |
-| Do "X in a new/background session" directly or via `Agent` | `agent-spawn` is the transport; X goes in its prompt |
 | Relay a delegated agent's summary you did not verify | check the `--expect` artifact yourself |
 
 ## Deeper reference

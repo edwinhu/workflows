@@ -24,14 +24,15 @@
  *
  *   arm:     work-hold.sh '<check command>' [--goal '<objective>'] [--run DIR] [--rounds N] [--minutes M]
  *            work-hold.sh --goal '<objective>' [--run DIR] …    a CHECK-LESS hold: the judge alone
- *   release: the check passes AND the judge agrees the goal is met, a ceiling is reached, or the USER
+ *   release: the check passes AND the goal is confirmed (the order below), a ceiling is reached, or the USER
  *            confirms `--disarm` at a terminal. Deleting the state file is not a release: the ledger
  *            beside it records the arm, and this hook restores a hold that vanished without one.
  *
  * The order, every Stop: the watched run is IN FLIGHT (allow, count nothing, clock still runs) ->
  * the check is red (block, count a round) -> the check is green or there is none (ask the judge:
  * MET releases, UNMET blocks; a run whose args.json declares goalSettledBy is decided by those facts
- * instead, with no judge) -> a ceiling (release, UNMET).
+ * instead, and a green check over a run whose loop.exit is 0 releases, both with no judge) -> a
+ * ceiling (release, UNMET).
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -185,6 +186,9 @@ export function ledgerPath(session: string): string {
  * `work-result.sh` exiting 0, the heartbeat's teardown clause read that as done, and the session
  * ran `CronDelete` while the user's actual objective was untouched. Splitting the verb is what lets
  * the release message and `cron-delete-guard.ts` disagree with each other's optimism.
+ *
+ * PASSED_GOAL_MET says the goal was confirmed: by the classifier, by the facts a run's goalSettledBy
+ * declares, or by a hold's check exiting 0 over a run whose loop.exit is 0 (the run passed its gate).
  */
 export const PASSED_GOAL_MET = 'passed-goal-met'
 export const PASSED_UNJUDGED = 'passed-unjudged'
@@ -278,7 +282,8 @@ function loopExitCode(run: string): string {
  * else null. work-loop.sh exits 0 on ANY accepted PASS and 8 only on a readOnly FAIL, so both are a
  * verdict — secreg 2026-10-03, 1003-slides-18-diag PASSED at exit 0 and its "reach a verdict" goal
  * went to the judge, which put it at 31%. Only when the run's own args.json says `readOnly: true`:
- * on a run that writes, a PASS is a floor and its goal is still judged.
+ * on a run that writes, a PASS is a floor, and its goal is still judged when the hold has no check or
+ * the loop wrote no exit 0.
  */
 export function verdictReached(s: { run?: string }): string | null {
   if (!s.run) return null
@@ -1075,7 +1080,7 @@ function curlPost(url: string, key: string, payload: string, maxTime: number): {
 }
 
 const OPENAI_DECISIONS_URL = 'https://api.openai.com/v1/decisions'
-const LUNA_MODEL = 'gpt-6-luna'
+export const LUNA_MODEL = 'gpt-6-luna'
 
 /**
  * The fallback when Jev failed: OpenAI's Decisions API on gpt-6-luna, its answer translated to Jev's
@@ -1083,12 +1088,13 @@ const LUNA_MODEL = 'gpt-6-luna'
  * question goes as a predicate — a noul's instructions verbatim, a choice's instructions with its
  * VIOLATED criterion, whose probability becomes probabilities.VIOLATED. Null (the caller keeps Jev's
  * own result) when there is no key, a question it cannot pose, or no complete answer. Never cached.
+ * scripts/judge-replay.ts calls it directly to score gpt-6-luna.
  *
  * $OPENAI_DECISIONS_URL names the endpoint. A stubbed Jev never falls through to the real OpenAI
  * endpoint: every suite that points Jev at a dead port or a 5xx stub would otherwise spend live calls
  * once the key is on the machine.
  */
-function lunaFallback(state: string, questions: Record<string, Question>, rec: Record<string, unknown>, maxTime: number): DecisionResult | null {
+export function lunaFallback(state: string, questions: Record<string, Question>, rec: Record<string, unknown>, maxTime: number): DecisionResult | null {
   const url = process.env.OPENAI_DECISIONS_URL || (jevStubbed() ? null : OPENAI_DECISIONS_URL)
   if (!url) return null
   const preds: { type: 'predicate'; name: string; instructions: string }[] = []
@@ -1239,16 +1245,16 @@ export function decisionsCall(
   return status === 429 || status === 402 || status >= 500 || !answered ? orLuna(jev) : jev
 }
 
-function judgeViaDecisions(
-  state: string,
-  goal: string,
-  hasFacts = false,
-): { verdict: 'MET' | 'UNMET' | 'UNAVAILABLE'; reason: string } {
-  // The threshold is DELIBERATELY high. Releasing a hold ends the work, so "probably done" is not
-  // done: an uncertain answer should keep the session working, which is the failure this whole
-  // mechanism exists to prevent.
-  const threshold = Number(process.env.WORK_HOLD_DECISIONS_THRESHOLD || 0.8)
-  const r = decisionsCall(state, {
+/**
+ * The goal judge's default bar, overridden by $WORK_HOLD_DECISIONS_THRESHOLD. DELIBERATELY high.
+ * Releasing a hold ends the work, so "probably done" is not done: an uncertain answer should keep the
+ * session working, which is the failure this whole mechanism exists to prevent.
+ */
+export const GOAL_THRESHOLD = 0.8
+
+/** The goal judge's one Decisions question, under `met`: judgeViaDecisions asks it, scripts/judge-replay.ts replays it. */
+export function goalQuestions(goal: string, hasFacts: boolean): Record<string, Question> {
+  return {
     met: {
       // TWO CLAUSES, because the stall this exists to stop happens at a moment of legitimate
       // completion: the stated goal reads done and the session has just named the next thing it
@@ -1266,7 +1272,16 @@ function judgeViaDecisions(
           `count against it, and the whole-plan verdict is not the goal. Goal: ${goal}`
         : `This goal is met AND no obvious open work remains that the session should do next: ${goal}`,
     },
-  }, { caller: 'work-hold' })
+  }
+}
+
+function judgeViaDecisions(
+  state: string,
+  goal: string,
+  hasFacts = false,
+): { verdict: 'MET' | 'UNMET' | 'UNAVAILABLE'; reason: string } {
+  const threshold = Number(process.env.WORK_HOLD_DECISIONS_THRESHOLD || GOAL_THRESHOLD)
+  const r = decisionsCall(state, goalQuestions(goal, hasFacts), { caller: 'work-hold' })
   if (r.stdout === null) return { verdict: 'UNAVAILABLE', reason: r.unavailable }
   return parseNoul(r.stdout, 'met', threshold)
 }
@@ -1984,8 +1999,10 @@ function main(): void {
     checkless ? { action: 'pass' } : decide(s, exit, now)
 
   // (c) THE CHECK IS THE FLOOR, THE GOAL IS THE OBJECTIVE — and on a check-less hold the goal is the
-  // whole of it. Jev is asked the same question either way: is the goal met AND is nothing obvious
-  // left open. A green check with a met goal is the only release that says the objective closed.
+  // whole of it. A goalSettledBy run is decided by its facts, and a check exiting 0 over a run whose
+  // loop.exit is 0 releases on that; neither asks a judge. Otherwise Jev is asked the same question
+  // either way: is the goal met AND is nothing obvious left open. Only a confirmed goal (any of the
+  // three) releases as the objective closed.
   if (d.action === 'pass') {
     // The classifier's own words when it said MET; null means nobody confirmed the goal.
     let judged: string | null = null
@@ -2017,6 +2034,16 @@ function main(): void {
           `unsettled: ${unsettled}`,
         )
       }
+      // A hold WITH a check that exits 0, over a run whose loop.exit is 0: work-loop.sh writes 0 only
+      // for a PASS work-result.sh accepted, so the gate passed and no judge is asked. Not for a
+      // check-less hold, which counts as exit 0 here and would otherwise release on the gate alone.
+      if (!checkless && s.run && loopExitCode(s.run) === '0')
+        release(
+          PASSED_GOAL_MET,
+          `\`${s.check}\` exits 0 and the run ${s.run} passed its gate (loop.exit 0): the goal check is ` +
+            `green and the run passed, so no judge was asked — the run's objective met, hold released. ` +
+            HEARTBEAT_NOTE,
+        )
       // A PASS run whose facts are byte-identical to the ones last judged NOT met: the judge reads
       // nothing else, so asking again only blocks again. A FAILED run, or changed facts, is judged.
       const hash = factsHash(s.goal, s.run)
@@ -2073,9 +2100,9 @@ function main(): void {
       }
       if (j.verdict === 'MET') judged = j.reason
     }
-    // TWO VERBS, because a release says two different things. PASSED_GOAL_MET is the classifier
-    // agreeing the goal is met; PASSED_UNJUDGED is the check alone, with nobody having confirmed
-    // the objective.
+    // TWO VERBS, because a release says two different things. PASSED_GOAL_MET is the goal confirmed
+    // (here by the classifier; above by goalSettledBy facts or a run whose loop.exit is 0);
+    // PASSED_UNJUDGED is the check alone, with nobody having confirmed the objective.
     if (judged === null)
       release(
         PASSED_UNJUDGED,

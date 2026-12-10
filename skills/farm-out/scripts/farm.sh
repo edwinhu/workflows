@@ -34,7 +34,8 @@
 #                                            # row's gate grades its "deliverables" (a path or an
 #                                            # array; default its expect); "final": true makes an
 #                                            # unfilled placeholder fail it, and "placeholders"
-#                                            # (array) lists those left on purpose.
+#                                            # (array) lists those left on purpose. "resume":
+#                                            # "<rowId>" continues that row's child session.
 #   farm.sh --tasks tasks.json --detach      # watcher alive: relaunch in the background and return
 #                                            # at once, log path on stdout; else run in the foreground
 #   farm.sh --workflow /abs/wf.js --args /abs/args.json --out /abs/result.json
@@ -45,6 +46,7 @@
 #                                            # (--tasks never prints one)
 #   WORK_LOOP_INTERVAL_MINUTES=30            # heartbeat period, whole minutes (default 60)
 #   FARM_OUTCOMES=/path.jsonl                # outcome + verdict log (default below)
+#   FARM_CAP_NOTE=off                        # no caps sentence in any child prompt (caps still enforced)
 #
 set -uo pipefail
 
@@ -477,6 +479,12 @@ Your Bash tool runs in a throwaway sandbox of this machine: the working tree exa
 
   local t0 att=""
   t0=$(date +%s)
+  # The expects' freshness window: a resume row continues a row that may have written them before
+  # its cap, so it opens at that row's start, its rowId's leading stamp; unreadable, at our own start.
+  local fresh0=$t0 rs
+  rs=$(printf '%s' "$meta" | jq -r 'try (.resumedFrom | capture("^(?<s>[0-9]{8}T[0-9]{6}Z)-").s
+                                     | strptime("%Y%m%dT%H%M%SZ") | mktime) catch empty' 2>/dev/null)
+  [[ "$rs" =~ ^[0-9]+$ ]] && [ "$rs" -lt "$t0" ] && fresh0=$rs
   [ "${ATTENDED:-0}" = 1 ] && [ -n "$TASKS" ] && att=" attended=1"
   emit "START $(enc "$label") cwd=$(enc "$CWD") out=$(enc "${OUT:-}") expect=${#real_expects[@]} t=$t0$att"
   for _e in "${real_expects[@]:-}"; do [ -n "$_e" ] && claim "$label" "$_e"; done
@@ -494,9 +502,11 @@ Your Bash tool runs in a throwaway sandbox of this machine: the working tree exa
 
 Never call any model API (no requests to ANTHROPIC_BASE_URL or any /v1/ endpoint, no LLM-calling scripts); do the work yourself."
   fi
-  # The child is told both caps the watchdog enforces below, so it can finish in time.
-  local cap="${max_turns:-250}" wcap="${budget:-4000000}" cap_note=""
-  if [[ "$cap" =~ ^[1-9][0-9]*$ ]]; then
+  # The child is told both caps the watchdog enforces below, so it can finish in time. FARM_CAP_NOTE=off
+  # drops the sentence for the whole run (the watchdog still enforces both); capNote records which.
+  local cap="${max_turns:-250}" wcap="${budget:-4000000}" cap_note="" cap_shown=false
+  if [[ "$cap" =~ ^[1-9][0-9]*$ ]] && [ "${FARM_CAP_NOTE:-}" != off ]; then
+    cap_shown=true
     cap_note="
 
 This run is stopped after $cap model requests or $wcap weighted tokens, whichever comes first. Write the deliverable before then; if it cannot all fit, write what is done and say exactly what is left."
@@ -505,6 +515,10 @@ This run is stopped after $cap model requests or $wcap weighted tokens, whicheve
   prompt_file=$(mktemp -t farm-out.XXXXXX.prompt)
   printf '%s' "${prompt}${ANTI_SIM}${CHILD_STANDING}${guard}${cap_note}" > "$prompt_file"
   local -a cmd=("$wrapper" -p --output-format stream-json --verbose)
+  # A resume row continues the session its resumed row recorded; the prompt above is the continuation.
+  local resume_sid
+  resume_sid=$(printf '%s' "$meta" | jq -r '.resumeSessionId // empty' 2>/dev/null)
+  [ -n "$resume_sid" ] && cmd+=(--resume "$resume_sid")
   [ -n "$run_agent" ] && cmd+=(--agent "$run_agent")
   if [ "$sandbox" = true ]; then
     [ -n "$agents_file" ] && cmd+=(--agents "$agents_file")
@@ -588,6 +602,10 @@ This run is stopped after $cap model requests or $wcap weighted tokens, whicheve
   calls=$(jq -s '[.[] | select(.type=="assistant") | .message.content[]?
                  | select(.type=="tool_use")] | length' "$log" 2>/dev/null || echo 0)
   models=$(jq -sc '[.[] | select(.type=="assistant") | .message.model] | unique' "$log" 2>/dev/null || echo '[]')
+  # The child's own session, from its init or result event: never our environment's session id.
+  local session_id
+  session_id=$(jq -Rr 'fromjson? | select(type == "object" and ((.type == "system" and .subtype == "init") or .type == "result"))
+                 | .session_id | strings | select(length > 0)' "$log" 2>/dev/null | tail -n 1)
   # GONE: the child's stream ended with no `result` event -- it was killed or died mid-turn.
   local gone=false
   jq -se 'any(.[]; .type == "result")' "$log" >/dev/null 2>&1 || gone=true
@@ -845,7 +863,7 @@ PY
       failure="${failure:+$failure; }$gate_wf constraint gate failed (workflow-check $gate_wf): $(printf '%s' "$gate_out" | head -n 40)"
     fi
   fi
-  mapfile -t missing < <(verify "$t0" "${expects[@]:-}")
+  mapfile -t missing < <(verify "$fresh0" "${expects[@]:-}")
   # verify prints one blank line when nothing is missing; drop it.
   [ "${#missing[@]}" -eq 1 ] && [ -z "${missing[0]}" ] && missing=()
   rm -f "$log" "$log.stamp" "$err" "$prompt_file"
@@ -883,6 +901,7 @@ PY
     if ! line=$(printf '%s' "$result" | jq -c --argjson m "$meta" --arg ts "$(now_iso)" --arg cwd "$CWD_ABS" \
         --argjson turns "$wd_turns" --arg effort "$effort" \
         --argjson tools "$wd_tools" --argjson wdr "$wd_result" --arg runId "${WORK_RUN_ID:-}" \
+        --argjson capNote "$cap_shown" --arg sid "$session_id" \
         '. as $r | {type: "row", rowId: $m.rowId, ts: $ts, cwd: $cwd, label: $m.label, kind: $m.kind,
                     route: $m.route, promptSha256: $m.promptSha256, promptLength: $m.promptLength,
                     exit: $r.exit, ok: $r.ok, missing: $r.missing, orphaned: $r.orphaned, toolCalls: $r.toolCalls, models: $r.models,
@@ -891,9 +910,11 @@ PY
                     usage: $r.usage, tools: $tools,
                     numTurns: $wdr.numTurns, durationMs: $wdr.durationMs, durationApiMs: $wdr.durationApiMs,
                     subtype: $wdr.subtype, terminalReason: $wdr.terminalReason,
-                    permissionDenials: $wdr.permissionDenials, modelTokens: $wdr.modelTokens}
+                    permissionDenials: $wdr.permissionDenials, modelTokens: $wdr.modelTokens,
+                    capNote: $capNote, sessionId: (if ($sid|length) > 0 then $sid else null end)}
                    + (if $r.failure then {failure: $r.failure} else {} end)
-                   + (if ($runId|length) > 0 then {runId: $runId} else {} end)') \
+                   + (if ($runId|length) > 0 then {runId: $runId} else {} end)
+                   + (if $m.resumedFrom then {resumedFrom: $m.resumedFrom} else {} end)') \
        || ! append_outcome "$line"; then
       printf 'farm: could not record the outcome of row %s in %s\n' "$(printf '%s' "$meta" | jq -r '.rowId')" "$OUTCOMES" >&2
     # An undelivered artifact or a child that never finished is wrong by observation, not judgement,
@@ -941,7 +962,7 @@ if [ -n "$TASKS" ]; then
   # Three passes: validate every row, route every row, THEN run any. A refusal in row 9 must not
   # arrive after rows 0-8 are already spending, and a refused row never falls through to a default.
   declare -a ROW_W=() ROW_L=() ROW_P=() ROW_A=() ROW_M=() ROW_B=() ROW_S=() ROW_X=() ROW_E=() ROW_PROV=() ROW_META=() ROW_ID=()
-  declare -a ROW_DL=() ROW_FIN=() ROW_PH=()
+  declare -a ROW_DL=() ROW_FIN=() ROW_PH=() ROW_RV=() ROW_RSID=() ROW_RPRIOR=()
   lint_refused=0 lint_msgs=''
   for i in $(seq 0 $((n - 1))); do
     p=$(tasks_to jq -r ".[$i].prompt")
@@ -1011,6 +1032,26 @@ if [ -n "$TASKS" ]; then
     # "sandbox": true or absent. Anything else is refused rather than read as one or the other.
     x=$(tasks_to jq -r ".[$i].sandbox | if . == null then \"\" elif type == \"boolean\" then tostring else \"bad\" end")
     [ "$x" != bad ] || refuse "task $i: \"sandbox\" must be true or false"
+    # "resume": "<rowId>" continues that row's child session. Looked up here, with the rest of
+    # validation, so a row with nothing to resume refuses the run before any row spends. rv is JSON.
+    rv=$(tasks_to jq -c ".[$i].resume") rsid="" rprior=""
+    if [ "$rv" != null ]; then
+      printf '%s' "$rv" | jq -e 'type == "string" and length > 0' >/dev/null 2>&1 \
+        || refuse "task $i ($l): \"resume\" must be a non-empty string naming an earlier row's rowId, not $rv"
+      [ "$x" != true ] || refuse "task $i ($l): \"resume\" cannot run with \"sandbox\": true"
+      if [ -f "$OUTCOMES" ]; then
+        # grep -F on the id as jq encodes it first (the file only grows), then an exact match.
+        rprior=$(grep -F -- "${rv:1:-1}" "$OUTCOMES" 2>/dev/null \
+          | jq -cR --argjson id "$rv" 'fromjson? | select(type == "object" and .type == "row" and .rowId == $id)' 2>/dev/null \
+          | tail -n 1)
+      fi
+      [ -n "$rprior" ] || refuse "task $i ($l): \"resume\" names rowId $rv, which is not in the outcomes file $OUTCOMES"
+      rsid=$(printf '%s' "$rprior" | jq -r '.sessionId | if type == "string" and length > 0 then . else empty end')
+      [ -n "$rsid" ] || refuse "task $i ($l): \"resume\" names rowId $rv, whose outcome line has no sessionId"
+      # Naming no kind, provider or model, the row is routed as the row it resumes was.
+      tasks_to jq -e ".[$i] | [.kind, .provider, .model] | any(. != null and . != \"\")" >/dev/null || ROW_RPRIOR[i]=$rprior
+    fi
+    ROW_RV[i]=$rv ROW_RSID[i]=$rsid
     if [ "$x" = true ]; then
       command -v bwrap >/dev/null && command -v nsenter >/dev/null \
         || refuse "task $i: \"sandbox\" needs bwrap and nsenter on PATH; refusing to run it unsandboxed"
@@ -1050,11 +1091,20 @@ if [ -n "$TASKS" ]; then
     # element -- never through a shell string.
     declare -a RPID=()
     for i in $(seq 0 $((n - 1))); do
+      RPID[i]=""
+      if [ -n "${ROW_RPRIOR[i]:-}" ]; then
+        # The resumed row's recorded route, not route.ts: its session lives with that provider. A
+        # provider it lacks is refused below, as for any row ("provider 'null' has no wrapper").
+        printf '%s' "${ROW_RPRIOR[i]}" | jq -c '{provider: .route.provider, model: .route.model, kind: .kind,
+          candidate: .route.candidate, source: .route.source} + (if (.effort | type) == "string" then {effort: .effort} else {} end)' >"$rdir/$i.json"
+        continue
+      fi
       bun "$ROUTE_TS" --row "$(tasks_to jq -c ".[$i]")" >"$rdir/$i.json" 2>"$rdir/$i.err" &
       RPID[i]=$!
     done
     refused=0 broken=0
     for i in $(seq 0 $((n - 1))); do
+      [ -n "${RPID[i]}" ] || continue
       wait "${RPID[i]}"; rrc=$?
       if [ "$rrc" -eq 0 ] && ! jq -e 'type == "object" and (.provider | type == "string")' "$rdir/$i.json" >/dev/null 2>&1; then
         printf 'route.ts exited 0 without a decision object\n' >>"$rdir/$i.err"; rrc=1
@@ -1103,9 +1153,11 @@ if [ -n "$TASKS" ]; then
     ROW_PROV[i]=$prov ROW_M[i]=$mdl ROW_E[i]=$eff
     read -r sha len <<<"${ROW_HASH[i]}"
     ROW_META[i]=$(jq -c --arg rowId "${ROW_ID[i]}" --arg label "${ROW_L[i]}" --arg sha "$sha" --argjson len "$len" \
+        --argjson resume "${ROW_RV[i]}" --arg rsid "${ROW_RSID[i]}" \
       '{rowId: $rowId, label: $label, kind: .kind,
         route: {source: .source, provider: .provider, model: .model, candidate: .candidate},
-        promptSha256: $sha, promptLength: $len}' "$rdir/$i.json") \
+        promptSha256: $sha, promptLength: $len}
+       + (if $resume != null then {resumedFrom: $resume, resumeSessionId: $rsid} else {} end)' "$rdir/$i.json") \
       || { rm -rf -- "$rdir"; refuse "task $i: could not read its routing decision"; }
   done
   rm -rf -- "$rdir"

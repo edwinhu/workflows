@@ -104,6 +104,10 @@ export function buildDigest(args, checks, gate, cwd) {
   for (const c of (checks.suite && checks.suite.changed) || []) {
     failures.push({ kind: 'suite', check: `suite:${c.path}`, command: `sha256 ${c.path}`, exitCode: 1, output: `${c.before || 'absent'} -> ${c.after || 'absent'}`, owner: c.owner, severity: 'critical' })
   }
+  const specChange = gate.digest && gate.digest.specHashChange
+  if (specChange) {
+    failures.push({ kind: 'spec', check: 'spec-hash', command: `work-dispatch.sh --spec-hash ${args.planPath}`, exitCode: 1, output: specChange, owner: 'plan', severity: 'critical' })
+  }
   for (const v of gate.agents ? gate.agents.verified || [] : []) {
     if (!v.pass) failures.push({ kind: 'verifier', check: `verify:${v.id}`, command: null, exitCode: null, output: (v.failures || []).join('; '), owner: v.id })
   }

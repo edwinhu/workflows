@@ -53,7 +53,7 @@ No amount of "don't reimplement me" enforcement text can overcome this. The skil
 
 During eval loops, watch for these signals in test run transcripts:
 
-- **Agent skipped a step** → needs an Iron Law or Gate Function
+- **Agent skipped a step** → exit code; Jev rule if a judgment
 - **Agent rationalized a shortcut** → capture the underlying non-derivable fact (what the agent didn't know or overrode) as a Fact Row with its drive-consequence
 - **Agent went down a wrong path** → add a Red Flag + STOP (action-targeted: "About to X")
 - **Agent claimed completion without evidence** → state the fact in the Iron Law: an unverified claim presented as done is a form of dishonesty

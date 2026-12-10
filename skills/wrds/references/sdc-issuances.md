@@ -8,7 +8,7 @@
 - [Grain & Keys (verified 2026-06-09)](#grain--keys-verified-2026-06-09)
 - [Equity Issuances: Key Columns](#equity-issuances-key-columns)
 - [Debt Issuances: Key Columns](#debt-issuances-key-columns)
-- [CRITICAL: IPO vs SEO Identification](#critical-ipo-vs-seo-identification)
+- [IPO vs SEO Identification](#ipo-vs-seo-identification)
 - [Rule 144A Equity Offerings](#rule-144a-equity-offerings)
 - [Standard Cleaning Filters](#standard-cleaning-filters)
 - [Canonical Query Patterns](#canonical-query-patterns)
@@ -179,7 +179,7 @@ SDC New Issues tracks both equity and debt in `wrds_ni_details`. Additional debt
 | `regrights` | varchar | Registration rights indicator |
 | `registration_status` | varchar | ⚠️ **99.6% NULL — do NOT use for 144A classification** |
 
-**CRITICAL: The `market` field is the correct way to identify 144A offerings in SDC NI.**
+**The `market` field is the correct way to identify 144A offerings in SDC NI.**
 
 | `market` value | Meaning | Count (2000–24) | $ (Bn) |
 |----------------|---------|-----------------|--------|
@@ -236,7 +236,7 @@ def classify_rating(moodys, sp):
     return 'Not Rated / NR'
 ```
 
-## CRITICAL: IPO vs SEO Identification
+## IPO vs SEO Identification
 
 **Two flag variables with different coverage:**
 
@@ -334,7 +334,7 @@ ORDER BY master_deal_date
 """
 ```
 
-Then apply Python-side filters (security type exclusions, price floors) as shown in CRITICAL section above.
+Then apply Python-side filters (security type exclusions, price floors) as shown in critical section above.
 
 ### US Debt Issuances (SDC)
 

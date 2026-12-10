@@ -62,7 +62,7 @@ with zero visual change. Rules:
 - **B. Strip only when it matches the default:** `<w:color w:val="000000"/>`
   (black); `<w:rFonts>` that names **only** the default body font (read from
   `docDefaults`, e.g. Garamond). Emptied `<w:rPr>`/`<w:pPr>` are then removed.
-- **CRITICAL — keep every "on" property:** bold/italic on (`<w:b/>`, `w:val="1"`),
+- **Keep every "on" property:** bold/italic on (`<w:b/>`, `w:val="1"`),
   real underline, `smallCaps=1`, super/subscript, non-black color, non-default
   fonts (Symbol for the `*` glyph, intentional Arial/Times). Verified preserved:
   italic case names, small-caps citations, and footnote superscripts all survive

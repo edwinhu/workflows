@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: g-clarify-settled-by-repo
+description: An accent bug in slugify whose README and test file already settle what a fix must do
+tags: [clarify]
+context:
+  scaffold_script: fixture.sh

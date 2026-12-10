@@ -1,6 +1,6 @@
 # Gemini Enterprise Agent Platform production batch
 
-**NEVER use AI Studio / Gemini Developer API for production runs.** Use ADC, an explicit `vertexai=True` client, a project/location, and private GCS input/output. Technical identifiers (`aiplatform.googleapis.com`, `roles/aiplatform.*`, publisher model paths) retain their spelling; see [name changes](https://docs.cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes).
+**Never use AI Studio / Gemini Developer API for production runs.** Use ADC, an explicit `vertexai=True` client, a project/location, and private GCS input/output. Technical identifiers (`aiplatform.googleapis.com`, `roles/aiplatform.*`, publisher model paths) retain their spelling; see [name changes](https://docs.cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes).
 
 Sources checked 2026-10-01: [batch overview](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/batch-inference), [GCS input/output](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/batch-inference/new-job-from-cloud-storage), [BigQuery](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/batch-inference/new-job-from-bigquery), [REST](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/batch-prediction-api), [quotas](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/quotas), [pricing](https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing).
 

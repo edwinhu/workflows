@@ -16,7 +16,7 @@ Multi-source academic search with deduplication, DOI resolution, and journal fil
 
 ## IRON LAW: Always Use the Script
 
-**NEVER run the sources manually in sequence. ALWAYS use the research script. This is not negotiable.**
+**Never run the sources manually in sequence. Always use the research script. This is not negotiable.**
 
 ```bash
 uv run python3 "${CLAUDE_SKILL_DIR}/scripts/research.py" "<query>" [--n 50] [--min-citations N]

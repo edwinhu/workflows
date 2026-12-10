@@ -5,7 +5,7 @@
  *   1. task.effort (validated against low|medium|high|xhigh|max)
  *   2. explicit args.implementerEffort (null still omits the key)
  *   3. args.routing.decisions[task.kind].effort — only when the task names a kind
- *   4. 'xhigh' default
+ *   4. 'high' default
  *
  * Run: bash scripts/test.sh ./skills/work/scripts/workflow-kind-effort.test.ts
  */
@@ -56,9 +56,11 @@ describe('implementer effort per task kind', () => {
     expect(o?.effort).toBe('medium')
   })
 
-  test('task with no kind keeps the "xhigh" default instead of falling back to judgement', async () => {
-    const o = await implementOpts(makeArgs())
-    expect(o?.effort).toBe('xhigh')
+  test('task with no kind keeps the "high" default instead of falling back to judgement', async () => {
+    // judgement's effort differs from the default here, so a fallback to judgement would show.
+    const routing = { ...ROUTING, decisions: { ...ROUTING.decisions, judgement: { model: 'm', effort: 'medium' } } }
+    const o = await implementOpts(makeArgs({ routing }))
+    expect(o?.effort).toBe('high')
   })
 
   test('explicit args.implementerEffort ("high") beats decisions[task.kind].effort', async () => {

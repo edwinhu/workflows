@@ -58,7 +58,7 @@
 
 | Level | Key | Meaning |
 |-------|-----|---------|
-| **Row primary key** | `(dcn, seqnum)` | one transaction line on one filing. MUST be unique — if it isn't, your join to `header` fanned out (a `(dcn, personid)` with >1 header row), so add `DISTINCT` or fix the join, do not blindly sum |
+| **Row primary key** | `(dcn, seqnum)` | one transaction line on one filing. Must be unique — if it isn't, your join to `header` fanned out (a `(dcn, personid)` with >1 header row), so add `DISTINCT` or fix the join, do not blindly sum |
 | **Economic event key** | `(personid, cusip6, cusip2, trandate, trancode, shares, round(price,2), ownership)`, compared **across** `dcn`s only | the real-world trade. A **4/A amendment re-reports the same event under a NEW `dcn`**. Within one `dcn`, repeats of this key are separate lots, so the key is not unique there |
 
 ### Amendments (4/A) — the silent double-count
@@ -277,7 +277,7 @@ because its counterfactual stack consumes the outputs, so the two can drift.
 
 | Filter | Pattern | Why |
 |--------|---------|-----|
-| `fdate` | `between "01jan&year."d and "31dec&year."d` | Uses the fdate index; NEVER `year(fdate)=` |
+| `fdate` | `between "01jan&year."d and "31dec&year."d` | Uses the fdate index; never `year(fdate)=` |
 | `formtype` | `in ('3','4','5')` | Drops ~1.5M NaN rows |
 | `sectitle` | `= 'COM'` | Common stock only (Volkova filter) |
 | `cusip6` | `inner join out.cusip6_whitelist` | Scopes to ~12K issuers in panel universe |

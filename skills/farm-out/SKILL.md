@@ -149,6 +149,8 @@ bash $S/farm.sh --tasks /tmp/t.json --cwd /repo
 # Writing rows: deliverables (string or array) -> the only files the gate grades (default: expect, so
 # name the deliverable when expect also lists notes); final: true -> an unfilled placeholder fails the
 # gate (otherwise a warning); placeholders (array) -> those left on purpose, allowed even when final.
+# resume: "<rowId>" -> --resume that row's recorded sessionId, prompt as the continuation; no sandbox.
+# Its expects count as written this run from the START of the row it resumes, not its own.
 
 # workflow script — --out is REQUIRED (the structured return is the result, not the
 # summary), and paths resolve against OUR cwd, not --cwd, so pass them absolute.
@@ -174,7 +176,7 @@ routed), required on `--workflow`, and defaults to `claude` on `farm-team.sh`.
 
 Budget defaults: `FARM_TASK_BUDGET=4000000`, `FARM_RUN_BUDGET=20000000` (`FARM_SESSION_BUDGET` a deprecated alias),
 `FARM_TASK_ESTIMATE=750000` per task (capped at its budget). `FARM_MAX_TURNS=250`
-on farm and grind. The pre-launch check refuses a run whose own estimate reaches the run cap; the printed session spend is informational and never enforced.
+on farm and grind. `FARM_CAP_NOTE=off` drops the caps sentence from child prompts (caps still apply). The pre-launch check refuses a run whose own estimate reaches the run cap; the printed session spend is informational and never enforced.
 
 Read `reference.md` before changing a runner, debugging a 429, or hand-writing
 a proxy call — it holds the verified model-routing and failure-mode details.

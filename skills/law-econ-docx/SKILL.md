@@ -278,8 +278,6 @@ against its source, not the first one.
 
 ## Verification gate — before you claim the build is done
 
-IDENTIFY the output → RUN the render → READ the pages → VERIFY → CLAIM.
-
 1. Render: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/doc_render.py OUT.docx OUT.pdf` (`--renderer word`
    for anything a human reads — see the **docx-render** skill's Iron Law).
 2. Rasterize: `pdftoppm -r 110 -png OUT.pdf pg`.

@@ -1121,9 +1121,9 @@ test('a non-array passthrough throws for THAT reason, not incidentally', async (
 // ---------------------------------------------------------------- the spec, not the prose, is authority
 //
 // The hash the work skill pins is over the `work:dispatch` block's canonical JSON, so the paragraphs around
-// it are explanatory. An agent that reads a paragraph as a requirement is inventing authority, and
-// an agent that cannot re-derive the hash cannot detect an amendment — so AUTHORITY has to name the
-// field, the verification command, and the prose's status.
+// it are explanatory. An agent that reads a paragraph as a requirement is inventing authority, so
+// AUTHORITY names the field and the prose's status. work-checks.sh re-derives the hash after the
+// round, so no agent is handed the command.
 
 test('AUTHORITY names the work:dispatch spec block as the ONLY authority, with its specHash', async () => {
   const { prompts } = await run({ ...baseArgs, tasks: one }, replies())
@@ -1134,13 +1134,63 @@ test('AUTHORITY names the work:dispatch spec block as the ONLY authority, with i
   }
 })
 
-test('AUTHORITY gives the --spec-hash command to verify with, and says to stop on mismatch', async () => {
+// The AUTHORITY header: from its first line to the GOAL line.
+const authorityOf = (p: string) => {
+  const at = p.indexOf('AUTHORITY:')
+  expect(at, 'no AUTHORITY block in the prompt').toBeGreaterThanOrEqual(0)
+  const end = p.indexOf('\nGOAL:', at)
+  expect(end, 'no GOAL line after AUTHORITY').toBeGreaterThan(at)
+  return p.slice(at, end)
+}
+
+test('AUTHORITY names the plan path and hands no leg the --spec-hash command; a mismatch stops the round in the gate instead', async () => {
   const { prompts } = await run({ ...baseArgs, tasks: one }, replies())
+  expect(prompts.size).toBeGreaterThan(0)
   for (const [, p] of prompts) {
-    expect(p).toContain('work-dispatch.sh --spec-hash')
-    expect(p).toContain(baseArgs.planPath)
-    expect(p).toMatch(/stop/i)
+    expect(authorityOf(p).split('\n')).toEqual([
+      `AUTHORITY: The <!-- work:dispatch --> spec block inside ${baseArgs.planPath} is your ONLY authority; its specHash is ${baseArgs.specHash}.`,
+      'Read the plan first.',
+      'The prose around that block is explanatory and NOT authoritative — never treat a paragraph as a requirement.',
+    ])
+    expect(p).not.toContain('--spec-hash')
+    expect(p).not.toMatch(/verify that hash/i)
   }
+  const moved = await run({ ...baseArgs, tasks: one }, replies(), undefined,
+    { checks: { specHash: { expected: baseArgs.specHash, actual: 'b'.repeat(64), match: false } } })
+  expect(moved.result.overallPass).toBe(false)
+  expect(moved.result.planFindings.map((f: any) => [f.severity, f.ownerTask, f.file])).toEqual([['critical', 'plan', baseArgs.planPath]])
+})
+
+// The spec-hash critical fails the round, so the lens must hear about it: a GREEN lens told "every
+// check PASSED" contradicts digest.md, which lists the spec-hash change under Failures.
+test('a spec-hash mismatch with every check passing dispatches the lens in RED mode and names the change', async () => {
+  for (const specHash of [
+    { expected: baseArgs.specHash, actual: 'b'.repeat(64), match: false },
+    { expected: baseArgs.specHash, actual: null, match: false },
+    undefined,
+  ]) {
+    const { prompts, result, digestStage } = await run(
+      { ...baseArgs, tasks: one, mechanicalChecks: [{ name: 'm', cmd: 'c' }] }, replies(), undefined, { checks: { specHash } })
+    const p = prompts.get('lens') || ''
+    expect(digestStage.mode).toBe('RED')
+    expect(result.scoreTable.lensMode).toBe('RED')
+    expect(p).toContain('MODE: RED')
+    expect(p).not.toContain('Every check in this round PASSED')
+    expect(p).toMatch(/SPEC HASH[^\n]*CRITICAL/)
+    expect(p).toContain(digestStage.digest.specHashChange)
+    if (specHash && specHash.actual) expect(p).toContain(specHash.actual)
+  }
+})
+
+test('a matching spec-hash record leaves the lens GREEN with no spec-hash line', async () => {
+  const { prompts, result, digestStage } = await run(
+    { ...baseArgs, tasks: one, mechanicalChecks: [{ name: 'm', cmd: 'c' }] }, replies())
+  const p = prompts.get('lens') || ''
+  expect(digestStage.digest.specHashChange).toBeNull()
+  expect(result.scoreTable.lensMode).toBe('GREEN')
+  expect(p).toContain('MODE: GREEN')
+  expect(p).not.toMatch(/SPEC HASH/)
+  expect(p).not.toContain('spec block changed')
 })
 
 test('AUTHORITY states the surrounding prose is explanatory and not authoritative', async () => {
@@ -1157,11 +1207,10 @@ test('nothing dispatched still mentions planHash — the field is gone, not alia
 test('AUTHORITY and non-sandbox lens prompts do not tell shell-less legs to run commands; sandbox lens rule is unchanged', async () => {
   const { prompts: off } = await run({ ...baseArgs, tasks: one }, replies())
   for (const [, p] of off) {
-    // (a) AUTHORITY keeps the --spec-hash command for legs with a shell, and tells shell-less legs not to run it
-    expect(p).toMatch(/if you have a shell[^\n]*work-dispatch\.sh --spec-hash/i)
-    expect(p).toMatch(/no shell[^\n]*no Bash tool[^\n]*do not try to run it/i)
-    expect(p).toMatch(/dispatcher computed that specHash/i)
-    expect(p).toMatch(/confirm instead that you are reading the plan at the path above/i)
+    // (a) AUTHORITY tells no leg, with a shell or without one, to run anything; every leg reads the plan at the path above
+    expect(authorityOf(p)).not.toMatch(/\brun\b|bash |shell/i)
+    expect(authorityOf(p)).toContain(`spec block inside ${baseArgs.planPath} is your ONLY authority; its specHash is ${baseArgs.specHash}.\nRead the plan first.\n`)
+    expect(p).not.toMatch(/work-dispatch\.sh --spec-hash/i)
   }
   // (b) non-sandbox lens makes running read-only commands conditional on a shell, with Read/Grep/Glob fallback
   const nonSandboxLens = off.get('lens')
@@ -1198,7 +1247,7 @@ const DIALED = ['implement:T1', 'verify:T1', 'scored:slides:L1']
 test('each dialable leg carries its default effort when the arg is absent', async () => {
   const opts = await dispatchOpts(allLegs(), scoredReplies())
   for (const label of DIALED) expect(opts.has(label)).toBe(true)
-  expect(opts.get('implement:T1').effort).toBe('xhigh')
+  expect(opts.get('implement:T1').effort).toBe('high')
   expect(opts.get('verify:T1').effort).toBe('medium')
   expect(opts.get('scored:slides:L1').effort).toBe('low')
 })
@@ -1218,6 +1267,14 @@ test('an explicit effort overrides the default on every dial', async () => {
   expect(opts.get('implement:T1').effort).toBe('low')
   expect(opts.get('verify:T1').effort).toBe('xhigh')
   expect(opts.get('scored:slides:L1').effort).toBe('high')
+})
+
+test('effort on an implemented record is the dispatched level, even when the agent died or claimed another', async () => {
+  const died = await run({ ...baseArgs, tasks: one, implementerEffort: 'low' }, replies({ impl: { T1: null } }))
+  expect(died.result.implemented[0]).toMatchObject({ id: 'T1', done: false, effort: 'low' })
+  const claimed = await run({ ...baseArgs, tasks: one },
+    replies({ impl: { T1: { id: 'T1', done: true, changedFiles: ['x'], evidence: 'e', effort: 'max' } } }))
+  expect(claimed.result.implemented[0].effort).toBe('high')
 })
 
 test('the red and mechanical probes are scripted commands — no model, no effort, no dial reaches them', async () => {
@@ -2654,4 +2711,54 @@ test('a dead lens leaves every checklist item UNCHECKED, and a prompt with no ch
   const d = capturing(undefined)
   expect((await run(lensOnly(), d.reply)).result.lensChecklist).toEqual([])
   expect(d.specs[0].schema.required).not.toContain('checklist')
+})
+
+// ---------------------------------------------------------------- problems channel
+// A leg's `problems` reach result.problems labelled by dispatch leg; nothing malformed throws, and a
+// record carried from priorResults is not a leg that ran this round.
+
+test('problems: malformed entries from the verify and lens legs are dropped field by field, never thrown on', async () => {
+  const r = await runCatching({ ...baseArgs, tasks: one }, replies({
+    impl: { T1: { id: 'T1', done: true, changedFiles: ['x'], evidence: 'e', problems: { what: 'an object, not an array' } } },
+    verify: { T1: { id: 'T1', pass: true, evidence: 'e', failures: [],
+      problems: [null, 7, ['nested'], { what: '   ' }, { what: 'kept', tool: 7, error: '' }] } },
+    lens: { routes: [], findings: [], carried: [], dispositions: [], problems: [{ what: 'lens kept', error: 'exit 3' }, {}] },
+  }))
+  expect(r.threw).toBe(false)
+  expect(r.result.problems).toEqual([
+    { leg: 'verify:T1', what: 'kept' },
+    { leg: 'lens', what: 'lens kept', error: 'exit 3' },
+  ])
+  expect(r.result.overallPass).toBe(true)
+})
+
+test('problems: a lens reply whose problems is not an array contributes nothing', async () => {
+  const { result } = await run({ ...baseArgs, tasks: one },
+    replies({ lens: { routes: [], findings: [], carried: [], dispositions: [], problems: 'credential rejected' } }))
+  expect(result.problems).toEqual([])
+})
+
+test('problems: records carried from priorResults contribute nothing, only the legs that ran this round', async () => {
+  const two = [task({ id: 'T1' }), task({ id: 'T2' })]
+  const stale = [{ what: 'reported in an earlier round' }]
+  const { result, dispatched } = await run({
+    ...baseArgs, tasks: two, onlyTasks: ['T1'],
+    priorResults: {
+      implemented: [{ id: 'T2', done: true, problems: stale }],
+      verified: [{ id: 'T2', pass: true, problems: stale }],
+    },
+  }, replies({ impl: { T1: { id: 'T1', done: true, changedFiles: ['x'], evidence: 'e', problems: [{ what: 'live one' }] } } }))
+  expect(dispatched).not.toContain('implement:T2')
+  expect(result.problems).toEqual([{ leg: 'implement:T1', what: 'live one' }])
+})
+
+test('problems: a task re-run this round reports its live legs, not the record it replaced', async () => {
+  const { result } = await run({
+    ...baseArgs, tasks: one,
+    priorResults: {
+      implemented: [{ id: 'T1', done: true, problems: [{ what: 'stale implement' }] }],
+      verified: [{ id: 'T1', pass: true, problems: [{ what: 'stale verify' }] }],
+    },
+  }, replies())
+  expect(result.problems).toEqual([])
 })

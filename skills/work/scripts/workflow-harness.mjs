@@ -102,8 +102,10 @@ export async function run(args, agentReply, path = WORKFLOW, overrides = {}) {
   stages.push('agents')
   if (!agentsStage || agentsStage.stage !== 'agents') return out({ result: agentsStage })
   const plan = agentsStage.checkPlan
+  // specHash: work-checks.sh's re-hash of an unedited plan.
   const checks = {
     red: [], acceptance: [], mechanical: [], rules: [], suite: { checked: 0, changed: [] },
+    specHash: { expected: args.specHash, actual: args.specHash, match: true },
   }
   for (const { id, command: c } of plan.red) checks.red.push({ id, command: c, ...(await command(`red:after:${id}`, c)) })
   for (const { id, command: c } of plan.acceptance) checks.acceptance.push({ id, command: c, ...(await command(`acceptance:${id}`, c)) })

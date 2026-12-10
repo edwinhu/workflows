@@ -2,6 +2,7 @@
 # weekly-audit — read-only weekly plugin health audit.
 # Runs prompt-audit, harness-audit (unless --only-eval), and plugin eval (unless --skip-eval).
 # With --write-baseline, writes $REPORT_DIR/<YYYY-MM-DD>-eval-baseline/ from finished eval cases.
+# Its vs-baseline section also sets each case's eval cost against the baseline's; advisory, no finding.
 # Also reports a free, read-only limits measurement over the last 7 days of $FARM_OUTCOMES
 # (scripts/lib/limits-measure.ts); it adds no finding and never changes the exit code.
 # Writes a markdown report under $HOME/.local/state/workflows/weekly-review/<YYYY-MM-DD>-audit.md.
@@ -340,8 +341,9 @@ find_newest_eval_baseline() {
   done | LC_ALL=C sort | tail -n 1
 }
 
-# Baseline map: case name -> {score, suite}. The suite block (ablation, modelOverride, judgeModel) is
-# the settings that baseline file was run under; the last-sorting file naming a case wins.
+# Baseline map: case name -> {score, suite, cost}. The suite block (ablation, modelOverride, judgeModel) is
+# the settings that baseline file was run under; the last-sorting file naming a case wins. cost is the
+# file's spend only when the file names that one case: a multi-case file's spend is no one case's.
 build_eval_baseline_map() {
   local base_dir=$1
   local out_map=$2
@@ -355,9 +357,12 @@ build_eval_baseline_map() {
     if jq -e 'type == "object" and (.cases | type == "array")' "$f" >/dev/null 2>&1; then
       jq -n --slurpfile acc "$out_map" --slurpfile cur "$f" '
         ($cur[0].suite | if type == "object" then . else null end) as $suite
+        | (if ($cur[0].cases | length) == 1
+           then (($cur[0].costUsd // $cur[0].total_cost_usd) | if type == "number" then . else null end)
+           else null end) as $cost
         | reduce ($cur[0].cases[]) as $c ($acc[0];
           if ($c.name != null) and (($c.aggregates.score // null) | type == "number") then
-            .[($c.name | tostring)] = {score: $c.aggregates.score, suite: $suite}
+            .[($c.name | tostring)] = {score: $c.aggregates.score, suite: $suite, cost: $cost}
           else
             .
           end
@@ -429,6 +434,42 @@ render_eval_baseline_table() {
               end
           ) | join("\n")
         )
+      end
+  '
+  render_eval_cost_lines "$base_map" "$results"
+}
+
+# Advisory: each run case's cost now against its baseline cost, then the total over the cases with a
+# ratio. A ratio needs the score comparison's comparability and a baseline cost above zero.
+render_eval_cost_lines() {
+  local base_map=$1
+  local results=$2
+  jq -r -n --slurpfile base "$base_map" --slurpfile res "$results" '
+    def esc: tostring | gsub("\r?\n"; " ") | gsub("\t"; " ") | gsub("\\|"; "\\|");
+    def fmt2: (. * 100 | round) as $c
+      | (($c / 100) | floor | tostring) + "." + (($c % 100) | tostring | if length < 2 then "0" + . else . end);
+    def usd: if type == "number" then "$" + fmt2 else "—" end;
+    def ratio($now; $b):
+      if ($now | type) == "number" and ($b | type) == "number" and $b > 0 then ($now / $b) | fmt2 else "n/a" end;
+    ($base[0]) as $bmap
+    | [
+        $res[0][]
+        | . as $r
+        | {name: $r.name, now: $r.cost,
+           base: (if $r.comparable then ($bmap[$r.name].cost // null) else null end)}
+        | .ratio = ratio(.now; .base)
+      ] as $rows
+    | if ($rows | length) == 0 then empty
+      else
+        ([$rows[] | select(.ratio != "n/a")]) as $paired
+        | ([$paired[].now] | add // 0) as $tnow
+        | ([$paired[].base] | add // 0) as $tbase
+        | "\nCost against baseline (advisory, adds no finding):\n\n"
+          + "| case | cost now | baseline cost | ratio |\n| --- | ---: | ---: | ---: |\n"
+          + ($rows | map("| `" + (.name | esc) + "` | " + (.now | usd) + " | " + (.base | usd) + " | " + .ratio + " |")
+             | join("\n"))
+          + "\n\nTotal over cases with a ratio: " + ($tnow | usd) + " now, " + ($tbase | usd)
+          + " baseline, ratio " + ratio($tnow; $tbase)
       end
   '
 }
@@ -739,8 +780,9 @@ else
               | (if ($armruns | length) > 0 then $armruns
                  else [($c.aggregates.score // 0) | if type == "number" then . else 0 end]
                  end) as $runs
+              | (($d[0].costUsd // $d[0].total_cost_usd) | if type == "number" then . else null end) as $cost
               | $acc[0] + [{name: $name, runs: $runs, mean: (($runs | add) / ($runs | length)),
-                            comparable: $comparable, reason: $reason}]
+                            comparable: $comparable, reason: $reason, cost: $cost}]
             end
         ' >"$eval_results.tmp"
         mv "$eval_results.tmp" "$eval_results"

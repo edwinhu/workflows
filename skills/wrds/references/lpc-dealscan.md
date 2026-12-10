@@ -216,7 +216,7 @@ The flat table is a denormalized view with **one row per lender-tranche pair**. 
 | `law_firm_borrower_primary` | varchar(300) | Borrower's counsel |
 | `law_firm_lender_primary` | varchar(141) | Lender's counsel |
 
-> **CRITICAL**: `tranche_amount` in the flat table is in **millions**, while `facilityamt` in the `facility` table is in **raw currency units** (i.e., dollars). Always check which table you're querying.
+> `tranche_amount` in the flat table is in **millions**, while `facilityamt` in the `facility` table is in **raw currency units** (i.e., dollars). Always check which table you're querying.
 
 ## Loan Type Codes
 

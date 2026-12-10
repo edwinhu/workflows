@@ -290,11 +290,12 @@ so `-w` returns `unreviewed`. Extract the archive the gate rebuilt into a fresh 
 ```bash
 V=.work/<run-id>/review; mkdir -p "$V"
 bsdtar -xf production/<name>.7z -C "$V"     # exactly what the recipient will open
-# write "$V/findings.md": transcribed from result.json per work's findings-file table
+# write "$V/findings.md": transcribed from result.json per the findings-file table in work's references/readonly-audit.md
 bash ${CLAUDE_PLUGIN_ROOT}/skills/work/scripts/human-review-gate.sh --file "$V" --no-update-check
 ```
 
-Write `findings.md` per `work`'s *What the findings file must contain* — transcription, not
+Write `findings.md` per *What the findings file must contain* in
+`${CLAUDE_PLUGIN_ROOT}/skills/work/references/readonly-audit.md` — transcription, not
 judgement — with the four `leg <name> exit=<n>` lines copied verbatim from `mechanical[]`. Open the
 runbook PDF and the workbook beside tuicr. On `approved`, transmit through counsel's file-transfer
 service and confirm receipt; mail filters strip archive attachments.

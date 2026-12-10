@@ -24,8 +24,10 @@ command that fails now and passes later is not ready to plan.
 
 ## Phase 1 — CLARIFY
 
-`work`'s Phase 1, on these axes. Ask them **before any reconnaissance**: code says how the system
-works, not what the user wants.
+`work`'s Phase 1, on these axes. Ask them after `work`'s bounded first look and **before any
+reconnaissance**. The first look settles axis 3 (test framework and exact command) and axis 8
+(language) when the README, manifest or test config states them; code says how the system works,
+not what the user wants, so axes 1 and 2 are asked unless the request states them.
 
 1. **Outcome** — what behaviour exists after this run that does not exist now, and what does done
    look like for one user.

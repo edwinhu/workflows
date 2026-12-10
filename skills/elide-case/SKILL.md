@@ -154,7 +154,7 @@ tuicr gate has returned approved, or stop after N turns
 
 Name the plan by **path**, never by a pinned digest — the FAIL loop amends and re-hashes the plan,
 so a named hash self-invalidates. Name **`work-result.sh`'s exit code**, which is the run's verdict:
-`overallPass` in `result.json` is not the verdict and must never be read directly (work/SKILL.md's
+`overallPass` in `result.json` is not the verdict and must never be read directly (work/references/args.md's
 `mechanicalChecks` row). Naming the returned verdict is also what makes a gate FAIL reach a stopping
 condition at all — including one carried by a lens finding, which otherwise reaches none.
 

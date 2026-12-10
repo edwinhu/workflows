@@ -1,6 +1,6 @@
 # Production API boundaries and measured gotchas
 
-**Production uses Gemini Enterprise Agent Platform, `vertexai=True`, ADC and GCS. NEVER use AI Studio / Gemini Developer API for production runs.** Synchronous smoke tests also use the Cloud backend/model; historical Developer formats are not production fallbacks.
+**Production uses Gemini Enterprise Agent Platform, `vertexai=True`, ADC and GCS. Never use AI Studio / Gemini Developer API for production runs.** Synchronous smoke tests also use the Cloud backend/model; historical Developer formats are not production fallbacks.
 
 ## APIs and request shapes
 

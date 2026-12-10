@@ -31,7 +31,7 @@ The default read-only token (`BRIGHTDATA_API_TOKEN`) can list datasets and run a
 
 ## Auth
 
-All endpoints use a Bearer token. NEVER hardcode it. Read from env or a gitignored key file:
+All endpoints use a Bearer token. Never hardcode it. Read from env or a gitignored key file:
 
 ```bash
 # preferred: env var

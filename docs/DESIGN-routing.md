@@ -173,6 +173,11 @@ reads the file. Percentiles are nearest-rank, a rowId's last verdict wins, and f
 | 4,000,000 W tokens per row | `farm.sh` (`budget`), watchdog | tokensW per row and the share capped by `tokens` |
 | work `maxRounds=6` | `work-dispatch.sh` args | rounds per work run and the share of runs that reach `maxRounds` |
 | effort per candidate | `routing.json` | per kind x model x effort: rows, wrong rate, mean tokensW, tokensW per correct row |
+| relaunch after a cap | the `farm.sh` request and token caps; farm rows' `promptSha256` | capped rows a later row re-ran with the same `promptSha256` (`farm.relaunchedAfterCap`) |
+| implementer effort | `workflow.js` (`implementerEffort`, `tasks[].effort`); work rows' `effort` | per effort over work rows, `null` as `unset`: rows, labelled, wrong rate (`work.byEffort`) |
+| problems legs report | work rows' `problems` | their sum over work rows (`work.problems`) |
+
+Two readings measure the cap note rather than a limit: `farm.capNote` splits measured farm rows by whether `farm.sh` showed the child the cap sentence (`shown`, `hidden` under `FARM_CAP_NOTE=off`, `unset` for rows that do not record it) into rows and capped rows, and `farm.resumedAfterCap` counts capped rows a later row continued through `resumedFrom`, which `relaunchedAfterCap` then leaves out.
 
 **Decision rule.** No value changes until it has been measured, and a change quotes the
 `limits-measure` output that justifies it in its commit. The thresholds below are proposed; the first
@@ -186,6 +191,10 @@ change under them is the time to confirm or replace them.
   up when the higher level has the same sample and a lower wrong rate. Rows that name `effort` are
   what give the comparison its second level.
 - Too few rows means no change. Small samples do not justify editing a limit.
+
+Implementer legs run inside the workflow host row, so their effort is measured from work rows'
+`effort`, and the 2026-12-10 change of the implementer default to `high` was made on the model
+guidance, not on a measurement.
 
 **Next model release.** Re-check the wording of `CHILD_STANDING` and `ANTI_SIM` in
 `skills/farm-out/scripts/farm.sh` against the new model, and re-run this measurement before reading

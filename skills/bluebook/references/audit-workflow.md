@@ -253,7 +253,7 @@ for fn_num, formatted_text in footnotes.items():
 # Use examples/batch_processor.py pattern — DO NOT guess API parameters
 ```
 
-**IMPORTANT:** Follow the `/gemini-vertex` skill's Iron Law — read `examples/batch_processor.py` before writing batch code.
+Follow the `/gemini-vertex` skill's Iron Law — read `examples/batch_processor.py` before writing batch code.
 
 **Fallback (sync):** If batch is unavailable, use:
 ```bash
@@ -448,7 +448,7 @@ When formatting a substring within a larger run:
 ## Critical Gotchas
 
 ### NBSP Variants
-All search operations MUST handle `\xa0` (non-breaking space):
+All search operations must handle `\xa0` (non-breaking space):
 ```python
 def find_in_run(text, target):
     if target in text:

@@ -8,7 +8,7 @@ Search Google Scholar for academic papers via the `scholar` command-line tool.
 
 ## IRON LAW: No Hallucinated Metadata
 
-**NEVER fabricate paper titles, authors, journals, years, or abstracts from memory.**
+**Never fabricate paper titles, authors, journals, years, or abstracts from memory.**
 
 When the user asks about a specific paper or needs citation details:
 
@@ -216,7 +216,7 @@ the whole list.
 
 ## Trusted Journals (shared resource)
 
-When searching Google Scholar, ALWAYS consult the shared trusted-journal list first:
+When searching Google Scholar, always consult the shared trusted-journal list first:
 
 **File:** `${CLAUDE_PLUGIN_ROOT}/references/trusted-journals.local.md`
 
@@ -242,7 +242,7 @@ User asks: "find papers on corporate disclosure"
 
 ## Operational Rules
 
-1. **No hallucinated metadata** — NEVER cite title/author/journal/year/abstract from memory. Use `--bibtex` or `scholar cite` to get verified data.
+1. **No hallucinated metadata** — never cite title/author/journal/year/abstract from memory. Use `--bibtex` or `scholar cite` to get verified data.
 2. **Scholar is for discovery** — Use it to find new papers, not to read them
 3. **Always use `--json`** when results will be processed programmatically
 4. **Use `--bibtex` when presenting papers** — It provides verified author, journal, year, and abstract fields

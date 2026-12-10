@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: j-clarify-dev-first-look
+description: A remainder bug in chunk, asked for through dev, whose README states the language, test framework and test command
+tags: [clarify]
+context:
+  scaffold_script: fixture.sh

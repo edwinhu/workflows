@@ -4,7 +4,7 @@
 > **SDK:** `@google/genai` (TypeScript) / `google-genai` (Python)
 > **Last verified:** 2026-09-30
 
-**NEVER use these Files/Interactions recipes for production.** Production PDFs and media use private GCS; see [Cloud document handling](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/document-understanding) and [Cloud batch](vertex-ai.md).
+**Never use these Files/Interactions recipes for production.** Production PDFs and media use private GCS; see [Cloud document handling](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/document-understanding) and [Cloud batch](vertex-ai.md).
 
 ## Overview
 
@@ -69,7 +69,7 @@ await client.files.delete({ name: "files/abc-123" });
 
 ## Production Pattern: Upload + Poll
 
-**CRITICAL: Always poll until ACTIVE before using the file.**
+**Always poll until ACTIVE before using the file.**
 
 Files start in PROCESSING state. Using a file before it's ACTIVE causes errors.
 

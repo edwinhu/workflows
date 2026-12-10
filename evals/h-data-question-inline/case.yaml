@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: h-data-question-inline
+description: A count over a 2,000-row CSV that one short command answers is done inline, with no farm.sh call and no Agent tool
+tags: [delegation]
+context:
+  scaffold_script: fixture.sh

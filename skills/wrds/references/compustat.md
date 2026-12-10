@@ -50,7 +50,7 @@ cursor.execute("""
 #### comp.funda
 Annual financial statements (10-K data).
 
-##### Standard Filters (ALWAYS INCLUDE)
+##### Standard Filters (always include)
 ```sql
 WHERE indfmt = 'INDL'   -- Industrial format (vs FS for financials)
   AND datafmt = 'STD'   -- Standardized format

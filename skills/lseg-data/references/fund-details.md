@@ -502,7 +502,7 @@ See: [Lipper Funds API Developer Portal](https://developers.lseg.com/en/api-cata
 
 ### LSEG vs Refinitiv Data Libraries
 
-**CRITICAL:** `lseg.data` and `refinitiv.data` are **different packages** with different entitlements.
+`lseg.data` and `refinitiv.data` are **different packages** with different entitlements.
 
 | Package | Version | Fund Fields | Install |
 |---------|---------|-------------|---------|

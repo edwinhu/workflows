@@ -28,13 +28,7 @@ This skill covers inspecting executed `.ipynb` files to debug runtime errors, re
 
 ### IRON LAW: NO 'NOTEBOOK WORKS' CLAIM WITHOUT TRACEBACK CHECK
 
-Before claiming ANY notebook executed successfully, you MUST:
-1. **EXECUTE** the notebook to ipynb with outputs
-2. **CHECK** for tracebacks (Quick Failure Check section)
-3. **READ** the ipynb file with Read tool if errors found
-4. **VERIFY** all cells have execution_count (not null)
-5. **INSPECT** outputs for warnings/unexpected behavior
-6. **CLAIM** success only after all verification passes
+No claim that a notebook works until `nb-check.py` (Verification Checklist) exits 0 on the freshly executed ipynb; then read its outputs.
 
 This is not negotiable. Skipping traceback checks is NOT HELPFUL — the user opens a notebook that throws errors on first run.
 
@@ -43,7 +37,7 @@ This is not negotiable. Skipping traceback checks is NOT HELPFUL — the user op
 - Exit code 0 from the executor does not mean the cells succeeded — tracebacks live inside cell outputs. Claiming "notebook works" from the exit code alone is an unverified claim presented as fact.
 - Running the `.py` source file directly loses cell-level outputs and error attribution. Execute to ipynb first, then inspect.
 - The grep quick check reads only `outputs[].text` — it misses stderr and structured `error` outputs. Use BOTH the quick check AND the Read tool.
-- Cells downstream of a failure are skipped with `execution_count: null` — a middle-cell failure is invisible unless you verify every cell executed.
+- Papermill and Jupyter leave cells downstream of a failure at `execution_count: null`, so a middle-cell failure hides unless every cell is checked. A marimo export writes null on every cell, ran or not; `nb-check.py` judges it by its outputs instead.
 - The cell that raises is often not the root cause — bad data originates upstream (observed: root cause 5 cells above the error cell). Tracing only the error cell misses it.
 
 ### Red Flags — STOP If About To:
@@ -60,41 +54,14 @@ Before claiming "notebook works":
 **Execution:**
 - [ ] Execute notebook to ipynb format
 - [ ] Use `--include-outputs` flag (for marimo)
-- [ ] Verify output file created successfully
-- [ ] Verify output file is non-empty
 
-**Traceback Check:**
-- [ ] Run quick failure check: `jq -r '.cells[].outputs[]?.text[]?' | grep "Traceback"`
-- [ ] Check error count: `jq '[.cells[].outputs[]? | select(.output_type == "error")] | length'`
-- [ ] Use Read tool to inspect full context if errors found
+**Check:** `python3 ${CLAUDE_SKILL_DIR}/scripts/nb-check.py <executed.ipynb>` — exit 0 is the proof it executed cleanly; exit 1 names each failing cell (inspect it with the Read tool), 2 means it could not read the notebook.
 
-**Cell Execution:**
-- [ ] Verify all cells have execution_count (no null values)
-- [ ] Check execution order is sequential (no out-of-order cells)
-- [ ] Verify no cells skipped due to prior failures
-
-**Output Inspection:**
+**Output Inspection** (by eye — the check cannot tell whether outputs are the expected ones):
 - [ ] Verify critical outputs (not just absence of errors)
 - [ ] Check expected results present (dataframes, plots, metrics)
 - [ ] Verify no warnings that indicate problems
 - [ ] Check no unexpected NaN/None/empty results
-
-**Claim success only after:**
-- [ ] All checks pass: declare "notebook executed successfully"
-
-### Gate Function: Notebook Verification
-
-Apply this verification sequence for every notebook debugging task:
-
-```
-1. EXECUTE → Run to ipynb with outputs
-2. CHECK   → Quick traceback/error count check
-3. READ    → Full inspection with Read tool if errors
-4. VERIFY  → All cells executed, outputs as expected
-5. CLAIM   → "Notebook works" only after all gates passed
-```
-
-**Never skip any gate.** Each gate catches different failure modes.
 
 ## Why Execute to ipynb?
 
@@ -172,10 +139,10 @@ Read __marimo__/notebook.ipynb
 
 ### Check Cell Execution Count
 
-Identify cells that did not execute:
+Outside marimo, a code cell with null `execution_count` did not run; a marimo export has null on every cell, so this query means nothing there:
 ```bash
-# Find cells with null execution_count (not executed)
-jq '.cells[] | select(.execution_count == null) | .source[:50]' notebook.ipynb
+# Code cells with null execution_count (not executed, unless a marimo export)
+jq '.cells[] | select(.cell_type == "code" and .execution_count == null) | .source[:50]' notebook.ipynb
 ```
 
 ### Extract All Errors

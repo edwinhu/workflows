@@ -306,7 +306,7 @@ right name.
 **A coverage metric can improve because the uncovered rows left.** This is the
 most flattering possible way to lose data and reads as progress in every summary.
 
-Any favourable move in a coverage/quality metric MUST be reported with the change
+Any favourable move in a coverage/quality metric must be reported with the change
 in its base:
 
 ```python
