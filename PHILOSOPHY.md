@@ -121,28 +121,28 @@ Neither leg alone is sufficient. Constraint checks without convention scoring mi
 
 ### Independent Verification
 
-The implementer should never verify its own work. Self-review is proofreading — the agent that did the work shares all the same context, biases, and sunk-cost attachment. True verification requires **structural independence**: the verifier has no memory of the implementation journey.
+The implementer never verifies its own work. Self-review is proofreading — the agent that did the work shares its context, biases and sunk-cost attachment. Verification requires **structural independence**, and the most independent verifier is not an agent at all.
 
 | Self-review (weak) | Independent verification (strong) |
 |---|---|
-| Same agent reviews its own work | Fresh subagent sees only spec + output |
-| Reviewer shares implementer's biases | Reviewer has no implementation context |
+| The implementer reports the work done | A script runs the command and records its exit code |
+| The judge shares the implementer's context | The lens reads a digest of the round, not the journey |
 | "Did I do this right?" | "Does this meet the spec? Find problems." |
-| Incentivized to approve (sunk cost) | Incentivized to find issues (that's its whole job) |
+| Incentivized to approve (sunk cost) | Nothing to approve: the exit code, the rule or the human decides |
 
-**Implementation:** The "team" iteration topology (section 6) is independent verification applied as a pattern — fresh subagents with specialized reviewer roles, no shared context with the implementer.
+**Implementation:** the `work` round (section 6; `skills/work/SKILL.md`). Wherever a claim has a command with a meaningful exit code, the command settles it — the red probes before and after, a task's `acceptanceCmd` (which replaces that task's verifier agent), the workflow's mechanical checks. Scripts run them and record the exit codes; no agent runs or asserts one. A blind verifier agent is dispatched only for a task with no acceptance command.
 
 **The spectrum of verification strength:**
 
 | Method | Independence | When to Use |
 |--------|-------------|-------------|
+| Machine verification | Full independence + deterministic | Every claim a command can settle: red probes, acceptance commands, mechanical checks |
+| Calibrated rule checks | Structural — a rule scored against real cases | Judgement a written rule can express |
+| One review lens, at completion | Structural — reads a digest of the round, never the journey | The judgement no command or rule settles; runs once per round, over the whole round |
+| Human review | Full independence + domain judgment | Last, over the finished deliverable |
 | Self-review | None — same agent, same context | Never sufficient alone |
-| Fresh subagent reviewer | Structural — no shared context | Default for all verification |
-| Multiple specialized reviewers | Structural + diverse perspectives | High-stakes or subjective output |
-| Human review | Full independence + domain judgment | Final gate for subjective quality |
-| Machine verification | Full independence + deterministic | Tests, linters, type checkers |
 
-The design principle: **use the most independent verifier available.** Machine verification when possible (tests pass), independent subagent review when judgment is needed, human review for final quality on subjective work. Self-review is never the answer.
+The design principle: **use the most independent verifier available.** An exit code wherever one exists; calibrated rules and the single completion-time lens for the judgement that remains — never a reviewer per step, never several specialised reviewers in parallel; the human last. Self-review is never the answer.
 
 ### Artifact Review Before Consumption
 
@@ -255,12 +255,13 @@ not get its own lifecycle — see `skills/work/SKILL.md`.
 
 Superpowers enforcement patterns are the regularization that counteracts drift:
 
-- **Iron Laws** — absolute constraints, not guidelines
-- **Rationalization Tables** — preempt the agent's excuses before they form
-- **Red Flags + STOP** — pattern interrupts for common failure modes
-- **Gate Functions** — phase exit: exit code; judgment: calibrated Jev rule
-- **Drive-Aligned Framing** — frame violation as failure of the motivating drive, targeting helpfulness first (the strongest drive)
+- **Iron Laws** — absolute constraints, not guidelines; drive-aligned framing lives here and in fact rows — the consequence stated as a failure of the drive behind the shortcut — never as a standalone device
+- **Fact rows** — incident-grounded facts (a number, a threshold, a named incident, a tool quirk), each with its consequence; delete any row a strong model would derive from the rule itself
+- **Red Flags + STOP** — action-targeted: "About to X → STOP (consequence)", never "if you catch yourself thinking"; a flag a script can check becomes a hook
+- **Gate Functions** — an exit code at a phase exit, a calibrated Jev rule for judgement; never prose steps
 - **Delete & Restart** — nuclear option for protocol violations
+
+Raise a leg's effort level before adding emphasis to its prompt, and remove structure the model no longer needs: a rule a strong model would derive from the task is deleted, not kept.
 
 Enforcement density should be proportional to drift risk: dev-implement (high risk of skipping tests) needs more enforcement than ds-brainstorm (lower risk).
 
