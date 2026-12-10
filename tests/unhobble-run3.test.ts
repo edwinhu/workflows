@@ -1,7 +1,8 @@
 /**
  * Red suite for unhobble run 3 (the plan's Stage 0): the session-start skill states when delegating
  * to a persona agent pays instead of mandating it, stops saying persona agents hold no Skill, does
- * not grow, and leaves every region outside the delegation section and one red-flag row unchanged.
+ * not grow, and leaves the region before the delegation section and the session transport section
+ * unchanged. Run 11 rewrites the red flags and the sections between, so those are no longer pinned here.
  *
  * The byte-length and unchanged-regions tests guard (green at baseline); the phrase, conditions and
  * Skill tests drive (red at baseline).
@@ -20,8 +21,7 @@ const BASE_COMMIT = "a893df6fa";
 const BASE_BYTES = 10288;
 
 const DELEGATION_HEADING = "## Delegating to the persona agents";
-const RED_FLAGS_HEADING = "## Red flags — STOP";
-const LOOKS_QUICK = /looks quick/;
+const TRANSPORT_HEADING = "## IRON LAW: Session transport priority";
 
 function current(): string {
   return readFileSync(SKILL, "utf8");
@@ -41,10 +41,16 @@ function committed(): string {
 type Regions = {
   beforeDelegation: string[];
   delegation: string[];
-  betweenSectionAndTable: string[];
-  redFlagRows: string[];
-  afterTable: string[];
+  transport: string[];
 };
+
+/** From a level-two heading line to the next level-two heading (or end of file). */
+function section(lines: string[], heading: string, label: string): string[] {
+  const at = lines.indexOf(heading);
+  expect(at, `${label}: no line "${heading}"`).toBeGreaterThanOrEqual(0);
+  const next = lines.findIndex((l, i) => i > at && l.startsWith("## "));
+  return lines.slice(at, next < 0 ? lines.length : next);
+}
 
 function regions(text: string, label: string): Regions {
   const lines = text.split("\n");
@@ -52,18 +58,10 @@ function regions(text: string, label: string): Regions {
   expect(del, `${label}: no line "${DELEGATION_HEADING}"`).toBeGreaterThanOrEqual(0);
   const next = lines.findIndex((l, i) => i > del && l.startsWith("## "));
   expect(next, `${label}: no level-two heading after the delegation section`).toBeGreaterThan(del);
-  const rf = lines.indexOf(RED_FLAGS_HEADING);
-  expect(rf, `${label}: no line "${RED_FLAGS_HEADING}"`).toBeGreaterThan(next);
-  const tableStart = lines.findIndex((l, i) => i > rf && l.startsWith("|"));
-  expect(tableStart, `${label}: no table under the Red flags heading`).toBeGreaterThan(rf);
-  let tableEnd = tableStart;
-  while (tableEnd < lines.length && lines[tableEnd].startsWith("|")) tableEnd++;
   return {
     beforeDelegation: lines.slice(0, del),
     delegation: lines.slice(del, next),
-    betweenSectionAndTable: lines.slice(next, tableStart),
-    redFlagRows: lines.slice(tableStart, tableEnd),
-    afterTable: lines.slice(tableEnd),
+    transport: section(lines, TRANSPORT_HEADING, label),
   };
 }
 
@@ -124,18 +122,14 @@ describe("delegation text", () => {
     expect(statSync(SKILL).size).toBeLessThanOrEqual(BASE_BYTES);
   });
 
-  test(`everything outside the delegation section and the looks-quick row matches ${BASE_COMMIT}`, () => {
+  test(`the region before the delegation section and the session transport section match ${BASE_COMMIT}`, () => {
     const was = regions(committed(), BASE_COMMIT);
     const now = regions(current(), "worktree");
 
+    expect(was.beforeDelegation.length).toBeGreaterThan(0);
     expect(now.beforeDelegation).toEqual(was.beforeDelegation);
-    expect(now.betweenSectionAndTable).toEqual(was.betweenSectionAndTable);
-    const wasRows = was.redFlagRows.filter((r) => !LOOKS_QUICK.test(r));
-    expect(wasRows.length, "the committed table should hold exactly one looks-quick row").toBe(
-      was.redFlagRows.length - 1,
-    );
-    expect(now.redFlagRows.filter((r) => !LOOKS_QUICK.test(r))).toEqual(wasRows);
-    expect(now.afterTable).toEqual(was.afterTable);
+    expect(was.transport.length).toBeGreaterThan(1);
+    expect(now.transport).toEqual(was.transport);
 
     const pipeRows = (s: string[]) => s.filter((l) => l.startsWith("|"));
     expect(pipeRows(was.delegation).length).toBeGreaterThan(0);

@@ -268,8 +268,8 @@ the snippet above resolves the real path instead of asserting one. Do not stop t
 do not copy the file to make the path look right.
 
 The plan's `work:dispatch` spec block is the sole authority every dispatched agent gets; the prose
-around it explains but never binds. Nothing re-derives it: the agents re-run `--spec-hash` themselves
-and stop on mismatch, so an amended spec halts the run instead of silently changing the contract,
+around it explains but never binds. Each round's checks re-run `--spec-hash` and a mismatch fails
+the round, so an amended spec halts the run instead of silently changing the contract,
 while fixing a typo in the rationale costs nothing.
 
 ## Phase 3 — THE HOLD
@@ -1015,7 +1015,7 @@ descope with the user rather than guessing a third time.
 | Phase 5 on a `readOnly` run | `-w` over a tree nothing wrote to | there is no diff, so that always returns `unreviewed` — write `.work/<run-id>/findings.md` and review it with `--file`, per *The read-only path* |
 | A `readOnly` run returned FAIL | send it to the fix loop | that is the audit's successful outcome — it found defects. Take it to Phase 5; fixing is a separate writing run with its own plan and gate |
 | PR review surface mid-loop | push new commits to the branch | don't — tuicr sessions key on head_sha; finish the loop first |
-| Plan edited after approval | keep going | agents will halt on hash mismatch anyway — re-hash and restart Phase 4. `scripts/work-redispatch.sh <plan> <args.json> [--dispatch] [--full] [--no-lint] [--no-red-probe]` does the re-hash, refuses when the args name a different plan, and rotates a stale `result.json` so a previous verdict cannot be read as this run's. With `--dispatch` it runs both dispatch gates on the final args and exits 3 on a major/critical or a refused red probe, and exits 4 past `maxRounds`, spending no round and rotating nothing in either case |
+| Plan edited after approval | keep going | the round's checks fail on hash mismatch anyway — re-hash and restart Phase 4. `scripts/work-redispatch.sh <plan> <args.json> [--dispatch] [--full] [--no-lint] [--no-red-probe]` does the re-hash, refuses when the args name a different plan, and rotates a stale `result.json` so a previous verdict cannot be read as this run's. With `--dispatch` it runs both dispatch gates on the final args and exits 3 on a major/critical or a refused red probe, and exits 4 past `maxRounds`, spending no round and rotating nothing in either case |
 | Change lens cost or coverage after approval | silently downgrade `lens.model` or drop a dimension | The lens counts as one agent. Model, effort and prompt changes belong in the dispatch spec and Run sizing before re-hashing. |
 | A lens ref is huge and slow to read | distil it into a summary ref | a condensed copy of `work`'s doctrine drifts and is what `spine-fidelity` exists to catch — the optimisation flags itself. The lens reads its refs once per round; never fork what it reads |
 | The plan looks wrong and you want an agent to review it | point the lens at the plan markdown and block on what it finds | that loop does not terminate — the fix for round *n* is new surface round *n+1* finds real defects in (see *Plan review*). Plan review is `plan-lint.ts` + `plan-preflight.ts` over the args, and anything a reader would have caught belongs there as a rule |

@@ -619,7 +619,7 @@ describe('a probe refusal is atomic — the run is left exactly as it was', () =
  * The plan file is NOT work's, and nothing preserves it: `.claude/plans/` is gitignored scratch, and
  * re-entering plan mode in the same session OVERWRITES the file the harness told it to overwrite.
  * Measured 2026-08-13: the plan behind dotfiles 025c90a2 was destroyed that way and recoverable only
- * from a session transcript. Every dispatched agent verifies `specHash` against `planPath`, so after
+ * from a session transcript. Each round's work-checks.sh re-hashes `planPath` against `specHash`, so after
  * an overwrite the hash proves only that the spec CHANGED — it cannot say what was approved.
  *
  * So dispatch archives the exact bytes it hashed into the run dir, next to args.json. The name is

@@ -80,23 +80,12 @@ choice is the session's, by the test above.
 
 ## IRON LAW: Search what the user already has before searching the web
 
-**`WebSearch`/`WebFetch` is the LAST resort for a substantive question, not the first move.** The
-user has read, saved and written more on their own subjects than an open-web sweep will surface,
-and their own material is more current and more specific than your weights.
-
 Order, and stop at the first that answers:
 
-1. **The wiki** — ~490 concept/QA articles plus ~880 case notes in `~/notes`, covering con law,
-   corporations, civ pro, contracts, evidence, tax, securities, corporate governance and
-   finance/econ. Try `zvec_grep_search` with `root: /home/eh/notes` first — sub-second and good on
-   paraphrase, but only when that MCP tool is in your toolset (persona agents do not have it) and
-   its daemon is up. Otherwise `qmd query "<question>" -n 10` then `qmd get "#docid"`: global index,
-   works from any directory and any agent with Bash. Answer from the note and cite it by path.
-2. **`librarian`** — the user's curated library and the academic literature: NotebookLM,
-   Readwise/Reader highlights and saved articles, Google Scholar, Google Drive. Farm it out; main
-   chat NEVER calls the `readwise` CLI directly.
-3. **The open web** — `WebSearch`, `WebFetch`, or the `deep-research` skill for a synthesized
-   multi-source report.
+1. **The wiki** — `zvec_grep_search` (`root: /home/eh/notes`) if you have it, else `qmd query`.
+   Answer from the note and cite it by path.
+2. **`librarian`** — farm it out; main chat NEVER calls the `readwise` CLI directly.
+3. **The open web** — `WebSearch`, `WebFetch`, or the `deep-research` skill.
 
 Answering a domain question from training data alone, without step 1, is the failure this rule
 exists to prevent — you will sound confident and miss what the user actually thinks.
@@ -119,9 +108,7 @@ is not a spawned session for the same reason.
 
 ## IRON LAW: Media goes through look-at
 
-**Never pass an image, PDF, video, or audio path to `Read`.** `Read` on an image costs 1,000+
-context tokens; look-at returns 50–200 tokens of extracted content. File size is irrelevant —
-content type decides. look-at is for you, not the user; it applies whether or not they asked.
+**Never pass an image, PDF, video, or audio path to `Read`, whatever its size; use look-at.**
 
 ```bash
 Bash(
@@ -130,27 +117,19 @@ Bash(
 )
 ```
 
-Use `Read` for source code, text, and config — anything needing exact bytes for editing. If a
-look-at extraction is insufficient, escalate to `Read`.
+If a look-at extraction is insufficient, escalate to `Read`.
 
-## IRON LAW: Follow a loaded skill exactly
+## IRON LAW: A loaded skill's commands and parameters bind
 
-When a skill loads, follow its patterns, required parameters, and step sequence as written.
-Simplifying a skill's required pattern discards the reason it was loaded.
+Follow a loaded skill's commands and required parameters as written; its step order binds only
+where the skill says order matters.
 
 ## Red flags — STOP
 
 | About to | Do instead |
 |---|---|
-| Invoke a skill the user already invoked this turn | check for `<command-name>`; it is loaded — proceed |
 | Read code to "understand the bug" before `/dev` | invoke `/dev` first; that reading IS the investigation |
-| Call `Agent` or `Workflow` directly | `farm.sh` (the guard hook will deny it anyway) |
-| Pass a `.png`/`.pdf` to `Read` | look-at |
-| `WebSearch` a question in the user's own domains | search the wiki first, then `librarian` |
-| Answer a law/finance question straight from training data | the wiki holds the user's own view — check it |
-| Call the `readwise` CLI from main chat | farm out to `librarian` |
 | Invoke `skill-creator:skill-creator` or `plugin-dev:*` directly | the `workflows:` wrapper — the built-ins have no validation hooks |
-| Do "X in a new/background session" directly or via `Agent` | `agent-spawn` is the transport; X goes in its prompt |
 | Relay a delegated agent's summary you did not verify | check the `--expect` artifact yourself |
 
 ## Deeper reference

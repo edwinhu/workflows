@@ -5,7 +5,7 @@ export const meta = {
   phases: [
     { title: 'Implement', detail: 'one agent per task, in dependsOn waves (shared working tree); not opened at all under readOnly' },
     { title: 'Verify', detail: 'blind verifiers only for tasks with no acceptanceCmd, never under readOnly; the ONE review lens runs after the checks as a farm row of kind review — diagnose-and-route on red, one open-ended pass on green' },
-    { title: 'Mechanical', detail: 'commands run by work-checks.sh (red after, acceptanceCmd, mechanicalChecks, red-suite re-hash); the JS reads the exit codes' },
+    { title: 'Mechanical', detail: 'commands run by work-checks.sh (red after, acceptanceCmd, mechanicalChecks, red-suite and spec re-hash); the JS reads the exit codes' },
     { title: 'Gate', detail: 'JS arithmetic over raw counts; the task dimensions are n/a under readOnly' },
   ],
 }
@@ -52,12 +52,6 @@ if (!goal) throw new Error('work: goal required (one sentence + criteria)')
 // independent derivations of one fact drift the moment the mode grows a nuance, and nothing would
 // catch the half-done change. (This is the sole derivation now; `meta` above cannot consult args.)
 const readOnly = args.readOnly === true
-// Where this skill is installed. Dispatch injects it (work-dispatch.sh knows $SKILL); the fallback
-// is the stowed location, so a hand-built args object still names paths an agent can actually run.
-// is `~/.claude/skills/workflows/skills/work` — tilde, not an absolute path, because the sandbox has no env access
-// and a machine-specific literal would be wrong everywhere but one box. Both uses are prompt text a
-// shell or an agent expands.
-const skillRoot = args.skillRoot || '~/.claude/skills/workflows/skills/work'
 if (!readOnly && (!Array.isArray(tasks) || tasks.length === 0)) throw new Error('work: tasks[] required')
 // Every later reference goes through taskList. When tasks[] is present this IS tasks (same array),
 // so nothing downstream changes; it is [] only on a readOnly run that supplied no tasks.
@@ -850,7 +844,7 @@ const fixLines = t => {
 
 const AUTHORITY = [
   `AUTHORITY: The <!-- work:dispatch --> spec block inside ${planPath} is your ONLY authority; its specHash is ${specHash}.`,
-  `Read the plan first. If you have a shell, verify that hash (run: bash ${skillRoot}/scripts/work-dispatch.sh --spec-hash ${planPath}); if it differs, stop and report the mismatch as a failure — do not proceed. If you have no shell (no Bash tool), do not try to run it — the dispatcher computed that specHash from the plan at dispatch; confirm instead that you are reading the plan at the path above.`,
+  `Read the plan first.`,
   `The prose around that block is explanatory and NOT authoritative — never treat a paragraph as a requirement.`,
   `GOAL: ${goal}`,
   `Project directory: ${projectDir}. Work only there.`,
@@ -1058,6 +1052,7 @@ const digestLines = d => [
        ...d.mechanicalFailures.flatMap(m => ['', `### ${m.name} — exitCode ${m.exitCode}`, outputTail(m.output)])]
     : []),
   ...bullets('RED-SUITE FILES CHANGED DURING THE ROUND (each is already a CRITICAL):', d.suiteChanges || []),
+  ...bullets('PLAN SPEC HASH CHANGED OR UNVERIFIED DURING THE ROUND (already a CRITICAL):', d.specHashChange ? [d.specHashChange] : []),
   ...bullets('RULE CHECKS THAT FAILED (p >= block-at, or the runner died):', d.rulesThatFailed),
   ...bullets('RULE CHECKLIST (advisory, ranked by p):', d.advisoryRules),
   ...(d.ruleScope ? ['', `RULE CHECKS SCORED NOTHING: ${d.ruleScope}`] : []),
@@ -1421,7 +1416,7 @@ const agentVerified = verifyOut || (readOnly
 const scoredResult = scoredOut || deadScoredLeg()
 
 // ---------------------------------------------------------------- the round's stages (no shell in here)
-// Every command a round runs — red after, acceptanceCmd, mechanicalChecks, ruleChecks, the red-suite re-hash — is
+// Every command a round runs — red after, acceptanceCmd, mechanicalChecks, ruleChecks, the red-suite and spec re-hashes — is
 // run by work-checks.sh, because this sandbox has no shell and an agent wrapped around a command is a
 // model asserting an exit code. So a round re-enters this file in three stages, keyed by args.round:
 //   {plan: true}     -> PLAN:   no agent; checkPlan + fanOut for work-dispatch.sh's red-before
@@ -1498,6 +1493,22 @@ const suiteFindings = suiteChanged.filter(c => c && c.path).map(c => ({
   lens: 'checks',
   syntheticSuiteChange: true,
 }))
+// The plan's spec hash, re-computed by work-checks.sh after the agents returned. A mismatch, a hash it could not
+// compute and a checks output with no record all fail the round, routed to the plan: absence is never a pass.
+const specRecord = isPlainObject(checks.specHash) ? checks.specHash : null
+const specHashFindings = specRecord && specRecord.match === true && specRecord.actual === specHash ? [] : [{
+  title: `[Plan spec ${specRecord && typeof specRecord.actual === 'string' ? 'changed' : 'unverified'}] ${planPath}`,
+  severity: 'critical',
+  file: planPath,
+  detail: !specRecord
+    ? 'work-checks.sh recorded no spec-hash result, so nothing shows the plan\'s spec block unchanged during the round.'
+    : typeof specRecord.actual === 'string'
+      ? `The plan's spec block changed during the round: it now hashes to ${specRecord.actual}, not the ${specHash} the round was dispatched under. Re-approve the plan and re-hash.`
+      : `work-checks.sh could not compute the plan's spec hash, so the spec block may have changed during the round; an unverifiable hash counts as a mismatch.`,
+  ownerTask: 'plan',
+  lens: 'checks',
+  syntheticSpecChange: true,
+}]
 
 // ---------------------------------------------------------------- what the checks said (the lens's input)
 // Computed BEFORE the lens, because the mode and the digest are derived from it. The gate below reads
@@ -1595,7 +1606,7 @@ if (ruleChecks) {
 // ---------------------------------------------------------------- the lens (one agent, after the checks)
 // The mode is decided HERE, from the same arrays the gate reads — never by the lens, which would then
 // be choosing how hard to be judged.
-const lensMode = (taskDimsFlagged.length || mechanicalThatFailed.length || rulesThatFailed.length || suiteFindings.length) ? MODE_RED : MODE_GREEN
+const lensMode = (taskDimsFlagged.length || mechanicalThatFailed.length || rulesThatFailed.length || suiteFindings.length || specHashFindings.length) ? MODE_RED : MODE_GREEN
 const dimReason = {
   notDone: 'the implementer reported done=false or never reported',
   missingImpl: 'no implementer record exists for it this round or in priorResults',
@@ -1616,6 +1627,7 @@ const digest = {
     `${r.id}: ${r.verdict} (before exit ${r.beforeExit}, after exit ${r.afterExit}) — ${r.command || 'command not recorded'}`),
   mechanicalFailures: mechanicalThatFailed,
   suiteChanges: suiteFindings.map(f => `${f.file} (owner ${f.ownerTask}): ${f.detail}`),
+  specHashChange: specHashFindings.length ? specHashFindings[0].detail : null,
   rulesThatFailed: rulesThatFailed.map(id => {
     if (id.startsWith('ruleChecks:')) return `${id} (check died, unparseable, scored nothing on a non-zero exit, or unavailable is non-empty${ruleLegDetail ? `; ${ruleLegDetail}` : ''})`
     const v = ruleVerdicts.find(x => x.rule === id)
@@ -1651,6 +1663,7 @@ const lensFindings = [
   ...lensResult.findings,
   ...attemptsResult.filter(a => !a.answer).map(a => deadAttemptFinding(a.key)),
   ...suiteFindings,
+  ...specHashFindings,
 ]
 const routes = lensResult.routes
 // Satisfied checks the lens reported in its `dispositions` channel.
@@ -1697,8 +1710,8 @@ const isBlocking = f => f.severity === 'critical' || f.severity === 'major'
 // the freeze depends on, so it gates in both modes (gate-laws L4). Separating it here is what keeps
 // `freezeFindingSet` from deferring a review that never happened into residue.
 // A red-suite change is the same kind of fact — observed by a script, not judged by the lens — so the
-// freeze cannot defer it either; unlike the dead lens it names a file and an owner, so it routes.
-const isSynthetic = f => f.syntheticDeadLens || f.syntheticDeadAttempt || f.syntheticSuiteChange
+// freeze cannot defer it either; unlike the dead lens it names a file and an owner, so it routes. So is a moved spec hash.
+const isSynthetic = f => f.syntheticDeadLens || f.syntheticDeadAttempt || f.syntheticSuiteChange || f.syntheticSpecChange
 const deadLensBlocking = lensFindings.filter(isSynthetic)
 const freshBlocking = lensFindings.filter(f => !isSynthetic(f) && isBlocking(f))
 // Under freezeFindingSet the blocking channel is the CARRIED set only: a fresh blocking lens finding

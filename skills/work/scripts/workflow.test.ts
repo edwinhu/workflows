@@ -1121,9 +1121,9 @@ test('a non-array passthrough throws for THAT reason, not incidentally', async (
 // ---------------------------------------------------------------- the spec, not the prose, is authority
 //
 // The hash the work skill pins is over the `work:dispatch` block's canonical JSON, so the paragraphs around
-// it are explanatory. An agent that reads a paragraph as a requirement is inventing authority, and
-// an agent that cannot re-derive the hash cannot detect an amendment — so AUTHORITY has to name the
-// field, the verification command, and the prose's status.
+// it are explanatory. An agent that reads a paragraph as a requirement is inventing authority, so
+// AUTHORITY names the field and the prose's status. work-checks.sh re-derives the hash after the
+// round, so no agent is handed the command.
 
 test('AUTHORITY names the work:dispatch spec block as the ONLY authority, with its specHash', async () => {
   const { prompts } = await run({ ...baseArgs, tasks: one }, replies())
@@ -1134,13 +1134,63 @@ test('AUTHORITY names the work:dispatch spec block as the ONLY authority, with i
   }
 })
 
-test('AUTHORITY gives the --spec-hash command to verify with, and says to stop on mismatch', async () => {
+// The AUTHORITY header: from its first line to the GOAL line.
+const authorityOf = (p: string) => {
+  const at = p.indexOf('AUTHORITY:')
+  expect(at, 'no AUTHORITY block in the prompt').toBeGreaterThanOrEqual(0)
+  const end = p.indexOf('\nGOAL:', at)
+  expect(end, 'no GOAL line after AUTHORITY').toBeGreaterThan(at)
+  return p.slice(at, end)
+}
+
+test('AUTHORITY names the plan path and hands no leg the --spec-hash command; a mismatch stops the round in the gate instead', async () => {
   const { prompts } = await run({ ...baseArgs, tasks: one }, replies())
+  expect(prompts.size).toBeGreaterThan(0)
   for (const [, p] of prompts) {
-    expect(p).toContain('work-dispatch.sh --spec-hash')
-    expect(p).toContain(baseArgs.planPath)
-    expect(p).toMatch(/stop/i)
+    expect(authorityOf(p).split('\n')).toEqual([
+      `AUTHORITY: The <!-- work:dispatch --> spec block inside ${baseArgs.planPath} is your ONLY authority; its specHash is ${baseArgs.specHash}.`,
+      'Read the plan first.',
+      'The prose around that block is explanatory and NOT authoritative — never treat a paragraph as a requirement.',
+    ])
+    expect(p).not.toContain('--spec-hash')
+    expect(p).not.toMatch(/verify that hash/i)
   }
+  const moved = await run({ ...baseArgs, tasks: one }, replies(), undefined,
+    { checks: { specHash: { expected: baseArgs.specHash, actual: 'b'.repeat(64), match: false } } })
+  expect(moved.result.overallPass).toBe(false)
+  expect(moved.result.planFindings.map((f: any) => [f.severity, f.ownerTask, f.file])).toEqual([['critical', 'plan', baseArgs.planPath]])
+})
+
+// The spec-hash critical fails the round, so the lens must hear about it: a GREEN lens told "every
+// check PASSED" contradicts digest.md, which lists the spec-hash change under Failures.
+test('a spec-hash mismatch with every check passing dispatches the lens in RED mode and names the change', async () => {
+  for (const specHash of [
+    { expected: baseArgs.specHash, actual: 'b'.repeat(64), match: false },
+    { expected: baseArgs.specHash, actual: null, match: false },
+    undefined,
+  ]) {
+    const { prompts, result, digestStage } = await run(
+      { ...baseArgs, tasks: one, mechanicalChecks: [{ name: 'm', cmd: 'c' }] }, replies(), undefined, { checks: { specHash } })
+    const p = prompts.get('lens') || ''
+    expect(digestStage.mode).toBe('RED')
+    expect(result.scoreTable.lensMode).toBe('RED')
+    expect(p).toContain('MODE: RED')
+    expect(p).not.toContain('Every check in this round PASSED')
+    expect(p).toMatch(/SPEC HASH[^\n]*CRITICAL/)
+    expect(p).toContain(digestStage.digest.specHashChange)
+    if (specHash && specHash.actual) expect(p).toContain(specHash.actual)
+  }
+})
+
+test('a matching spec-hash record leaves the lens GREEN with no spec-hash line', async () => {
+  const { prompts, result, digestStage } = await run(
+    { ...baseArgs, tasks: one, mechanicalChecks: [{ name: 'm', cmd: 'c' }] }, replies())
+  const p = prompts.get('lens') || ''
+  expect(digestStage.digest.specHashChange).toBeNull()
+  expect(result.scoreTable.lensMode).toBe('GREEN')
+  expect(p).toContain('MODE: GREEN')
+  expect(p).not.toMatch(/SPEC HASH/)
+  expect(p).not.toContain('spec block changed')
 })
 
 test('AUTHORITY states the surrounding prose is explanatory and not authoritative', async () => {
@@ -1157,11 +1207,10 @@ test('nothing dispatched still mentions planHash — the field is gone, not alia
 test('AUTHORITY and non-sandbox lens prompts do not tell shell-less legs to run commands; sandbox lens rule is unchanged', async () => {
   const { prompts: off } = await run({ ...baseArgs, tasks: one }, replies())
   for (const [, p] of off) {
-    // (a) AUTHORITY keeps the --spec-hash command for legs with a shell, and tells shell-less legs not to run it
-    expect(p).toMatch(/if you have a shell[^\n]*work-dispatch\.sh --spec-hash/i)
-    expect(p).toMatch(/no shell[^\n]*no Bash tool[^\n]*do not try to run it/i)
-    expect(p).toMatch(/dispatcher computed that specHash/i)
-    expect(p).toMatch(/confirm instead that you are reading the plan at the path above/i)
+    // (a) AUTHORITY tells no leg, with a shell or without one, to run anything; every leg reads the plan at the path above
+    expect(authorityOf(p)).not.toMatch(/\brun\b|bash |shell/i)
+    expect(authorityOf(p)).toContain(`spec block inside ${baseArgs.planPath} is your ONLY authority; its specHash is ${baseArgs.specHash}.\nRead the plan first.\n`)
+    expect(p).not.toMatch(/work-dispatch\.sh --spec-hash/i)
   }
   // (b) non-sandbox lens makes running read-only commands conditional on a shell, with Read/Grep/Glob fallback
   const nonSandboxLens = off.get('lens')
