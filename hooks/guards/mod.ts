@@ -17,8 +17,6 @@ import { imageReadGuard } from './image-read.ts'
 import { pgrepSelfMatch } from './pgrep.ts'
 import { readGuard } from './read-guard.ts'
 import { validateSkillPaths } from './skill-paths.ts'
-import { suggestCompact } from './suggest-compact.ts'
-import { typstConventionGuard } from './typst-convention.ts'
 
 type $ = EngineInterface
 
@@ -36,14 +34,12 @@ export interface GuardSpec {
 export const GUARDS: GuardSpec[] = [
   { script: 'image-read-guard.ts', gate: 'IMAGE READ GUARD', event: 'PreToolUse', tools: ['Read'], guard: imageReadGuard },
   { script: 'read-guard.ts', gate: 'READ GUARD', event: 'PreToolUse', tools: ['Read', 'Bash'], guard: readGuard },
-  { script: 'suggest-compact.ts', gate: 'SUGGEST COMPACT', event: 'PreToolUse', tools: ['Edit', 'Write'], guard: suggestCompact },
   { script: 'pgrep-self-match.ts', gate: 'PGREP GUARD', event: 'PreToolUse', tools: ['Bash', 'Monitor'], guard: pgrepSelfMatch },
   { script: 'bun-parallel-guard.ts', gate: 'BUN PARALLEL GUARD', event: 'PreToolUse', tools: ['Bash'], guard: bunParallelGuard },
   { script: 'farm-detach-guard.ts', gate: 'FARM DETACH GUARD', event: 'PreToolUse', tools: ['Bash'], guard: farmDetachGuard },
   { script: 'cron-delete-guard.ts', gate: 'CRON DELETE GUARD', event: 'PreToolUse', tools: ['CronDelete'], guard: cronDeleteGuard },
   { script: 'farm-routing-guard.ts', gate: 'FARM ROUTING GUARD', event: 'PreToolUse', tools: ['Agent', 'Task', 'Workflow'], guard: farmRoutingGuard },
   { script: 'atomic-constraint-guard.ts', gate: 'ATOMIC CONSTRAINT GUARD', event: 'PostToolUse', tools: ['Edit', 'Write'], guard: atomicConstraintGuard },
-  { script: 'typst-convention-guard.ts', gate: 'TYPST CONVENTION GUARD', event: 'PostToolUse', tools: ['Edit', 'Write'], guard: typstConventionGuard },
   { script: 'validate-skill-paths.ts', gate: 'VALIDATE SKILL PATHS', event: 'PostToolUse', tools: ['Edit', 'Write'], guard: validateSkillPaths },
   { script: 'edgar-source-guard.ts', gate: 'EDGAR SOURCE GUARD', event: 'PostToolUse', tools: ['Edit', 'Write'], guard: edgarSourceGuard },
   { script: 'cron-delete-guard.ts --record', gate: 'CRON RECORD', event: 'PostToolUse', tools: ['CronCreate'], guard: cronRecord },
@@ -58,11 +54,9 @@ const RESERVED = new Set(['tool', 'tool_use_id', 'consent'])
 
 /** Each variable read by its literal name: `claude plugin validate` lists them, and requires it. */
 async function readEnv($: $): Promise<Record<EnvName, string | undefined>> {
-  const [a, b, c, d, e, f, g, h, i, j, k, l] = await Promise.all([
+  const [a, b, e, f, g, h, i, j, k, l] = await Promise.all([
     $.env.get('LOOK_AT_NESTED'),
     $.env.get('READ_GUARD_BYTES'),
-    $.env.get('COMPACT_THRESHOLD'),
-    $.env.get('COMPACT_INTERVAL'),
     $.env.get('CLAUDE_CODE_SESSION_ID'),
     $.env.get('TMPDIR'),
     $.env.get('TEMP'),
@@ -73,7 +67,7 @@ async function readEnv($: $): Promise<Record<EnvName, string | undefined>> {
     $.env.get('WORKFLOWS_AGENT_TOOL'),
   ])
   return {
-    LOOK_AT_NESTED: a, READ_GUARD_BYTES: b, COMPACT_THRESHOLD: c, COMPACT_INTERVAL: d,
+    LOOK_AT_NESTED: a, READ_GUARD_BYTES: b,
     CLAUDE_CODE_SESSION_ID: e, TMPDIR: f, TEMP: g, TMP: h, WORK_ALLOW_CRON_DELETE: i, GUARD_NOW_MS: j,
     FARM_OUT_CHILD: k, WORKFLOWS_AGENT_TOOL: l,
   }

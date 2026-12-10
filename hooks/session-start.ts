@@ -20,7 +20,6 @@ import {
   readlinkSync,
   realpathSync,
   statSync,
-  unlinkSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -532,8 +531,8 @@ export const MIN_CLAUDE_CODE = "2.1.287";
 
 /** The tool-call guards hooks/guards/mod.ts runs, by their former settings-hook names. */
 const MOD_GUARDS =
-  "image-read-guard, read-guard, suggest-compact, pgrep-self-match, bun-parallel-guard, cron-delete-guard, " +
-  "atomic-constraint-guard, typst-convention-guard, validate-skill-paths, edgar-source-guard";
+  "image-read-guard, read-guard, pgrep-self-match, bun-parallel-guard, farm-detach-guard, cron-delete-guard, " +
+  "farm-routing-guard, atomic-constraint-guard, validate-skill-paths, edgar-source-guard";
 
 function versionParts(v: string): number[] | null {
   const m = v.match(/(\d+)\.(\d+)\.(\d+)/);
@@ -759,79 +758,6 @@ export function runningClaudeVersion(): string {
   }
 }
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function isoDate(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-function buildCalendarSection(): string {
-  const today = new Date();
-  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-  const dayAfter = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 2);
-
-  let output: string;
-  try {
-    const proc = Bun.spawnSync(
-      [join(homedir(), ".local", "bin", "morgen-events"), "--start", isoDate(tomorrow), "--end", isoDate(dayAfter)],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    output = new TextDecoder().decode(proc.stdout).trim();
-  } catch {
-    return "";
-  }
-
-  if (!output) return "";
-
-  // strftime('%a %b %-d') — no zero padding on the day.
-  const stamp = `${WEEKDAYS[tomorrow.getDay()]} ${MONTHS[tomorrow.getMonth()]} ${tomorrow.getDate()}`;
-  const lines = [`## Tomorrow's Calendar (${stamp})`, ""];
-  lines.push(output);
-  lines.push("");
-  return lines.join("\n");
-}
-
-function checkPendingPatterns(): string {
-  const projectSlug = process.cwd().replaceAll("/", "-");
-  const pendingFile = join(homedir(), ".claude", "projects", projectSlug, "pending-patterns.json");
-  if (!existsSync(pendingFile)) return "";
-
-  let data: Record<string, unknown>;
-  try {
-    data = JSON.parse(readFileSync(pendingFile, "utf8"));
-    unlinkSync(pendingFile); // Consume: one-shot
-  } catch (e) {
-    console.error(`Warning: Failed to read pending patterns: ${e}`);
-    try {
-      unlinkSync(pendingFile);
-    } catch {
-      // pass
-    }
-    return "";
-  }
-
-  const count = (data["correction_count"] as number) ?? 0;
-  if (count < 2) return "";
-
-  const samples = (data["samples"] as Array<Record<string, unknown>>) ?? [];
-  const sampleLines: string[] = [];
-  for (const s of samples.slice(0, 3)) {
-    const text = String(s["text"] ?? "").slice(0, 100);
-    sampleLines.push(`  - "${text}"`);
-  }
-
-  return `
-[PATTERN CAPTURE SUGGESTION]
-
-Previous session had ${count} user corrections detected. Samples:
-${sampleLines.join("\n")}
-
-Consider running \`/pattern-capture\` to classify these and create appropriate enforcement artifacts.
-`;
-}
-
 async function main(): Promise<void> {
   let sessionId = "";
   try {
@@ -849,9 +775,6 @@ async function main(): Promise<void> {
   const envSection = buildEnvSection(envContext);
   const usingSkills = loadUsingSkillsContent();
   const inProgressSection = buildInProgressSection();
-  const patternSection = checkPendingPatterns();
-  // Attended sessions only: a farm child or headless run has no use for tomorrow's calendar.
-  const calendarSection = interactiveSession() ? buildCalendarSection() : "";
   const setupSection = buildSetupSection();
   const version = runningClaudeVersion();
   const versionSection = buildVersionSection(version);
@@ -877,8 +800,8 @@ async function main(): Promise<void> {
     (versionSection ? versionSection + "\n" : "") +
     (modsSection ? modsSection + "\n" : "") +
     (credits ? `## ⚠ ${credits}\n` : "") +
-    envSection + "\n" + calendarSection + "\n" + (setupSection ? setupSection + "\n" : "") +
-    inProgressSection + "\n" + patternSection + "\n" + usingSkills;
+    envSection + "\n\n" + (setupSection ? setupSection + "\n" : "") +
+    inProgressSection + "\n\n" + usingSkills;
 
   const notice = versionSection ? versionSection.split("\n")[0].replace(/^## /, "") +
       `: the workflows plugin requires Claude Code >= ${MIN_CLAUDE_CODE}; its guards are not running. Update Claude Code.`

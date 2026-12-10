@@ -5,7 +5,8 @@ import { spawnSync } from "node:child_process";
 import { useTmp } from "../tests/helpers/tmp.ts";
 
 const mkTmp = useTmp();
-const hookPath = resolve(import.meta.dir, "read-guard.ts");
+const cliPath = resolve(import.meta.dir, "guards", "cli.ts");
+const hookPath = resolve(import.meta.dir, "guards", "read-guard.ts");
 // In a temp dir, never beside the hook: parallel suites scan hooks/ while this file exists.
 const largeFile = join(mkTmp("read-guard-"), "large-test-file.txt");
 
@@ -17,7 +18,7 @@ beforeAll(() => {
 });
 
 function runHook(payload: any, env?: any) {
-  const result = spawnSync("bun", [hookPath], { timeout: 120_000,
+  const result = spawnSync("bun", [cliPath, "read-guard"], { timeout: 120_000,
     input: JSON.stringify(payload),
     env: { ...process.env, ...env },
     encoding: "utf-8",

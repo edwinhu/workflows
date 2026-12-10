@@ -34,20 +34,6 @@
   ],
   "allowlist": [
     {
-      "path": "hooks/find-slide-page-inject.ts",
-      "ruleId": "private-identifier",
-      "token": "teaching-plugin",
-      "rationale": "live reverse integration until private Stage 2 passes",
-      "removeStage": 3
-    },
-    {
-      "path": "hooks/find-slide-page-inject.ts",
-      "ruleId": "cache-path",
-      "token": ".claude/plugins/cache/teaching/teaching/",
-      "rationale": "live reverse integration until private Stage 2 passes",
-      "removeStage": 3
-    },
-    {
       "path": "skills/visual-verify/SKILL.md",
       "ruleId": "private-identifier",
       "token": "teaching:find-slide-page",

@@ -39,8 +39,6 @@ export interface GuardIO {
 export const ENV_NAMES = [
   'LOOK_AT_NESTED',
   'READ_GUARD_BYTES',
-  'COMPACT_THRESHOLD',
-  'COMPACT_INTERVAL',
   'CLAUDE_CODE_SESSION_ID',
   'TMPDIR',
   'TEMP',

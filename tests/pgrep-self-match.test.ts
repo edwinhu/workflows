@@ -7,7 +7,8 @@ import { analyze } from "../hooks/guards/pgrep.ts";
 setDefaultTimeout(240_000)
 
 const ROOT = dirname(import.meta.dir);
-const HOOK = join(ROOT, "hooks", "pgrep-self-match.ts");
+const CLI = join(ROOT, "hooks", "guards", "cli.ts");
+const GUARD_SRC = join(ROOT, "hooks", "guards", "pgrep.ts");
 
 interface Result {
   status: number;
@@ -20,7 +21,7 @@ interface Result {
 
 function runRaw(stdin: string): Result {
   const t0 = Date.now();
-  const r = spawnSync("bun", [HOOK], { timeout: 120_000, input: stdin, encoding: "utf8" });
+  const r = spawnSync("bun", [CLI, "pgrep-self-match"], { timeout: 120_000, input: stdin, encoding: "utf8" });
   const ms = Date.now() - t0;
   const stdout = r.stdout ?? "";
   let decision: string | null = null;
@@ -266,7 +267,7 @@ test("a non-object payload denies", () => {
 // ── NO MODEL LAYER ─────────────────────────────────────────────────────────────────────────────
 
 test("the hook consults nothing: no hound import, no decisions call, no child process", () => {
-  const src = readFileSync(HOOK, "utf8");
+  const src = readFileSync(GUARD_SRC, "utf8");
   for (const needle of ["hound", "decisions", "decisionsCall", "jev", "Jev", "JEV", "spawnSync", "child_process", "fetch("]) {
     expect(src).not.toContain(needle);
   }

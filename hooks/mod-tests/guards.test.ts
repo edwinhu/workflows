@@ -1,7 +1,6 @@
 // The plugin guards (hooks/guards/mod.ts) under the mod kit, through the engine's own host: the
 // module loads with no Node, the tool.call matcher routes, and a deny or a context reaches the
-// result. Files come from a fake tree behind $.fs; the full input-by-input parity with the
-// settings-hook scripts is tests/mod-guards-parity.test.ts.
+// result. Files come from a fake tree behind $.fs.
 import { expect, mock, test } from 'claude-code/testing'
 
 type Tree = Record<string, string>
@@ -89,22 +88,6 @@ test('a serial multi-file bun test is denied; a parallel one and a single file r
 test('a headless farm child is guarded too (FARM_OUT_CHILD=1)', async ($, on) => {
   world(on, {}, { FARM_OUT_CHILD: '1' })
   expect((await $.tool.call({ tool: 'Monitor', command: 'rg foo' })).deny).toContain('has no path argument')
-})
-
-test('an Edit that leaves a Typst violation gets the convention context after the result, once', async ($, on) => {
-  world(on, { '/w/deck.typ': '- a\n- b\n' })
-  const r = await $.tool.call({ tool: 'Edit', file_path: 'deck.typ', old_string: '- c', new_string: '- b' })
-  expect(r.result).toBe('ran')
-  expect(r.context?.join('\n')).toContain('Line 1: Missing blank line between top-level bullets')
-  // Same session, same finding on the same line text: not repeated.
-  const again = await $.tool.call({ tool: 'Edit', file_path: 'deck.typ', old_string: '- c', new_string: '- b' })
-  expect(again).toEqual({ result: 'ran' })
-})
-
-test('an Edit far from standing Typst violations gets no convention context', async ($, on) => {
-  world(on, { '/w/deck.typ': 'Cost is $5\n\nplain\n\nrewritten line\n' })
-  const r = await $.tool.call({ tool: 'Edit', file_path: 'deck.typ', old_string: 'old line', new_string: 'rewritten line' })
-  expect(r).toEqual({ result: 'ran' })
 })
 
 test('a script written with a sec.gov filing URL gets the EDGAR advisory; a clean script and prose do not', async ($, on) => {

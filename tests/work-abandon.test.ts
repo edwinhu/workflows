@@ -22,7 +22,7 @@ const mkTmp = useTmp()
 
 const ABANDON = join(import.meta.dir, '..', 'skills', 'work', 'scripts', 'work-abandon.sh')
 const RESULT = join(import.meta.dir, '..', 'skills', 'work', 'scripts', 'work-result.sh')
-const GUARD = join(import.meta.dir, '..', 'hooks', 'cron-delete-guard.ts')
+const GUARD_CLI = join(import.meta.dir, '..', 'hooks', 'guards', 'cli.ts')
 
 /** A run dir with args.json, optionally a result.json, inside a private TMPDIR. */
 function fixture(opts: { result?: string; armed?: boolean } = {}) {
@@ -131,7 +131,7 @@ describe('the hold it releases', () => {
 describe('the gates downstream agree', () => {
   /** cron-delete-guard.ts on this run's heartbeat id, in the fixture's own TMPDIR and cwd. */
   const guard = (f: ReturnType<typeof fixture>) => {
-    const r = spawnSync('bun', [GUARD], { timeout: 120_000,
+    const r = spawnSync('bun', [GUARD_CLI, 'cron-delete-guard'], { timeout: 120_000,
       input: JSON.stringify({
         hook_event_name: 'PreToolUse', tool_name: 'CronDelete', cwd: f.cwd,
         session_id: f.sid, tool_input: { id: '541afe58' },

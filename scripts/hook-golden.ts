@@ -346,11 +346,13 @@ async function checkHook(hook: string, record: boolean): Promise<{ ok: boolean; 
   const lines: string[] = [];
   const golden: Golden = JSON.parse(readFileSync(join(GOLDEN_DIR, `${hook}.json`), "utf8"));
   const ts = join(REPO, "hooks", `${hook}.ts`);
+  const cli = join(REPO, "hooks", "guards", "cli.ts");
+  const baseCmd = existsSync(ts) ? ["bun", ts] : ["bun", cli, hook];
   let ok = true;
   for (const c of golden.cases) {
     const dir = materialize(c.fixture);
     try {
-      const actual = await run(["bun", ts, ...resolveRepoToken(c.argv ?? [])], c, dir);
+      const actual = await run([...baseCmd, ...resolveRepoToken(c.argv ?? [])], c, dir);
       const got = {
         stdoutSha256: createHash("sha256").update(normalise(actual.stdout, dir)).digest("hex"),
         exit: actual.exit,

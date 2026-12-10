@@ -11,10 +11,10 @@ import { FIX } from '../hooks/guards/bun-test.ts'
 
 setDefaultTimeout(60_000)
 
-const HOOK = join(dirname(import.meta.dir), 'hooks', 'bun-parallel-guard.ts')
+const CLI = join(dirname(import.meta.dir), 'hooks', 'guards', 'cli.ts')
 
 function decide(command: string, tool = 'Bash'): string | null {
-  const r = spawnSync('bun', [HOOK], {
+  const r = spawnSync('bun', [CLI, 'bun-parallel-guard'], {
     timeout: 60_000,
     encoding: 'utf8',
     input: JSON.stringify({

@@ -10,7 +10,7 @@ setDefaultTimeout(240_000)
 
 const mkTmp = useTmp()
 
-const HOOK = join(import.meta.dir, '..', 'hooks', 'cron-delete-guard.ts')
+const CLI = join(import.meta.dir, '..', 'hooks', 'guards', 'cli.ts')
 
 /** A run directory: args.json always, result.json only when the run has a verdict. */
 function mkRun(
@@ -36,7 +36,7 @@ function newCwd() {
  * ledger can reach the hook and decide the case before the .work scan does.
  */
 function guard(cwd: string, id: string, env: Record<string, string> = {}) {
-  const r = spawnSync('bun', [HOOK], { timeout: 120_000,
+  const r = spawnSync('bun', [CLI, 'cron-delete-guard'], { timeout: 120_000,
     input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'CronDelete', cwd, tool_input: { id } }),
     encoding: 'utf8',
     env: hermeticEnv(mkTmp('cronguard-tmp-'), env),
@@ -46,7 +46,7 @@ function guard(cwd: string, id: string, env: Record<string, string> = {}) {
 }
 
 function record(cwd: string, prompt: string, response: unknown) {
-  return spawnSync('bun', [HOOK, '--record'], { timeout: 120_000,
+  return spawnSync('bun', [CLI, 'cron-delete-guard', '--record'], { timeout: 120_000,
     input: JSON.stringify({
       hook_event_name: 'PostToolUse', tool_name: 'CronCreate', cwd,
       tool_input: { prompt, cron: '*/7 * * * *' }, tool_response: response,
@@ -164,14 +164,14 @@ describe('record mode', () => {
 function grindPair(cwd: string, id: string, prompt: string) {
   const dir = mkTmp('grindcron-')
   const sid = 'grind-session'
-  const rec = spawnSync('bun', [HOOK, '--record'], { timeout: 120_000,
+  const rec = spawnSync('bun', [CLI, 'cron-delete-guard', '--record'], { timeout: 120_000,
     input: JSON.stringify({
       hook_event_name: 'PostToolUse', tool_name: 'CronCreate', cwd, session_id: sid,
       tool_input: { prompt, cron: '7 * * * *' }, tool_response: { id },
     }),
     encoding: 'utf8', env: hermeticEnv(dir),
   })
-  const g = spawnSync('bun', [HOOK], { timeout: 120_000,
+  const g = spawnSync('bun', [CLI, 'cron-delete-guard'], { timeout: 120_000,
     input: JSON.stringify({
       hook_event_name: 'PreToolUse', tool_name: 'CronDelete', cwd, session_id: sid, tool_input: { id },
     }),
@@ -247,14 +247,14 @@ describe('a grind heartbeat is claimed by no run, and deletes anyway', () => {
     writeFileSync(join(dir, `work-hold-${sid}.json`), JSON.stringify({
       check: 'false', goal: 'g', startedAt: 1, ceilingMinutes: 720, maxRounds: 8, rounds: 0,
     }))
-    spawnSync('bun', [HOOK, '--record'], { timeout: 120_000,
+    spawnSync('bun', [CLI, 'cron-delete-guard', '--record'], { timeout: 120_000,
       input: JSON.stringify({
         hook_event_name: 'PostToolUse', tool_name: 'CronCreate', cwd, session_id: sid,
         tool_input: { prompt: 'and? (grind run.jsonl)' }, tool_response: { id: '9f0c1a22' },
       }),
       encoding: 'utf8', env: hermeticEnv(dir),
     })
-    const g = spawnSync('bun', [HOOK], { timeout: 120_000,
+    const g = spawnSync('bun', [CLI, 'cron-delete-guard'], { timeout: 120_000,
       input: JSON.stringify({
         hook_event_name: 'PreToolUse', tool_name: 'CronDelete', cwd, session_id: sid, tool_input: { id: '9f0c1a22' },
       }),
@@ -295,7 +295,7 @@ function holdLedger(entries: [string, string][], opts: { armed?: boolean; uneval
 }
 
 function guardIn(cwd: string, id: string, h: { dir: string; sid: string }, env: Record<string, string> = {}) {
-  const r = spawnSync('bun', [HOOK], { timeout: 120_000,
+  const r = spawnSync('bun', [CLI, 'cron-delete-guard'], { timeout: 120_000,
     input: JSON.stringify({
       hook_event_name: 'PreToolUse', tool_name: 'CronDelete', cwd,
       session_id: h.sid, tool_input: { id },
@@ -386,7 +386,7 @@ describe('the hold gate: CronDelete waits on an ARMED hold, and on nothing else'
     const h = holdLedger([['passed-unjudged', 'false']], { armed: true })
     // Same ledger, same TMPDIR, same everything — only the payload's session_id differs.
     expect(guardIn(quietCwd(), '541afe58', h).decision).toBe('deny')
-    const r = spawnSync('bun', [HOOK], { timeout: 120_000,
+    const r = spawnSync('bun', [CLI, 'cron-delete-guard'], { timeout: 120_000,
       input: JSON.stringify({
         hook_event_name: 'PreToolUse', tool_name: 'CronDelete', cwd: quietCwd(), tool_input: { id: '541afe58' },
       }),

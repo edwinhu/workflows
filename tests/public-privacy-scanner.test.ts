@@ -100,15 +100,13 @@ describe("public privacy scanner", () => {
     const policy = JSON.parse(await readFile(join(import.meta.dir, "../policy/public-privacy.json"), "utf8")) as PrivacyPolicy;
     expect(validatePrivacyPolicy(policy).scanRoots).toEqual(["."]);
     expect(policy.allowlist).toEqual([
-      { path: "hooks/find-slide-page-inject.ts", ruleId: "private-identifier", token: DEBT_PLUGIN, rationale: REQUIRED_RATIONALE, removeStage: 3 },
-      { path: "hooks/find-slide-page-inject.ts", ruleId: "cache-path", token: `.claude/plugins/cache/${TEACHING_CACHE}/`, rationale: REQUIRED_RATIONALE, removeStage: 3 },
       { path: "skills/visual-verify/SKILL.md", ruleId: "private-identifier", token: DEBT_COMMAND, rationale: REQUIRED_RATIONALE, removeStage: 3 },
     ]);
   });
 
   test("pins the complete checked-in security policy contract", async () => {
     const bytes = await readFile(join(import.meta.dir, "../policy/public-privacy.json"));
-    expect(createHash("sha256").update(bytes).digest("hex")).toBe("db95fbc58c648ca4c2dbad4400d00fccd00a6f8764a50260964b442d31f31d96");
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe("e0116373a3af13ac0757b0d4c2761fd5a3a1dec1f1b041e3707b6584b52e2042");
   });
 
   test("rejects every policy-semantic weakening at runtime", () => {

@@ -12,7 +12,7 @@ import { useTmp } from './helpers/tmp.ts'
 setDefaultTimeout(150_000)
 
 const REPO = dirname(import.meta.dir)
-const HOOK = join(REPO, 'hooks', 'edgar-source-guard.ts')
+const CLI = join(REPO, 'hooks', 'guards', 'cli.ts')
 const mkTmp = useTmp()
 const dir = mkTmp('edgar-guard-')
 
@@ -24,7 +24,7 @@ function run(path: string, tool = 'Write', content?: string): { code: number | n
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, content)
   }
-  const r = spawnSync('bun', [HOOK], {
+  const r = spawnSync('bun', [CLI, 'edgar-source-guard'], {
     timeout: 60_000,
     encoding: 'utf8',
     input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: tool, cwd: dir, session_id: 's', tool_input: { file_path: path } }),
@@ -124,14 +124,14 @@ test('tools other than Edit and Write are silent, even on a flagged file', () =>
 test('a missing file, an empty path and a missing file_path are silent', () => {
   expect(run(join(dir, 'nope', 'gone.py')).stdout).toBe('')
   expect(run('').stdout).toBe('')
-  const r = spawnSync('bun', [HOOK], {
+  const r = spawnSync('bun', [CLI, 'edgar-source-guard'], {
     encoding: 'utf8', timeout: 60_000, input: JSON.stringify({ tool_name: 'Write', tool_input: {} }),
   })
   expect([r.status, r.stdout]).toEqual([0, ''])
 })
 
 test("the guard's own source and its entry point are not flagged by it", () => {
-  for (const f of ['hooks/guards/edgar-source.ts', 'hooks/edgar-source-guard.ts']) {
+  for (const f of ['hooks/guards/edgar-source.ts']) {
     const p = join(REPO, f)
     expect(readFileSync(p, 'utf8').length).toBeGreaterThan(0)
     expect(run(p).stdout, f).toBe('')
