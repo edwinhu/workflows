@@ -208,13 +208,12 @@ For each reference file, include:
 
 ## Exit Gate
 
-Before writing skill files, execute this gate:
+Skill files are written only when all of these hold:
 
-1. **IDENTIFY**: All 5 interview rounds completed
-2. **RUN**: Read back each generated section to the user
-3. **READ**: Verify entities, metrics, gotchas sections all have substantive content (not placeholders)
-4. **VERIFY**: User approved each section via explicit confirmation
-5. **CLAIM**: Only generate skill files after ALL checks pass
+- All 5 interview rounds are complete
+- Each generated section has been read back to the user
+- The entities, metrics and gotchas sections have substantive content, not placeholders
+- The user approved each section by explicit confirmation
 
 **Skipping this gate produces a skill based on your assumptions, not the user's knowledge. That skill will mislead every future analysis.**
 
