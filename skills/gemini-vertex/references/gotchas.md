@@ -228,8 +228,23 @@ The [Developer doc](https://ai.google.dev/gemini-api/docs/document-processing#cu
 - Gemini 3.x on Cloud accepts `page_options` without error and bills every page; only Gemini 4 slices. Check `usage.input_tokens_by_modality` on one row before relying on a slice.
 - `resolution` goes on the outer document block; inside `page_options` it returns 400 `Unknown parameter`.
 - With no `processing` block, Gemini 4 sends the text layer as well as page images (59,280 image + 61,588 text), so a whole-document read costs about twice what it does on 3.x.
-- Slicing has two Cloud routes, both Gemini 4 only: Interactions `processing.page_options` (above) and generateContent `Part.documentMetadata` on `v1beta1`, `location="global"` ([measured 2026-11-23](files-api.md#page-slicing-on-vertex-2026-11-23); `scripts/skim_zoom.py`). Vertex Flex rejects Gemini 4 (HTTP 400 `Flex API is not supported for model`, 2026-11-23), so a sliced read runs Standard tier. Whether Cloud Batch JSONL honours `documentMetadata` is unmeasured: pilot one row and check `usageMetadata` before relying on it. At Gemini 4 batch prices (hydrogen $0.75/MTok input vs 3.1 Flash-Lite $0.125), slicing beats a whole-PDF Flash-Lite batch only when the slice is under about a sixth of the document.
-- To keep Batch pricing and still send page images, pre-cut the pages locally (pymupdf `insert_pdf(from_page=, to_page=)` or the splitter above), upload the cut PDFs to GCS, and batch them as `fileData`. Locate pages with an existing TOC or a cheap `page_text` pass first.
+- Slicing has two Cloud routes, both Gemini 4 only: Interactions `processing.page_options` (above) and generateContent `Part.documentMetadata` on `v1beta1`, `location="global"` ([measured 2026-11-23](files-api.md#page-slicing-on-vertex-2026-11-23); `scripts/skim_zoom.py`). Vertex Flex rejects Gemini 4 (HTTP 400 `Flex API is not supported for model`, 2026-11-23), so a sliced read runs Standard tier. Cloud Batch honours `documentMetadata` (measured 2026-12-09, `global`, `v1beta1`): two one-row batchPredictionJobs, `6841188698374012928` (skim, `gemini-4-hydrogen`, `PAGE_TEXT`, whole PDF) and `4949676854878404608` (zoom, `gemini-4-neon`, `PAGE_IMAGE`, pages sliced, part `mediaResolution` HIGH), used request bodies byte-identical to the sync calls (`fileData` on a `gs://` URI, `documentMetadata` in the JSONL). Batch `usageMetadata` matched sync exactly: the skim billed 22,336 TEXT prompt tokens (no page images added) and the zoom 8,816 IMAGE tokens, which is 8 pages x 1,102 rather than the 38-page PDF, with the same answers. A sliced read therefore runs on Batch at half the standard price (hydrogen $0.75/$3.75, neon $1.50/$7.50 per MTok input/output). A 1-row job took about 26 minutes (RUNNING after about 3). Still check `usageMetadata` on a pilot row, because Gemini 3.x ignores `documentMetadata` silently. At Gemini 4 batch prices (hydrogen $0.75/MTok input vs 3.1 Flash-Lite $0.125), slicing beats a whole-PDF Flash-Lite batch only when the slice is under about a sixth of the document.
+- Pre-cut pages locally only for Gemini 3.x, which bills the whole PDF, or when the cheaper 3.x model is wanted: pymupdf `insert_pdf(from_page=, to_page=)` or the splitter above, upload the cut PDFs to GCS, and batch them as `fileData`. Gemini 4 needs no pre-cut on Batch. Locate pages with an existing TOC or a cheap `page_text` pass first.
+- Implicit caching shows up in Batch usage: the batch skim reported 20,279 of its 22,336 prompt tokens as cached because the same PDF had just been read sync. Whether cached tokens get the cache discount on Batch is unmeasured, so price them as uncached when estimating.
+- Reference costs (10 PPMs, mean 80 pages, sync standard tier): skim $0.085 per document, zoom $0.058 per document.
+
+### SDK floor for `document_metadata`
+
+`Part.document_metadata` first exists in google-genai 3.4.0; 3.3.0 lacks it (verified by importing both). google-genai >=2.34 requires Python >=3.11 (2.33 and earlier allow 3.10), so a project pinned to Python 3.10 cannot get slicing in its environment. Add a separate pixi environment instead of bumping the analysis environment's Python, and run it with `pixi run -e gemini ...`:
+
+```toml
+[feature.gemini.dependencies]
+python = "3.11.*"
+[feature.gemini.pypi-dependencies]
+google-genai = ">=3.8.0"
+[environments]
+gemini = { features = ["gemini"], no-default-feature = true }
+```
 
 ## Prompt-only JSON fallback
 

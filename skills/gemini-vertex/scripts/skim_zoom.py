@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["google-genai"]
+# dependencies = ["google-genai>=3.4"]
 # ///
 """Skim-then-zoom for PDFs on Vertex using native Gemini 4 page slicing.
 
@@ -12,6 +12,7 @@ PDF may be a local path (sent inline) or a gs:// URI (sent as file_data).
 RANGE is N or N-M (one 1-indexed contiguous range). Each invocation makes one model call.
 Requires a Gemini 4 model: Vertex ignores Part.documentMetadata on Gemini 3.x (measured 2026-11-23),
 and Vertex Flex rejects Gemini 4, so calls use standard-tier Vertex v1beta1 on location=global.
+Part.document_metadata needs google-genai>=3.4 (Python>=3.11).
 See references/files-api.md ("Page slicing on Vertex (2026-11-23)").
 """
 import argparse

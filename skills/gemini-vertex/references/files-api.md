@@ -144,7 +144,14 @@ Historical Developer PDF limits: **50 MB or 1,000 pages** per file. Check curren
 
 ## Page slicing on Vertex (2026-11-23)
 
-On Vertex (`location="global"`, `api_version="v1beta1"`), **Gemini 4 applies `Part.documentMetadata` page slicing (`start_page`, `end_page`, `content_layers`)**, whereas **Gemini 3.x accepts and silently ignores it**. `countTokens` also ignores `documentMetadata`, and Vertex Flex rejects Gemini 4 (HTTP 400 `"Flex API is not supported for model: gemini-4-hydrogen."`), so native slicing runs at standard-tier Gemini 4 pricing.
+On Vertex (`location="global"`, `api_version="v1beta1"`), **Gemini 4 applies `Part.documentMetadata` page slicing (`start_page`, `end_page`, `content_layers`)**, whereas **Gemini 3.x accepts and silently ignores it**. `countTokens` also ignores `documentMetadata`, and Vertex Flex rejects Gemini 4 (HTTP 400 `"Flex API is not supported for model: gemini-4-hydrogen."`), so synchronous native slicing runs at standard-tier Gemini 4 pricing. Cloud Batch does honour `documentMetadata` (measured 2026-12-09) at half the standard price; see [the gotchas section](gotchas.md#server-side-page-slicing-processingpage_options-measured-on-cloud).
+
+Measured 2026-12-09 (Batch vs sync, `gs://` URI):
+
+- Skim, `gemini-4-hydrogen`, `PAGE_TEXT`: 22,336 text tokens, sync = batch.
+- Zoom, `gemini-4-neon`, 8 pages `PAGE_IMAGE` at HIGH: 8,816 image tokens, sync = batch.
+- Reference cost per document at sync standard tier (10 PPMs, mean 80 pages): skim $0.085, zoom $0.058.
+- SDK floor: google-genai >=3.4 and Python >=3.11 ([SDK floor for `document_metadata`](gotchas.md#sdk-floor-for-document_metadata)).
 
 Measured 2026-11-23 (Vertex, `location="global"`, `api_version="v1beta1"`, inline PDF, 44-page slide deck):
 
