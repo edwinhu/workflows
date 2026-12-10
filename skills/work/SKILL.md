@@ -51,8 +51,8 @@ Before a first run in a repo — `plansDirectory`, gitignore, cleanup, the plan 
 
 ## Phase 1 — CLARIFY
 
-**Before any task reconnaissance**, AskUserQuestion on the axes that shape the plan (skip axes
-the request already answers; batch up to 4 per call):
+**Take a bounded first look, then ask.** The first look is the files and paths the request names plus the project README, manifest and test config: at most 6 files, read in this session with Read, Grep or Glob, no subagent, no command that runs project code. The repo never answers outcome or exclusions: ask them unless the request states them.
+Task reconnaissance (a scout subagent, data flow, the wider tree) waits for the answers. AskUserQuestion on the axes that shape the plan (skip each axis the request or the first look already answers, and say in one line each answer taken from the repo so the user can overrule it; batch up to 4 per call):
 
 1. Desired outcome — what does done look like?
 2. Exclusions — what must NOT change?

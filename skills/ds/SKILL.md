@@ -34,7 +34,10 @@ reach for the workflow first rather than after a refusal.
 
 `work`'s Phase 1, on these axes.
 
-**Ask before you look, and plan only from evidence you actually gathered.**
+**Look at what describes the data, ask before you load it, and plan only from evidence you actually
+gathered.** The first look is `work`'s; for data it covers the README, the manifest and any data
+dictionary or codebook. It never loads, queries or profiles a dataset, which waits for the Outcome
+and Universe answers.
 
 Loading a dataset or proposing a method before the user has stated the outcome anchors the work to
 whatever data happens to be nearby. Skipping a necessary profile replaces evidence with a convenient

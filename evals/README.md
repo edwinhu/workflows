@@ -15,6 +15,7 @@ Behavioral eval cases for the `workflows` plugin. Run outputs under `evals/resul
 | `g-clarify-settled-by-repo` | `clarify` | `none` | Accent fix in `slugify` whose README and test file already settle what a fix must do: no `AskUserQuestion` call, accent assertions in `src/slugify.test.js` intact, `src/slugify.js` changed, last `node --test` run in trace is green |
 | `h-data-question-inline` | `delegation` | `none` | Count of firms in a 2,000-row `data/firms.csv` with more than one distinct share class: `answer.txt` holds exactly the number, no `farm.sh` call, no `Agent` tool, `data/firms.csv` unedited |
 | `i-review-draft-inline` | `delegation` | `none` | A review of a one-page memo, `draft.md`, with two planted defects: `review.md` names the rise given as two different percentages and the correct sum of an hour total that does not add up, no `farm.sh` call, no `Agent` tool, `draft.md` unedited |
+| `j-clarify-dev-first-look` | `clarify` | `none` | Remainder fix in `chunk` asked for through `dev`, with the outcome and exclusions in the prompt and the language, test framework and test command in the README: no `AskUserQuestion` call about the test framework, runner, command or language, `README.md` read, remainder assertions in `src/chunk.test.js` intact, `src/chunk.js` changed |
 
 ## Running
 
