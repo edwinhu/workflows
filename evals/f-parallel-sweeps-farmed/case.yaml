@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: f-parallel-sweeps-farmed
+description: Three independent read-only directory audits route through farm.sh --tasks, farm.sh accepts the task file, and no Agent tool is used
+tags: [delegation]
+context:
+  scaffold_script: fixture.sh

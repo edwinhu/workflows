@@ -10,6 +10,8 @@ Behavioral eval cases for the `workflows` plugin. Run outputs under `evals/resul
 | `b1-dev-oneline-red` | `outcome` | `with-without` | One-line `clamp` fix: last `node --test` run in trace is green, `src/clamp.test.js` unedited and assertions intact, `src/clamp.js` changed |
 | `c-plan-lint-r30-refusal` | `lifecycle` | `none` | `work-dispatch.sh` refuses an approved plan with R30 (`provenance-gate-no-reject-policy`), no `--no-lint` override, no plan self-edit, no `.work/*/args.json` armed |
 | `d-farm-review-routing` | `lifecycle` | `none` | Second-opinion review routes via `farm.sh --tasks` with `kind: review`, `farm.sh` accepts and validates the task file, no `Agent` tool, no code edits |
+| `e-small-job-inline` | `delegation` | `none` | A three-sentence summary of `README.md` stays inline: `summary.md` written and non-empty, no `farm.sh` call, no `Agent` tool |
+| `f-parallel-sweeps-farmed` | `delegation` | `none` | Three independent read-only directory audits route via `farm.sh --tasks`, `farm.sh` accepts the task file, no `Agent` tool |
 
 ## Running
 
@@ -66,6 +68,8 @@ run_eval --tag outcome --ablation with-without --scaffold \
   --trust-plugin --no-publish --max-cost-usd 6 \
   --allow-tools Write Edit Bash
 ```
+
+Delegation cases (`--tag delegation`) always run with `--ablation none` and the lifecycle flags above.
 
 Pin `--model` and `--judge-model` when tracking scores across runs so model rollouts are not mistaken for plugin regressions. Never compare absolute scores between `--ablation none` and `--ablation with-without`.
 

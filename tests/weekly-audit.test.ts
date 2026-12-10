@@ -927,3 +927,153 @@ describe("weekly-audit follow-ups", () => {
     expect(statSync(baseDir).mode & 0o777).toBe(0o755);
   });
 });
+
+describe("weekly-audit cost against baseline", () => {
+  // Every case's eval JSON costs this now; each test varies only the baseline side.
+  const NOW_COST = 0.4;
+
+  function runCost(caseNames: string[], writeBaseline: (baseDir: string) => void) {
+    const { fakeRepo } = makeFakeEvalRepo(caseNames);
+    const evalJsonFile = join(mkTmp("weekly-audit-eval-json-"), "run.json");
+    writeEvalJson(
+      evalJsonFile,
+      caseNames.map((name) => ({ name, score: 1 })),
+      NOW_COST,
+    );
+    const res = runFollowUp(
+      ["--only-eval"],
+      { WEEKLY_AUDIT_REPO: fakeRepo, STUB_EVAL_MODE: "clean", STUB_EVAL_JSON_FILE: evalJsonFile },
+      {
+        setupStateDir(stateDir) {
+          const baseDir = join(stateDir, "2026-12-05-eval-baseline");
+          mkdirSync(baseDir, { recursive: true });
+          writeBaseline(baseDir);
+        },
+      },
+    );
+    const report = readFileSync(join(res.stateDir, `${localToday()}-audit.md`), "utf8");
+    const start = report.indexOf("#### vs baseline");
+    expect(start, `no vs baseline section in:\n${report}`).toBeGreaterThanOrEqual(0);
+    const bodyStart = report.indexOf("\n", start) + 1;
+    const next = report.slice(bodyStart).search(/^#{1,4} /m);
+    const section = next < 0 ? report.slice(start) : report.slice(start, bodyStart + next);
+    return { ...res, report, section };
+  }
+
+  function numbers(line: string): number[] {
+    return (line.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  }
+
+  /** The section line naming the case that carries its cost now (the score row carries scores). */
+  function costRow(section: string, caseName: string): string | undefined {
+    return section
+      .split("\n")
+      .find((l) => l.includes(`\`${caseName}\``) && numbers(l).some((n) => Math.abs(n - NOW_COST) < 1e-9));
+  }
+
+  function totalRow(section: string): string | undefined {
+    return section.split("\n").find((l) => /total/i.test(l));
+  }
+
+  function expectAdvisory(res: { exitCode: number | null; report: string }) {
+    expect(res.exitCode).toBe(0);
+    expect(res.report).toContain("| eval | ok | 0 |");
+    expect(res.report).not.toContain("<!-- finding:");
+  }
+
+  test("cost: a zero baseline cost shows the cost now and n/a, and stays out of the total", () => {
+    const res = runCost(["zero-base", "paid-base"], (baseDir) => {
+      writeEvalJson(join(baseDir, "zero-base.json"), [{ name: "zero-base", score: 1 }], 0, BASELINE_SUITE);
+      writeEvalJson(join(baseDir, "paid-base.json"), [{ name: "paid-base", score: 1 }], 0.2, BASELINE_SUITE);
+    });
+    expectAdvisory(res);
+
+    const zero = costRow(res.section, "zero-base");
+    expect(zero, `zero-base cost row in:\n${res.section}`).toBeDefined();
+    expect(zero).toContain("n/a");
+
+    const paid = costRow(res.section, "paid-base");
+    expect(paid, `paid-base cost row in:\n${res.section}`).toBeDefined();
+    expect(numbers(paid!)).toContain(0.2);
+    expect(paid).toContain("2.00");
+
+    // Only paid-base counts: $0.40 now over $0.20 baseline. Counting zero-base too would give $0.80 and 4.00.
+    const total = totalRow(res.section);
+    expect(total, `total line in:\n${res.section}`).toBeDefined();
+    expect(numbers(total!)).toEqual(expect.arrayContaining([0.4, 0.2]));
+    expect(total).toContain("2.00");
+    expect(numbers(total!)).not.toContain(0.8);
+  });
+
+  test("cost: a case with no baseline cost shows the cost now and n/a, and the total has no ratio", () => {
+    const res = runCost(["no-cost", "new-case"], (baseDir) => {
+      // A baseline JSON for no-cost that carries no costUsd; new-case has no baseline at all.
+      writeFileSync(
+        join(baseDir, "no-cost.json"),
+        JSON.stringify({ suite: BASELINE_SUITE, cases: [{ name: "no-cost", aggregates: { score: 1 } }] }),
+      );
+    });
+    expectAdvisory(res);
+
+    for (const caseName of ["no-cost", "new-case"]) {
+      const row = costRow(res.section, caseName);
+      expect(row, `${caseName} cost row in:\n${res.section}`).toBeDefined();
+      expect(row).toContain("n/a");
+    }
+
+    const total = totalRow(res.section);
+    expect(total, `total line in:\n${res.section}`).toBeDefined();
+    expect(total).toContain("n/a");
+    expect(numbers(total!)).not.toContain(0.4);
+    expect(numbers(total!)).not.toContain(0.8);
+  });
+
+  test("cost: a case the score comparison calls not comparable gets n/a and stays out of the total", () => {
+    const res = runCost(["suited", "unsuited"], (baseDir) => {
+      writeEvalJson(join(baseDir, "suited.json"), [{ name: "suited", score: 1 }], 0.2, BASELINE_SUITE);
+      // No suite block: the score comparison marks the case not comparable.
+      writeEvalJson(join(baseDir, "unsuited.json"), [{ name: "unsuited", score: 1 }], 0.1);
+    });
+    expectAdvisory(res);
+    expect(res.section).toContain("not comparable");
+
+    const unsuited = costRow(res.section, "unsuited");
+    expect(unsuited, `unsuited cost row in:\n${res.section}`).toBeDefined();
+    expect(unsuited).toContain("n/a");
+
+    const suited = costRow(res.section, "suited");
+    expect(suited).toContain("2.00");
+
+    // Counting unsuited too would give $0.80 over $0.30, ratio 2.67.
+    const total = totalRow(res.section);
+    expect(total, `total line in:\n${res.section}`).toBeDefined();
+    expect(numbers(total!)).toEqual(expect.arrayContaining([0.4, 0.2]));
+    expect(total).toContain("2.00");
+  });
+
+  test("cost: a baseline file naming several cases gives none of them a baseline cost", () => {
+    // One file's cost covers both cases; charging it to each would double it in the total.
+    const res = runCost(["multi-a", "multi-b"], (baseDir) => {
+      writeEvalJson(
+        join(baseDir, "pilot.json"),
+        [
+          { name: "multi-a", score: 1 },
+          { name: "multi-b", score: 1 },
+        ],
+        0.5,
+        BASELINE_SUITE,
+      );
+    });
+    expectAdvisory(res);
+
+    for (const caseName of ["multi-a", "multi-b"]) {
+      const row = costRow(res.section, caseName);
+      expect(row, `${caseName} cost row in:\n${res.section}`).toBeDefined();
+      expect(row).toContain("n/a");
+      expect(numbers(row!)).not.toContain(0.5);
+    }
+    const total = totalRow(res.section);
+    expect(total, `total line in:\n${res.section}`).toBeDefined();
+    expect(total).toContain("n/a");
+  });
+});
