@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [6.80.0] - 2026-12-10
+
 ### Changed
 
 - **A work hold with a green check over a passed run releases without the judge:** in `hooks/work-hold.ts`, a hold whose check exits 0 over a watched run whose `loop.exit` is 0 (the run passed its gate) releases `passed-goal-met` and no judge is asked; a check-less hold, a hold with no run, and a run with no or non-zero `loop.exit` are still judged, because the hold judge held 7 of 11 met goals (`docs/investigations/2026-12-10_judge-model-comparison.md`).
