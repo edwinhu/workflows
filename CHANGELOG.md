@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [6.80.1] - 2026-12-10
+
+### Fixed
+
+- **The Bluebook audit reference no longer points at files the fold removed:** `skills/bluebook/references/audit-workflow.md` carries the source-lint step and the scratch-artifact list inline (linter at `${CLAUDE_SKILL_DIR}/scripts/bluebook_signal_linter.py`) instead of reading the dropped `commands/bluebook-audit.md`, names the audit workflow instead of the removed `/bluebook-audit` and `/bluebook-audit-fix` commands, and closes a code fence left open.
+
 ## [6.80.0] - 2026-12-10
 
 ### Changed

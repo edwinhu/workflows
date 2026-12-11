@@ -2,15 +2,15 @@
 
 Systematic Bluebook 21st edition compliance audit for law review manuscripts in DOCX format.
 
-**Announce:** "Using bluebook-audit to run a systematic Bluebook compliance check."
+**Announce:** "Using the bluebook skill's audit workflow to run a systematic Bluebook compliance check."
 
 ## Overview
 
 Seven-phase linear workflow: Extract -> Check -> Report -> Correct -> Verify -> Archive -> Cross-Refs
 
 ```
-/bluebook-audit  -> extract -> check -> report -> [USER REVIEWS] -> correct -> verify -> archive -> crossrefs
-/bluebook-audit-fix -> diagnose -> route to {re-check, re-correct, re-verify}
+bluebook skill audit workflow -> extract -> check -> report -> [USER REVIEWS] -> correct -> verify -> archive -> crossrefs
+bluebook skill audit workflow, fix pass -> diagnose -> route to {re-check, re-correct, re-verify}
 ```
 
 ## Phase Summary
@@ -31,8 +31,33 @@ Seven-phase linear workflow: Extract -> Check -> Report -> Correct -> Verify -> 
 2. Workflow creates `scratch/` directory for intermediate artifacts
 3. Proceeds through phases sequentially
 
-Read("commands/bluebook-audit.md")  # relative to this skill's base directory
+### Step 0: Source-level lint (only if `drafts/*.md` markdown sources exist)
+
+Run the source linter first; it catches issues easier to fix in source than in the compiled DOCX:
+
+- **Signal italicization**: wraps `see` / `see also` / `cf.` / `e.g.` / `but see` / `see generally` in `*...*` when adjacent to a Pandoc citation.
+- **Stacked footnotes**: flags adjacent `[^1][^2]` references; Bluebook prefers one merged footnote.
+- **Subpart syntax**: flags `Part X §Y` and `§A` cross-references; recommends `Part X.Y` letter notation. Statute cites (`§ 216(1)`, `§ 78m(d)`) are skipped.
+
+```bash
+# Rewrite signals in place + report stacked footnotes and subpart refs:
+uv run "${CLAUDE_SKILL_DIR}/scripts/bluebook_signal_linter.py" drafts/*.md
+
+# Dry run, report only, no writes:
+uv run "${CLAUDE_SKILL_DIR}/scripts/bluebook_signal_linter.py" --check drafts/*.md
 ```
+
+Stacked-footnote and subpart-syntax findings need human judgment; surface them to the user rather than auto-fixing.
+
+### Scratch artifacts
+
+Create `scratch/` next to the DOCX:
+
+- `scratch/footnotes_data.json`: extracted footnotes with formatting
+- `scratch/audit_findings.json`: all audit findings
+- `scratch/AUDIT_REPORT.md`: human-readable report
+- `scratch/url_inventory.json`: URLs for archiving
+- `scratch/permacc_archives.json`: archiving progress
 
 ## Iron Law: All footnotes must be checked
 
