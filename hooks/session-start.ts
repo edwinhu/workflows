@@ -23,6 +23,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
+import { createHash } from "node:crypto";
 import { parsePayload, pyJson } from "./_gate_common.ts";
 import { pointsAtShipped } from "./lib/main-checkout.ts";
 import { BEACON } from "./watch/runs.ts";
@@ -122,6 +123,25 @@ function loadUsingSkillsContent(): string {
     console.error(`Warning: Failed to load using-skills content: ${e}`);
     return 'Skills available. Use Skill(skill="name") to invoke.';
   }
+}
+
+/**
+ * The using-skills block, tagged with its content hash. A resumed transcript is replayed and already
+ * holds the block its startup injected, so on `resume` the body is skipped when the transcript carries
+ * the same tag. A changed block (resume is how agent-restart picks up a plugin update) still re-injects,
+ * and compact or clear always do: the earlier copy is gone from what the model sees.
+ */
+export function usingSkillsFor(content: string, source: string, transcriptPath: string): string {
+  const tag = `using-skills@${createHash("sha256").update(content).digest("hex").slice(0, 12)}`;
+  if (source === "resume" && transcriptPath) {
+    try {
+      if (readFileSync(transcriptPath, "utf8").includes(tag))
+        return `(${tag} is unchanged since this session started; the routing it injected above still applies.)`;
+    } catch {
+      // unreadable transcript: re-inject rather than leave the session without its routing
+    }
+  }
+  return `${content}\n<!-- ${tag} -->\n`;
 }
 
 function buildEnvSection(ctx: EnvContext): string {
@@ -760,9 +780,14 @@ export function runningClaudeVersion(): string {
 
 async function main(): Promise<void> {
   let sessionId = "";
+  let source = "";
+  let transcriptPath = "";
   try {
-    const sid = parsePayload(await Bun.stdin.text())["session_id"];
+    const payload = parsePayload(await Bun.stdin.text());
+    const sid = payload["session_id"];
     if (typeof sid === "string") sessionId = sid;
+    if (typeof payload["source"] === "string") source = payload["source"];
+    if (typeof payload["transcript_path"] === "string") transcriptPath = payload["transcript_path"];
   } catch {
     // an unreadable payload names no session, so there is no beacon to look for.
   }
@@ -773,7 +798,7 @@ async function main(): Promise<void> {
   const envContext = getEnvironmentContext();
 
   const envSection = buildEnvSection(envContext);
-  const usingSkills = loadUsingSkillsContent();
+  const usingSkills = usingSkillsFor(loadUsingSkillsContent(), source, transcriptPath);
   const inProgressSection = buildInProgressSection();
   const setupSection = buildSetupSection();
   const version = runningClaudeVersion();

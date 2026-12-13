@@ -31,9 +31,8 @@ export const imageReadGuard: Guard = async (payload, io) => {
 
   const lookAtScript = `${io.pluginRoot}/skills/look-at/scripts/look_at.sh`
   const deny =
-    'Use look-at skill instead of Read for images.\n\n' +
-    'Reading images directly wastes context tokens. ' +
-    'Use the look-at skill to extract only relevant information:\n\n' +
+    'Read is allowed on images of at most 2 MB; this one is over that limit or could not be checked.\n\n' +
+    'Use the look-at skill to extract the information you need from it:\n\n' +
     '```bash\n' +
     `${lookAtScript} \\\n` +
     `    --file "${rawFilePath}" \\\n` +

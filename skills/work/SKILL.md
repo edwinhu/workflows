@@ -89,7 +89,8 @@ EnterPlanMode. Explore, then draft a plan that must contain:
   facts become that task's acceptance. Prose may explain WHY, never assert WHAT — the moment prose
   states a criterion there are two representations of one fact, and they drift within one amendment.
   `plan-lint`'s `prose-command` rule enforces the executable half: a command in prose that no
-  acceptance, redCommand or mechanicalCheck runs is a MAJOR.
+  acceptance, redCommand or mechanicalCheck runs is a MAJOR (inline spans under Context or
+  Background describe the system and are exempt).
 - **Run sizing** — the scrutiny the gate will apply (`references/args.md` documents what each knob costs):
 
   ```

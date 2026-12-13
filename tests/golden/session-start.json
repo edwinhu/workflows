@@ -34,7 +34,7 @@
         "GH_TOKEN": ""
       },
       "tsExpected": {
-        "stdoutSha256": "28e17dfd5d60bab8dfe9c9985421ed57ca91a05972b95ef0b9bfa0249efa851c",
+        "stdoutSha256": "da60d3dfb0dee97d8c3ddcfa98126cf2b6e9f2d3bb9c3b072f5691fc8187fa58",
         "exit": 0,
         "fs": {}
       }
@@ -71,7 +71,7 @@
         "GH_TOKEN": ""
       },
       "tsExpected": {
-        "stdoutSha256": "8f8d91df5d99e3d2b7ebae9084872c911c6d74eedd5b4ff323c48b9df8f14792",
+        "stdoutSha256": "cd580643f1817478e35b2c3c4f62e02c15b2712723f16feb210b3438277511b4",
         "exit": 0,
         "fs": {}
       }
@@ -109,7 +109,7 @@
         ".pixi/envs/default/.gitignore": "*\n"
       },
       "tsExpected": {
-        "stdoutSha256": "11e80ffa9c5a947ff218a53700c7bdc61a841c4599706aca07bbaaa492b9a162",
+        "stdoutSha256": "e59161950384e5ff4f2996c63bcdedc80df03102189bdc07391340dd49f2eb96",
         "exit": 0,
         "fs": {}
       }
@@ -149,7 +149,7 @@
         ".planning/SPEC.md": "---\nstatus: approved\nowner: eh\n---\n\n# Spec: parity harness\n\nThe harness must compare stdout, exit code, and filesystem delta.\n\nThird summary line.\n\nFourth line, beyond max_lines=3, must be cut.\n"
       },
       "tsExpected": {
-        "stdoutSha256": "28e17dfd5d60bab8dfe9c9985421ed57ca91a05972b95ef0b9bfa0249efa851c",
+        "stdoutSha256": "da60d3dfb0dee97d8c3ddcfa98126cf2b6e9f2d3bb9c3b072f5691fc8187fa58",
         "exit": 0,
         "fs": {}
       }
@@ -192,7 +192,7 @@
         ".planning/drafts/part-1.md": "draft text\n"
       },
       "tsExpected": {
-        "stdoutSha256": "28e17dfd5d60bab8dfe9c9985421ed57ca91a05972b95ef0b9bfa0249efa851c",
+        "stdoutSha256": "da60d3dfb0dee97d8c3ddcfa98126cf2b6e9f2d3bb9c3b072f5691fc8187fa58",
         "exit": 0,
         "fs": {}
       }
@@ -234,7 +234,7 @@
         ".planning/REVIEW.md": "reviewed\n"
       },
       "tsExpected": {
-        "stdoutSha256": "28e17dfd5d60bab8dfe9c9985421ed57ca91a05972b95ef0b9bfa0249efa851c",
+        "stdoutSha256": "da60d3dfb0dee97d8c3ddcfa98126cf2b6e9f2d3bb9c3b072f5691fc8187fa58",
         "exit": 0,
         "fs": {}
       }
@@ -273,7 +273,7 @@
         ".claude/PLAN.md": "---\nstatus: legacy\n---\n\n# Legacy Plan\n\nProse plan with no checkbox tasks at all.\n\nAnother line.\n\nA fourth line that must be cut.\n"
       },
       "tsExpected": {
-        "stdoutSha256": "28e17dfd5d60bab8dfe9c9985421ed57ca91a05972b95ef0b9bfa0249efa851c",
+        "stdoutSha256": "da60d3dfb0dee97d8c3ddcfa98126cf2b6e9f2d3bb9c3b072f5691fc8187fa58",
         "exit": 0,
         "fs": {}
       }
@@ -312,7 +312,7 @@
         ".planning/scratch-notes.md": "not a recognized state file\n"
       },
       "tsExpected": {
-        "stdoutSha256": "28e17dfd5d60bab8dfe9c9985421ed57ca91a05972b95ef0b9bfa0249efa851c",
+        "stdoutSha256": "da60d3dfb0dee97d8c3ddcfa98126cf2b6e9f2d3bb9c3b072f5691fc8187fa58",
         "exit": 0,
         "fs": {}
       }
@@ -353,7 +353,7 @@
         ".planning/PHASE_SUMMARY.md": "summary\n"
       },
       "tsExpected": {
-        "stdoutSha256": "28e17dfd5d60bab8dfe9c9985421ed57ca91a05972b95ef0b9bfa0249efa851c",
+        "stdoutSha256": "da60d3dfb0dee97d8c3ddcfa98126cf2b6e9f2d3bb9c3b072f5691fc8187fa58",
         "exit": 0,
         "fs": {}
       }

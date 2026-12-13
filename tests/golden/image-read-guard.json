@@ -111,7 +111,7 @@
         }
       },
       "tsExpected": {
-        "stdoutSha256": "5e33cee6d4d1cf28f13d9e54d4519e87a42294da6c433c4385c51a41164510d9",
+        "stdoutSha256": "1665acf4171cfb0b3cd92d52dd0764ac4f14f5fc06f05d07add0d4ef57248153",
         "exit": 0,
         "fs": {}
       }
@@ -126,7 +126,7 @@
         }
       },
       "tsExpected": {
-        "stdoutSha256": "49f21e689e04303761b25d1a9a9ac3da574925d8ad8773b06c666a98a15ff924",
+        "stdoutSha256": "d9e81f85614c8e3a4ffe07664b7740f050bcffbd5db176bdbf6324f744fdaa5c",
         "exit": 0,
         "fs": {}
       }

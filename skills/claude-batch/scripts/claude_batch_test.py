@@ -203,3 +203,70 @@ def test_single_anthropic_version_literal_across_repo():
     assert len(hits) == 1 and hits[0][0] == "skills/batch-router/scripts/batchlib.py", (
         f"expected single definition in batchlib.py, found: {hits}"
     )
+
+
+# ---- settings the 5.5-generation models reject on every row, and refusal results ----
+
+
+@pytest.mark.parametrize(
+    ("model", "overrides", "needle"),
+    [
+        ("claude-opus-5-5", {"thinking": {"type": "disabled"}}, "thinking.type disabled"),
+        ("claude-sonnet-5-5", {"thinking": {"type": "disabled"}}, "between_tools"),
+        ("claude-opus-5-5", {"thinking": {"type": "enabled", "budget_tokens": 2048}}, "budget_tokens"),
+        ("claude-haiku-5-5", {"thinking": {"type": "enabled", "budget_tokens": 2048}}, "budget_tokens"),
+        ("claude-opus-5-5", {"tool_choice": {"type": "any"}}, "tool_choice any"),
+        ("claude-sonnet-5-5", {"tool_choice": {"type": "tool", "name": "extract"}}, "tool_choice tool"),
+    ],
+)
+def test_validate_refuses_settings_the_model_rejects(tmp_path: Path, model, overrides, needle):
+    row = _valid_row(cid="bad-setting", model=model, **overrides)
+    _, errors = claude.validate(_write_jsonl(tmp_path, [row]))
+    assert any(needle in e and model in e for e in errors), f"expected an error naming {needle!r} and {model}, got: {errors}"
+
+
+@pytest.mark.parametrize(
+    ("model", "overrides"),
+    [
+        ("claude-sonnet-5-5", {"thinking": {"type": "between_tools"}}),
+        ("claude-opus-5-5", {"tool_choice": {"type": "auto"}}),
+        ("claude-haiku-4-5", {"thinking": {"type": "enabled", "budget_tokens": 2048}}),
+    ],
+)
+def test_validate_accepts_settings_the_model_allows(tmp_path: Path, model, overrides):
+    _, errors = claude.validate(_write_jsonl(tmp_path, [_valid_row(cid="ok-setting", model=model, **overrides)]))
+    assert errors == []
+
+
+def _succeeded(cid: str, stop: str, content: list, stop_details=None) -> str:
+    msg = {"model": "claude-opus-5-5", "stop_reason": stop, "content": content, "usage": {}}
+    if stop_details is not None:
+        msg["stop_details"] = stop_details
+    return json.dumps({"custom_id": cid, "result": {"type": "succeeded", "message": msg}})
+
+
+def test_results_never_writes_a_refused_row_as_success(tmp_path: Path, monkeypatch, capsys):
+    blob = "\n".join([
+        _succeeded("answered", "end_turn", [{"type": "text", "text": "fine"}]),
+        _succeeded("declined", "refusal", [], {"type": "refusal", "category": "bio", "explanation": "x"}),
+    ])
+
+    class FakeClient:
+        def __init__(self, account):
+            self.acct = type("A", (), {"name": "test"})()
+
+        def call(self, method, url, body=None, raw=False, **kw):
+            if raw:
+                return blob.encode()
+            return {"processing_status": "ended", "results_url": "https://example.invalid/results"}
+
+    monkeypatch.setattr(claude, "Client", FakeClient)
+    out = tmp_path / "out.jsonl"
+    args = type("Args", (), {"account": "test", "batch_id": "b1", "out": out, "input": None})()
+    rc = claude.cmd_results(args)
+
+    written = [json.loads(line)["custom_id"] for line in out.read_text().splitlines() if line.strip()]
+    assert written == ["answered"]
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["incomplete"] == [{"custom_id": "declined", "stop_reason": "refusal", "reason": "refused (bio)"}]
+    assert rc == 1

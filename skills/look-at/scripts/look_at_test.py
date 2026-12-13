@@ -6,6 +6,7 @@
 and every backend CLI by a recording stub on PATH, so nothing here calls an API or reads a key."""
 
 import importlib
+import json
 import shutil
 import stat
 import subprocess
@@ -227,7 +228,7 @@ def bindir(tmp_path):
     d = tmp_path / "bin"
     d.mkdir()
     log = tmp_path / "calls.log"
-    for name in ("claude-code", "agy", "codex", "copilot", "uv", "pdftoppm"):
+    for name in ("claude-code", "gemini-code", "codex-code", "agy", "codex", "copilot", "uv", "pdftoppm"):
         p = d / name
         p.write_text(f'#!/bin/sh\nprintf "%s\\n" "{name}" >> "{log}"\n'
                      f'for a in "$@"; do printf "  [%s]\\n" "$a" >> "{log}"; done\n'
@@ -288,8 +289,48 @@ def test_sh_unknown_backend_named(bindir, img):
     assert r.returncode == 1 and "unknown backend 'nope'" in r.stderr and calls == ""
 
 
-def test_sh_default_backend_is_agy_with_routed_vision_model(bindir, img):
-    r, calls = sh(bindir, "-f", str(img), "-g", "what is this")
+def _transcript(home, sid: str, models: list[str]):
+    """A session transcript as Claude Code writes it: one JSON object per line, the model on each assistant turn."""
+    d = home / ".claude" / "projects" / "-some-project"
+    d.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}})]
+    lines += [json.dumps({"type": "assistant", "message": {"model": m, "content": []}}) for m in models]
+    (d / f"{sid}.jsonl").write_text("\n".join(lines) + "\n")
+
+
+def test_sh_default_backend_is_claude_code_on_the_parent_sessions_model(bindir, img):
+    # The latest assistant turn names the model the session is on now, after any /model switch.
+    _transcript(bindir.parent, "sid-1", ["claude-opus-5", "claude-sonnet-5-5", "<synthetic>"])
+    r, calls = sh(bindir, "-f", str(img), "-g", "what is this", env_extra={"CLAUDE_CODE_SESSION_ID": "sid-1"})
+    assert r.returncode == 0 and "claude-code-output" in r.stdout
+    assert calls.startswith("claude-code\n")
+    assert "[--model]" in calls and "[claude-sonnet-5-5]" in calls
+    assert "[--allowed-tools]" in calls and "[Read]" in calls
+    assert f"[Read the file at {img}. what is this]" in calls
+
+
+def test_sh_default_backend_outside_a_session_uses_claude_codes_own_default(bindir, img):
+    r, calls = sh(bindir, "-f", str(img), "-g", "g")
+    assert r.returncode == 0 and calls.startswith("claude-code\n") and "[--model]" not in calls
+
+
+def test_sh_model_flag_beats_the_parent_model(bindir, img):
+    _transcript(bindir.parent, "sid-2", ["claude-opus-5-5"])
+    _, calls = sh(bindir, "-f", str(img), "-g", "g", "-m", "claude-haiku-5-5", env_extra={"CLAUDE_CODE_SESSION_ID": "sid-2"})
+    assert "[claude-haiku-5-5]" in calls and "claude-opus-5-5" not in calls
+
+
+@pytest.mark.parametrize("backend", ["gemini", "codex"])
+def test_sh_proxy_backends_use_their_claude_code_wrapper_with_read_only(bindir, img, backend):
+    r, calls = sh(bindir, "-f", str(img), "-g", "g", "-b", backend)
+    assert r.returncode == 0 and calls.startswith(f"{backend}-code\n")
+    assert "[--allowed-tools]" in calls and "[Read]" in calls and "[--model]" not in calls
+    _, calls = sh(bindir, "-f", str(img), "-g", "g", "-b", backend, "-m", "picked-model")
+    assert "[--model]" in calls and "[picked-model]" in calls
+
+
+def test_sh_agy_backend_uses_routed_vision_model(bindir, img):
+    r, calls = sh(bindir, "-f", str(img), "-g", "what is this", "-b", "agy")
     assert r.returncode == 0 and "agy-output" in r.stdout
     assert calls.startswith("agy\n")
     assert "[routed-model-9]" in calls                 # route.ts's answer, not a pinned id
@@ -302,18 +343,18 @@ def test_sh_default_backend_is_agy_with_routed_vision_model(bindir, img):
 
 
 def test_sh_model_flag_overrides_route_for_agy(bindir, img):
-    _, calls = sh(bindir, "-f", str(img), "-g", "g", "-m", "my-model")
+    _, calls = sh(bindir, "-f", str(img), "-g", "g", "-b", "agy", "-m", "my-model")
     assert "[my-model]" in calls and "routed-model-9" not in calls
     assert not (bindir.parent / "bun.log").exists()    # an explicit model never consults route.ts
 
 
 def test_sh_agy_refuses_naming_route_ts_when_it_exits_nonzero(bindir, img):
-    r, calls = sh(bindir, "-f", str(img), "-g", "g", env_extra={"BUN_STUB_FAIL": "1"})
+    r, calls = sh(bindir, "-f", str(img), "-g", "g", "-b", "agy", env_extra={"BUN_STUB_FAIL": "1"})
     assert r.returncode == 1 and "route.ts" in r.stderr and calls == ""
 
 
 def test_sh_agy_refuses_an_empty_routed_model(bindir, img):
-    r, calls = sh(bindir, "-f", str(img), "-g", "g", env_extra={"BUN_STUB_OUT": '{"provider":"gemini","model":null}'})
+    r, calls = sh(bindir, "-f", str(img), "-g", "g", "-b", "agy", env_extra={"BUN_STUB_OUT": '{"provider":"gemini","model":null}'})
     assert r.returncode == 1 and "no model" in r.stderr and calls == ""
 
 
@@ -325,14 +366,14 @@ def test_sh_claude_backend_uses_claude_code_with_read_tool_only(bindir, img):
 
 def test_sh_nested_guard_variable_is_set_for_children(bindir, img, tmp_path):
     # the stub records its env var through a wrapper agy
-    p = bindir / "agy"
+    p = bindir / "claude-code"
     p.write_text(f'#!/bin/sh\necho "NESTED=$LOOK_AT_NESTED"\n')
     r, _ = sh(bindir, "-f", str(img), "-g", "g")
     assert "NESTED=1" in r.stdout
 
 
 def test_sh_codex_attaches_image_and_separates_prompt_with_double_dash(bindir, img):
-    r, calls = sh(bindir, "-f", str(img), "-g", "the goal", "-b", "codex")
+    r, calls = sh(bindir, "-f", str(img), "-g", "the goal", "-b", "codex-exec")
     assert r.returncode == 0 and calls.startswith("codex\n")
     assert "[exec]" in calls and "[-i]" in calls and f"[{img}]" in calls
     lines = calls.splitlines()
@@ -342,7 +383,7 @@ def test_sh_codex_attaches_image_and_separates_prompt_with_double_dash(bindir, i
 def test_sh_codex_pdf_is_rasterized_and_pages_attached(bindir, tmp_path):
     pdf = tmp_path / "d.pdf"
     pdf.write_bytes(b"%PDF")
-    r, calls = sh(bindir, "-f", str(pdf), "-g", "g", "-b", "codex")
+    r, calls = sh(bindir, "-f", str(pdf), "-g", "g", "-b", "codex-exec")
     assert r.returncode == 0
     assert "pdftoppm" in calls and "[-png]" in calls and "page-1.png]" in calls
 
@@ -355,7 +396,7 @@ def test_sh_codex_pdf_without_pdftoppm_names_the_dependency(bindir, tmp_path):
         (core / u).symlink_to(subprocess.check_output(["which", u], text=True).strip())
     pdf = tmp_path / "d.pdf"
     pdf.write_bytes(b"%PDF")
-    r, _ = sh(bindir, "-f", str(pdf), "-g", "g", "-b", "codex", env_extra={"PATH": f"{bindir}:{core}"})
+    r, _ = sh(bindir, "-f", str(pdf), "-g", "g", "-b", "codex-exec", env_extra={"PATH": f"{bindir}:{core}"})
     assert r.returncode != 0 and "pdftoppm (poppler-utils) is required" in r.stderr
 
 
@@ -386,11 +427,11 @@ def test_sh_consensus_needs_two_backends(bindir, img):
 
 
 def test_sh_consensus_labels_each_backend_and_marks_failures(bindir, img):
-    (bindir / "codex").write_text('#!/bin/sh\necho "codex broke" >&2\nexit 3\n')
+    (bindir / "codex-code").write_text('#!/bin/sh\necho "codex broke" >&2\nexit 3\n')
     r, _ = sh(bindir, "-f", str(img), "-g", "g", "--consensus", "agy,codex,claude")
     assert r.returncode == 0   # consensus reports per-backend failure inline, never aborts
     assert "=== AGY (Antigravity) ===" in r.stdout and "agy-output" in r.stdout
-    assert "=== CODEX ===" in r.stdout and "[ERROR] codex backend failed" in r.stdout
+    assert "=== CODEX (codex-code) ===" in r.stdout and "[ERROR] codex backend failed" in r.stdout
     assert "codex broke" in r.stdout
     assert "=== CLAUDE (claude-code) ===" in r.stdout and "claude-code-output" in r.stdout
     assert r.stdout.index("AGY") < r.stdout.index("CODEX") < r.stdout.index("CLAUDE")
@@ -398,7 +439,16 @@ def test_sh_consensus_labels_each_backend_and_marks_failures(bindir, img):
 
 def test_sh_consensus_flag_does_not_swallow_following_option(bindir, img):
     r, _ = sh(bindir, "-f", str(img), "-g", "g", "--consensus", "-v")
-    # `-v` stays a flag; the default list of four CLI backends all ran
-    assert r.returncode == 0 and "consensus: claude agy codex copilot" in r.stderr
-    for label in ("=== CLAUDE (", "=== AGY (", "=== CODEX ===", "=== COPILOT ("):
+    # `-v` stays a flag; the default list, one model family per claude-code wrapper, all ran
+    assert r.returncode == 0 and "consensus: claude gemini codex" in r.stderr
+    for label in ("=== CLAUDE (claude-code) ===", "=== GEMINI (gemini-code) ===", "=== CODEX (codex-code) ==="):
         assert label in r.stdout
+
+
+def test_sh_video_routes_to_agy_with_notice(bindir, tmp_path):
+    # The claude-code wrappers have no video path; agy reads video natively.
+    mp4 = tmp_path / "clip.MP4"
+    mp4.write_bytes(b"x")
+    r, calls = sh(bindir, "-f", str(mp4), "-g", "g")
+    assert r.returncode == 0 and calls.startswith("agy\n")
+    assert "video: using --backend agy" in r.stderr
