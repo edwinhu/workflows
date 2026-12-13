@@ -74,7 +74,7 @@ for root in "${TMPDIR:-/tmp}" /tmp; do
     grep -q '^grind: START' "$f" && ! grep -q '^grind: DONE' "$f" || continue
     pid="$(basename "$f" .ndjson)"
     if kill -0 "$pid" 2>/dev/null; then
-      refuse 3 "afk: a grind loop this session launched is live (pid $pid). A hold beside a grind on the same objective deadlocks both, so no hold is armed. The hourly heartbeat cron still applies. Not armed."
+      refuse 3 "afk: a grind loop this session launched is live (pid $pid). A hold beside a grind on the same objective deadlocks both, so no hold is armed. The self-paced wakes still apply. Not armed."
     fi
   done
 done
@@ -104,13 +104,29 @@ afk driver: not armed; hc children are not driven (the hold is armed)"
   printf '%s\n' "$out"
 }
 
+# Switch the project to the Proactive output style; the hold records it and every release or expiry
+# restores it. Best effort like arm_driver: its failure never fails arming.
+apply_style() {
+  # Under AFK_NOW a test is running, and the hook falls back to the cwd's tree: only a test that names
+  # CLAUDE_PROJECT_DIR gets a style, so a suite never writes the checkout it runs from.
+  [ -z "${AFK_NOW-}" ] || [ -n "${CLAUDE_PROJECT_DIR-}" ] || return 0
+  local out
+  if ! out="$(bun "$HERE/../../../hooks/work-hold.ts" --style Proactive 2>&1 </dev/null)"; then
+    out="$out
+  style:   not applied (the hold is armed)"
+  fi
+  printf '%s\n' "$out"
+}
+
 if [ -n "$BEHIND" ]; then
   echo "afk hold queued behind the armed $AHEAD; it takes over when that one releases (ceiling $until_at, $ROUNDS rounds)"
   bash "$HOLD" --status
+  apply_style
   arm_driver
   echo "afk until $until_stamp"
   exit 0
 fi
 echo "afk hold armed until $until_at ($ROUNDS rounds); release: work-hold.sh --disarm"
+apply_style
 arm_driver
 echo "afk until $until_stamp"

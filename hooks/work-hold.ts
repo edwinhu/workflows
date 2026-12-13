@@ -81,6 +81,8 @@ export interface State {
   rounds: number
   history?: RoundRecord[]
   compact?: CapRecord
+  /** The output style `--style` put in the project's local settings for THIS hold; restored on its release. */
+  style?: StyleRecord
   /**
    * The other holds this session armed, oldest last — one per work run, in THIS object rather than a
    * file per run. The top-level hold is the one evaluated; `activeHold` rotates a queued hold to the
@@ -1537,19 +1539,35 @@ export function capProvenance(path: string, window: number, dir?: string): CapRe
  * there for a reason nobody can establish is treated as the user's, which is the safe direction.
  */
 export function writeLocalCap(path: string, window: number, provenance?: CapRecord | null): CapRecord {
+  const asWindow = (p: unknown) => (typeof p === 'number' && Number.isFinite(p) ? Math.trunc(p) : null)
+  const r = writeLocalKey(path, WINDOW_KEY, window, asWindow, provenance && { ours: window, prior: provenance.prior, created: provenance.created })
+  return { path, window, ...r }
+}
+
+/**
+ * Put `value` under `key` in the local file, preserving every other key and its order. When the key
+ * already holds our value (or `provenance.ours`, the value an earlier write of this hold left), the
+ * prior is the provenance's, not the value we wrote.
+ */
+function writeLocalKey<T>(
+  path: string,
+  key: string,
+  value: T,
+  parse: (v: unknown) => T | null,
+  provenance?: { ours: T; prior: T | null; created: boolean } | null,
+): { prior: T | null; created: boolean } {
   const created = !existsSync(path)
   const cur = readSettings(path) ?? {}
-  const p = cur[WINDOW_KEY]
-  let prior = typeof p === 'number' && Number.isFinite(p) ? Math.trunc(p) : null
+  let prior = parse(cur[key])
   let createdOut = created
-  if (prior === window && provenance) {
+  if (provenance && (prior === value || prior === provenance.ours)) {
     prior = provenance.prior
     createdOut = created || provenance.created
   }
-  cur[WINDOW_KEY] = window
+  cur[key] = value
   mkdirSync(join(path, '..'), { recursive: true })
   writeFileSync(path, JSON.stringify(cur, null, 2) + '\n')
-  return { path, window, prior, created: createdOut }
+  return { prior, created: createdOut }
 }
 
 /**
@@ -1559,17 +1577,21 @@ export function writeLocalCap(path: string, window: number, provenance?: CapReco
  * before the hold would silently discard that. Never throws: a release must not fail on a file.
  */
 export function restoreLocal(rec: CapRecord): void {
+  restoreLocalKey(rec.path, WINDOW_KEY, rec.window, rec.prior, rec.created)
+}
+
+function restoreLocalKey(path: string, key: string, ours: unknown, prior: unknown, created: boolean): void {
   try {
-    const cur = readSettings(rec.path)
+    const cur = readSettings(path)
     if (!cur) return
-    if (cur[WINDOW_KEY] !== rec.window) return
-    if (rec.prior === null) delete cur[WINDOW_KEY]
-    else cur[WINDOW_KEY] = rec.prior
-    if (rec.created && Object.keys(cur).length === 0) {
-      rmSync(rec.path, { force: true })
+    if (cur[key] !== ours) return
+    if (prior === null) delete cur[key]
+    else cur[key] = prior
+    if (created && Object.keys(cur).length === 0) {
+      rmSync(path, { force: true })
       return
     }
-    writeFileSync(rec.path, JSON.stringify(cur, null, 2) + '\n')
+    writeFileSync(path, JSON.stringify(cur, null, 2) + '\n')
   } catch {
     /* a release must not fail on a settings file */
   }
@@ -1710,32 +1732,37 @@ export function hasTransport(session: string, cse?: string | null): boolean {
  * session re-reads settings from before the cap landed.
  */
 export function applyWindow(session: string, cse?: string | null): string {
+  // NEVER a bare `/autocompact` — with no argument it opens an interactive picker.
+  return sendCommand(session, cse, '/autocompact', () => globalArg(), 'window')
+}
+
+/** `<command> <arg()>` into the running session over agent-msg, else herdr; `ok:<transport>` or why not. */
+function sendCommand(session: string, cse: string | null | undefined, command: string, arg: () => string, what: string): string {
   try {
     const target = agentMsgTarget(cse)
     const pane = target ? null : selfPane(session)
-    if (!target && !pane) return 'no transport into this session; window unchanged'
+    if (!target && !pane) return `no transport into this session; ${what} unchanged`
     const settle = Number(process.env.WORK_HOLD_SETTLE_MS ?? 2000)
     if (settle > 0) spawnSync('sleep', [String(settle / 1000)])
-    // NEVER a bare `/autocompact` — with no argument it opens an interactive picker.
-    const arg = globalArg()
+    const line = `${command} ${arg()}`
     if (target) {
-      const r = spawnSync(agentMsgBin(), ['send', '--as-user', target, `/autocompact ${arg}`], {
+      const r = spawnSync(agentMsgBin(), ['send', '--as-user', target, line], {
         encoding: 'utf8',
         timeout: 20_000,
       })
       if (!r.error && r.status === 0) return 'ok:agent-msg'
     }
     const p = pane ?? selfPane(session)
-    if (!p) return 'agent-msg refused the /autocompact send and there is no pane; window unchanged'
+    if (!p) return `agent-msg refused the ${command} send and there is no pane; ${what} unchanged`
     const r = spawnSync(
       process.env.WORK_HOLD_HERDR || 'herdr',
-      ['agent', 'prompt', p, `/autocompact ${arg}`],
+      ['agent', 'prompt', p, line],
       { encoding: 'utf8', timeout: 20_000 },
     )
-    if (r.error || r.status !== 0) return 'herdr refused the /autocompact send; window unchanged'
+    if (r.error || r.status !== 0) return `herdr refused the ${command} send; ${what} unchanged`
     return 'ok:herdr'
   } catch {
-    return 'window unchanged (unexpected error)'
+    return `${what} unchanged (unexpected error)`
   }
 }
 
@@ -1793,11 +1820,19 @@ function capCli(): void {
   )
 }
 
-/** Put the window back. Shared by `--uncap` and by every release inside the Stop hook. */
-function uncap(session: string, s: State | null): string | null {
-  if (!s?.compact) return null
-  restoreLocal(s.compact)
-  return applyWindow(session, s.compact.cse)
+/**
+ * Put the window and every hold's output style back; the lines say how. Shared by `--uncap` and by
+ * every release inside the Stop hook, which discards the lines (its stdout is the hook's JSON).
+ */
+function uncap(session: string, s: State | null): string[] {
+  if (!s) return []
+  const out: string[] = []
+  if (s.compact) {
+    restoreLocal(s.compact)
+    out.push(`  window:  restored (${applyWindow(session, s.compact.cse)})`)
+  }
+  for (const h of [s, ...(s.queued ?? [])]) if (h.style) out.push(unstyle(session, h.style))
+  return out
 }
 
 function uncapCli(): void {
@@ -1809,8 +1844,81 @@ function uncapCli(): void {
   } catch {
     return
   }
-  const status = uncap(session, s)
-  if (status) process.stdout.write(`  window:  restored (${status})\n`)
+  for (const line of uncap(session, s)) process.stdout.write(line + '\n')
+}
+
+/* ------------------------------------------------------------------ the afk output style
+ *
+ * `--style <name>` puts `outputStyle` in the project-local settings for the afk hold and records it on
+ * that hold's entry, so the release paths that restore the window restore the style too. A running
+ * session picks a style up only through `/output-style`, so the change goes over the window's
+ * transport, and the restore sends whatever value is in effect once the file is put back.
+ */
+const STYLE_KEY = 'outputStyle'
+
+export interface StyleRecord {
+  path: string
+  value: string
+  prior: string | null
+  created: boolean
+  /** This session's Remote Control id at `--style` time — the Stop hook's env may lack it. */
+  cse?: string
+}
+
+// The name rides into a slash command typed as the user: no newline or control character gets in.
+const STYLE_NAME = /^[A-Za-z0-9][\w .-]{0,63}$/
+const asStyle = (v: unknown) => (typeof v === 'string' ? v : null)
+
+/** The style a session falls back to once the hold's value is gone: local, else the user's, else default. */
+function effectiveStyle(local: string): string {
+  return asStyle(readSettings(local)?.[STYLE_KEY]) ?? asStyle(readSettings(userSettingsPath())?.[STYLE_KEY]) ?? 'default'
+}
+
+/** Restore one style record and tell the session which style is now in effect. */
+function unstyle(session: string, rec: StyleRecord): string {
+  restoreLocalKey(rec.path, STYLE_KEY, rec.value, rec.prior, rec.created)
+  const eff = effectiveStyle(rec.path)
+  if (!STYLE_NAME.test(eff)) return `  style:   restored in ${rec.path}; ${JSON.stringify(eff)} is not a sendable style name, so not applied live`
+  return `  style:   restored in ${rec.path}, now ${eff} (${sendCommand(session, rec.cse, '/output-style', () => eff, 'style')})`
+}
+
+function styleCli(): void {
+  const say = (m: string) => process.stdout.write(`  style:   ${m}\n`)
+  const name = process.argv[process.argv.indexOf('--style') + 1] || ''
+  if (!STYLE_NAME.test(name)) return say(`${JSON.stringify(name)} is not a style name; style unchanged`)
+  const session = process.env.CLAUDE_CODE_SESSION_ID || ''
+  if (!session) return say('no CLAUDE_CODE_SESSION_ID; style unchanged')
+  const path = statePath(session)
+  if (!existsSync(path)) return say('no armed hold; style unchanged')
+  let s: State
+  try {
+    s = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return say('state unreadable; style unchanged')
+  }
+  const entry = [s, ...(s.queued ?? [])].find(h => h.origin === 'afk' || h.origin === 'overnight')
+  if (!entry) return say('no afk hold armed; style unchanged')
+
+  const local = localSettingsPath()
+  // A file that exists but is not a JSON object is the user's to fix; overwriting it would lose it.
+  if (existsSync(local) && !readSettings(local)) return say(`${local} is not a JSON object; style unchanged`)
+  const prev = entry.style
+  if (prev && prev.path !== local) unstyle(session, prev)
+  const provenance = prev && prev.path === local ? { ours: prev.value, prior: prev.prior, created: prev.created } : null
+  const r = writeLocalKey(local, STYLE_KEY, name, asStyle, provenance)
+  const cse = selfCse()
+  entry.style = { path: local, value: name, ...r }
+  if (cse) entry.style.cse = cse
+  writeFileSync(path, JSON.stringify(s))
+  // An `armed` line carrying the state, so a hold restored after its file is deleted keeps the record.
+  appendFileSync(ledgerPath(session), `${new Date().toISOString()}\tarmed (styled)\t${JSON.stringify(s)}\n`)
+
+  const status = sendCommand(session, cse, '/output-style', () => name, 'style')
+  say(
+    status.startsWith('ok:')
+      ? `${name} via ${local} over ${status.slice(3)}, applied live from the next message; restored at release`
+      : `${name} written to ${local}, file-only — not applied live: ${status}; restored at release`,
+  )
 }
 
 function main(): void {
@@ -1916,6 +2024,8 @@ function main(): void {
         `hold: ${message} ${next.queued!.length + 1} other hold(s) still armed — next: ` +
           `${next.run || next.check || next.goal}.\n`,
       )
+      // The released hold's own style goes back now; the container's window stays with the next hold.
+      if (s.style) unstyle(session, s.style)
       allowStop()
     }
     uncap(session, s)
@@ -2220,6 +2330,8 @@ if (import.meta.main)
     ? dropRunCli
     : process.argv.includes('--brief')
     ? brief
+    : process.argv.includes('--style')
+    ? styleCli
     : process.argv.includes('--cap')
       ? capCli
       : process.argv.includes('--uncap')
