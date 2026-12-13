@@ -5,7 +5,7 @@ applies-to: [ds]
 
 ## Rule
 
-All skills that evaluate data quality MUST Read() the canonical checks file at `skills/ds-verify/references/ds-checks.md` to ensure identical DQ1-DQ6, COV, M1, R1 definitions. Do not inline check definitions — they will drift.
+A skill that evaluates data quality reads the canonical checks file, `${CLAUDE_PLUGIN_ROOT}/skills/ds/references/ds-checks.md`, so every one uses the same DQ1-DQ6, COV, M1 and R1 definitions. Do not inline check definitions — they will drift.
 
 ## Rationale
 

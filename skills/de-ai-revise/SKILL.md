@@ -31,8 +31,8 @@ never had.
 <law>
 ## The Iron Law of Goodhart
 
-**THE SCORERS GUIDE; THEY DO NOT GRADE. NO EDIT THAT IMPROVES A NUMBER BUT NOT THE
-READING. This is not negotiable.**
+**The scorers guide; they do not grade. Make no edit that improves a number but not the
+reading.**
 
 A human reads the output. Mechanically maxing burstiness (chop every sentence),
 nuking every em-dash, or swapping every flagged word degrades prose to win a

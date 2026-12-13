@@ -126,7 +126,7 @@ function loadUsingSkillsContent(): string {
 
 function buildEnvSection(ctx: EnvContext): string {
   const isRemote = (ctx.session_type ?? "local") === "remote (SSH)";
-  const lines = ["# Session Environment (USE THIS - DO NOT RUN COMMANDS TO CHECK)", ""];
+  const lines = ["# Session environment (detected at session start; no need to re-check)", ""];
 
   if (isRemote) {
     lines.push("## ⚠️ REMOTE SESSION (SSH)");
@@ -139,7 +139,7 @@ function buildEnvSection(ctx: EnvContext): string {
     lines.push("## LOCAL SESSION");
     lines.push("");
     lines.push("You are running on the **local machine**.");
-    lines.push("- Full GUI/Hyprland access available");
+    lines.push("- Local GUI available");
     lines.push("- File paths refer to local filesystem");
   }
 

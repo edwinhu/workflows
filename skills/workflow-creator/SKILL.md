@@ -64,7 +64,7 @@ time. Delegation is already structural — a Workflow script has no Write tool a
 generated workflow inherits that guarantee for free by *calling* `work` rather than reimplementing
 it, and needs almost no prose enforcement of its own.
 
-**IRON LAW — wanting a `workflow.js` means `work` is missing a parameter. Generalize `work` first.**
+**Iron Law: wanting a `workflow.js` means `work` is missing a parameter. Generalize `work` first.**
 
 The urge to write a domain `.js` is a signal, and it almost never points where it seems to. It says
 the spine lacks a knob, not that this domain needs its own spine. So the first question is never

@@ -27,9 +27,9 @@ Marimo is a reactive Python notebook where cells form a DAG and auto-execute on 
 
 ## Editing and Verification Enforcement
 
-### IRON LAW #1: NEVER MODIFY CELL DECORATORS OR SIGNATURES
+### Iron Law 1: Never modify cell decorators or signatures
 
-Only edit code INSIDE `@app.cell` function bodies. This is not negotiable.
+Only edit code inside `@app.cell` function bodies; marimo owns the decorators and signatures.
 
 **Never modify:**
 - Cell decorators (`@app.cell`)
@@ -41,11 +41,11 @@ Only edit code INSIDE `@app.cell` function bodies. This is not negotiable.
 - All created variables are in return statement
 - Trailing comma for single returns: `return var,`
 
-### IRON LAW #2: NO EXECUTION CLAIM WITHOUT OUTPUT VERIFICATION
+### Iron Law 2: No execution claim without output verification
 
 No claim that a marimo notebook works until, after `marimo check notebook.py`, `nb-check.py` (Runtime Verification) exits 0 on the export from `marimo export ipynb notebook.py -o __marimo__/notebook.ipynb --include-outputs`; then read its outputs.
 
-This is not negotiable. Skipping execution and output inspection is NOT HELPFUL — the user gets a notebook that fails when they open it.
+Without execution and output inspection, the user gets a notebook that fails when they open it.
 
 ### Marimo Facts
 
@@ -66,27 +66,10 @@ This is not negotiable. Skipping execution and output inspection is NOT HELPFUL 
 
 ### Editing Checklist
 
-Before every marimo edit:
-
-**Structure Validation:**
-- [ ] Only edit code INSIDE `@app.cell` function bodies
-- [ ] Do NOT modify decorators or signatures
-- [ ] Verify all used variables are in function parameters
-- [ ] Verify all created variables are in return statement
-- [ ] Ensure trailing comma used for single returns
-- [ ] Ensure no variable redefinitions across cells
-
-**Syntax Validation:**
-- [ ] Execute `marimo check notebook.py`
-- [ ] Verify no syntax errors reported
-- [ ] Verify no undefined variable warnings
-- [ ] Verify no redefinition warnings
-
-**Runtime Verification:**
-- [ ] Execute with `marimo export ipynb notebook.py -o __marimo__/notebook.ipynb --include-outputs`
-- [ ] Verify export succeeded (exit code 0)
-- [ ] `python3 ${CLAUDE_PLUGIN_ROOT}/skills/notebook-debug/scripts/nb-check.py __marimo__/notebook.ipynb` exits 0 — the proof it executed cleanly
-- [ ] Verify outputs match expectations, by eye
+Done means all three:
+- `marimo check notebook.py` reports nothing
+- `python3 ${CLAUDE_PLUGIN_ROOT}/skills/notebook-debug/scripts/nb-check.py __marimo__/notebook.ipynb` exits 0 on the export from `marimo export ipynb notebook.py -o __marimo__/notebook.ipynb --include-outputs`
+- the outputs match what the change should produce, read by eye
 
 ## Key Concepts
 
@@ -221,10 +204,10 @@ echo $! > /tmp/marimo.pid
 kill "$(cat /tmp/marimo.pid)"
 ```
 
-### IRON LAW #3: `import marimo` GOES IN THE FIRST ~400 BYTES
+### Iron Law 3: `import marimo` goes in the first ~400 bytes
 
 **Never put a module docstring, licence header, or comment block in front of
-`import marimo`. This is not negotiable.**
+`import marimo`.**
 
 marimo decides whether a `.py` file is a notebook by scanning only the head of
 the file. Push the signature past that window and the file is still a perfectly

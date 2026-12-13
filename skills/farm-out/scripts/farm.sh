@@ -65,7 +65,7 @@ OUTCOMES=${FARM_OUTCOMES:-${HOME:-}/.local/state/workflows/farm-outcomes.jsonl}
 # Without this, a delegated run will report success it never observed.
 ANTI_SIM='
 
-You MUST actually perform this work with real tool calls. Do not simulate, summarize, or claim any completion you did not observe. If you cannot do it, say so explicitly with the exact error text and stop.'
+Do this work with real tool calls. Do not simulate, summarize, or claim any completion you did not observe. If you cannot do it, say so with the exact error text and stop.'
 
 # A child ends its turn into nothing. In an interactive session a progress report or an offer to
 # continue is answered by the user; here the session simply exits with the deliverable unwritten,
@@ -76,7 +76,7 @@ You MUST actually perform this work with real tool calls. Do not simulate, summa
 # grind's UNQUOTED one.
 CHILD_STANDING='
 
-NOBODY IS WATCHING THIS RUN. There is no one to answer a question, accept an offer, or take a next step you merely name. Do not end your turn with a progress report, a summary that announces the next step instead of taking it, a list of decisions that do not block you, or an offer to continue. While the deliverable is unmet, taking the next step IS your turn. End your turn only when you are genuinely blocked, and then say exactly what blocks you.'
+No one is watching this run. There is no one to answer a question, accept an offer, or take a next step you merely name. Do not end your turn with a progress report, a summary that announces the next step instead of taking it, a list of decisions that do not block you, or an offer to continue. While the deliverable is unmet, taking the next step is your turn. End your turn only when you are genuinely blocked, and then say exactly what blocks you.'
 
 # Exit 2 is "you called me wrong" -- distinct from 1, "the delegation failed".
 refuse() { printf '%s\n' "$*" >&2; exit 2; }
@@ -1292,7 +1292,7 @@ CRONMSG
   fi
   wf_prompt="Call the Workflow tool with scriptPath $wf_script and no args. Do not write your own script and do not pass any args.
 
-CRITICAL — Workflow returns IMMEDIATELY with a task id and then keeps running in the background. If you end your turn at that point the session exits and the entire run is destroyed. You MUST NOT end your turn until the workflow has actually returned. It may take 20-60 minutes.
+Workflow returns immediately with a task id and keeps running in the background. If you end your turn then, the session exits and the whole run is destroyed, so do not end your turn until the workflow has returned; it may take 20-60 minutes.
 After calling Workflow, take the Task ID (<ID>) from its result and wait in the FOREGROUND with this single Bash call (timeout 590000, run_in_background false):
   end=\$((SECONDS+540)); until f=\$(echo \"\${TMPDIR:-/tmp}\"/claude-\"\$(id -u)\"/*/*/tasks/<ID>.output); [ -s \"\$f\" ] || [ \"\$SECONDS\" -ge \"\$end\" ]; do sleep 20; done; [ -s \"\$f\" ] && echo \"DONE \$f\" || echo \"RUNNING\"
 Repeat that exact foreground Bash call until it prints DONE (or a <task-notification> arrives). Start no background jobs, do not use Monitor or bare sleep, and never use pkill/pgrep. Never emit a final text message while the workflow is still running.

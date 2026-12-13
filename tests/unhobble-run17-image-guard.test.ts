@@ -108,7 +108,7 @@ describe('run 17 image guard: the 2 MB rule', () => {
 
 const USING = 'skills/using-skills/SKILL.md'
 const LOOK_AT = 'skills/look-at/SKILL.md'
-const HEADING = '## IRON LAW: Media goes through look-at'
+const HEADING = '## Iron Law: Media goes through look-at'
 const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
 
 /** The lines from `heading` up to the next heading of level 2 or higher outside a fence. */

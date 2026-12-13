@@ -16,7 +16,7 @@ Manage Google NotebookLM notebooks, sources, notes, chat, and generated content 
 
 **Check:** `command -v nlm || echo "MISSING: nlm CLI not installed"`
 
-**IRON LAW: gate on `nlm source list` before believing an empty chat answer.** With expired auth
+**Iron Law: gate on `nlm source list` before believing an empty chat answer.** With expired auth
 the two chat paths fail differently and NEITHER says "auth": `nlm chat <id> "…"` prints nothing and
 **exits 0**, and `nlm generate-chat <id> "…"` prints `empty response from API; check 'nlm sources
 …' for source state`. Only the non-chat commands surface `exit-class=auth (exit 3)`. So an agent

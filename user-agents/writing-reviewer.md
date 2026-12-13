@@ -1,7 +1,7 @@
 ---
 name: writing-reviewer
 description: >
-  ALWAYS use when a draft needs GRADING rather than rewriting — "review my prose", "is this well
+  Use when a draft needs GRADING rather than rewriting — "review my prose", "is this well
   written", "what's wrong with this draft", "check this for AI tells before I send it", "grade this
   section against the style rules", "give me a second pair of eyes on this paragraph". Reads a draft
   and reports violations of the domain register (legal / econ / general), the AI anti-pattern tic

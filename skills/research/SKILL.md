@@ -14,9 +14,9 @@ Multi-source academic search with deduplication, DOI resolution, and journal fil
 
 **Always read `${CLAUDE_PLUGIN_ROOT}/references/trusted-journals.local.md` before presenting results.**
 
-## IRON LAW: Always Use the Script
+## Iron Law: Use the script
 
-**Never run the sources manually in sequence. Always use the research script. This is not negotiable.**
+**Run the search through the research script, not the sources one by one.**
 
 ```bash
 uv run python3 "${CLAUDE_SKILL_DIR}/scripts/research.py" "<query>" [--n 50] [--min-citations N]

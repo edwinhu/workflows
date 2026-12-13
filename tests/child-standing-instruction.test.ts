@@ -38,10 +38,10 @@ const GRIND = join(ROOT, 'skills', 'grind', 'scripts', 'grind.sh')
  * (farm-team.sh) and an UNQUOTED one (grind.sh, whose protocol block interpolates $SELF and friends).
  */
 const INSTRUCTION =
-  'NOBODY IS WATCHING THIS RUN. There is no one to answer a question, accept an offer, or take a ' +
+  'No one is watching this run. There is no one to answer a question, accept an offer, or take a ' +
   'next step you merely name. Do not end your turn with a progress report, a summary that announces ' +
   'the next step instead of taking it, a list of decisions that do not block you, or an offer to ' +
-  'continue. While the deliverable is unmet, taking the next step IS your turn. End your turn only ' +
+  'continue. While the deliverable is unmet, taking the next step is your turn. End your turn only ' +
   'when you are genuinely blocked, and then say exactly what blocks you.'
 
 const scratch: string[] = []

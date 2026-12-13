@@ -25,11 +25,11 @@ Jupytext converts Jupyter notebooks to/from text formats (.py, .R, .md), enablin
 
 ## Execution Enforcement
 
-### IRON LAW: NO EXECUTION CLAIM WITHOUT OUTPUT VERIFICATION
+### Iron Law: No execution claim without output verification
 
 No claim that a jupytext script ran until `nb-check.py` (Execution Verification Checklist) exits 0 on the output.ipynb of `jupytext --to notebook --output - script.py | papermill - output.ipynb`; then read its outputs.
 
-This is non-negotiable. Skipping papermill execution is NOT HELPFUL — the user gets a notebook that fails on first run.
+Without the papermill run, the user gets a notebook that fails on first run.
 
 ### Jupytext Facts
 
@@ -43,22 +43,9 @@ This is non-negotiable. Skipping papermill execution is NOT HELPFUL — the user
 
 ### Execution Verification Checklist
 
-Before EVERY "notebook works" claim:
-
-**Conversion:**
-- [ ] Correct format specified (py:percent recommended)
-- [ ] Conversion command succeeded
-- [ ] No syntax errors in conversion
-
-**Execution (MANDATORY):**
-- [ ] Used recommended papermill pipeline: `jupytext --to notebook --output - script.py | papermill - output.ipynb`
-- [ ] Papermill exit code is 0
-- [ ] No errors in stderr
-- [ ] `python3 ${CLAUDE_PLUGIN_ROOT}/skills/notebook-debug/scripts/nb-check.py output.ipynb` exits 0 — the proof it executed cleanly
-
-**Output Verification** (by eye):
-- [ ] Expected outputs present (plots, dataframes, metrics)
-- [ ] No unexpected warnings or errors
+Done means both:
+- `python3 ${CLAUDE_PLUGIN_ROOT}/skills/notebook-debug/scripts/nb-check.py output.ipynb` exits 0 on the output of `jupytext --to notebook --output - script.py | papermill - output.ipynb` (py:percent is the recommended source format)
+- the expected outputs (plots, dataframes, metrics) are present and carry no unexpected warnings, read by eye
 
 **Multi-Kernel Projects (if applicable):**
 - [ ] Correct kernel specified in header

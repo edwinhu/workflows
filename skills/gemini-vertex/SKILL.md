@@ -37,7 +37,7 @@ Cloud [Interactions](https://docs.cloud.google.com/gemini-enterprise-agent-platf
 
 ## Before writing code
 
-**READ EXAMPLES BEFORE WRITING ANY CODE. NO EXCEPTIONS.**
+**Read the examples before writing any code.**
 
 **NO BULK SUBMISSION WITHOUT A SAME-MODEL CLOUD SMOKE TEST AND A 5–10-ROW CLOUD END-TO-END TEST.** Skipping these scales bad prompts, lost identifiers and ungrounded answers into a bad dataset.
 

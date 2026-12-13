@@ -44,7 +44,7 @@ The login node is for: `qsub`, `qstat`, `qdel`, `scp`, `ls`, `head`, short `psql
 
 Submission patterns and working array jobs: `${CLAUDE_PLUGIN_ROOT}/skills/edgar/references/edgar.md` (§ SGE Submission Pattern), `scripts/sec_index/submit_array.sh`, `scripts/parse_13f/sge/submit_shards.sh`, and `../npx-ownership-panel/scripts/run_pipeline.sh`.
 
-**Running compute on the login node is NOT HELPFUL — it gets the user's account flagged, the job killed, and the work lost.** You run on the login node because qsub feels like overhead. The overhead is 5 minutes of script writing. The downside is account suspension and a rerun from scratch.
+**Do not run compute on the login node: it gets the user's account flagged, the job killed, and the work lost.** Writing the qsub script takes about 5 minutes; the alternative risks account suspension and a rerun from scratch.
 
 ### Login Node & Infrastructure Facts
 

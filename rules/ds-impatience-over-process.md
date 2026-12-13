@@ -5,20 +5,18 @@ applies-to: [ds]
 
 ## Rule
 
-Never skip process steps because of perceived urgency. A 30-second check saves hours of rework. A 10-minute interview prevents weeks of wrong analysis. Speed without correctness is malpractice.
+Run the checks the plan names — the data-quality profile, the join diagnostics (E3), the gate — even when the user seems in a hurry. A check skipped now is found later, after the number has been quoted.
 
 ## Rationale
 
-**Why this exists** — Agents skip verification, interviews, and checks because they perceive user impatience. Wrong results from skipped process waste MORE time than the process itself. The user doesn't experience your speed — they experience your results.
+**Why this exists** — Agents have skipped these checks when a user sounded impatient; the rework after a wrong number reached the user took longer than the checks.
 
 ## Examples
 
 ### Correct
-- Ask clarifying questions before starting analysis
-- Run data quality checks before proceeding
-- Verify outputs match expectations before reporting
+- Run the data-quality checks before building on a source
+- Report a result with the command and exit code that produced it
 
 ### Incorrect
-- Skipping the brainstorm interview to "get started faster"
 - Omitting data quality checks because "we're in a hurry"
-- Reporting first results without verification
+- Reporting a first result that no command has printed

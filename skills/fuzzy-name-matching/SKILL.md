@@ -28,7 +28,7 @@ code; a runnable template is in **`examples/fuzzy_name_match_sample.py`**.
 
 ## Match Enforcement
 
-### IRON LAW: NO NAME MATCHING WHILE A SHARED IDENTIFIER EXISTS
+### Iron Law: No name matching while a shared identifier exists
 
 Before normalizing anything, ask what identifier both sides already carry.
 Filings from one regulatory regime usually share a filer key, and it is often
@@ -43,7 +43,7 @@ registrant. The linker was not badly built; it was the wrong instrument.
 Ask first: *are these the same filer under one regime?* If yes, find the key.
 Fuzzy matching is for identifiers that genuinely do not cross.
 
-### IRON LAW: NO FUZZY MATCH WITHOUT NORMALIZATION FIRST
+### Iron Law: No fuzzy match without normalization first
 
 Fuzzy matching is the *last* step of a linkage, never the first:
 
@@ -55,7 +55,7 @@ Fuzzy matching is the *last* step of a linkage, never the first:
 5. **INSPECT** a sample of accepted pairs at the chosen threshold
 6. **CLAIM** a hit rate only after inspecting matched pairs
 
-Skipping straight to TF-IDF is NOT HELPFUL — every deterministic rule you
+Skipping straight to TF-IDF costs the user: every deterministic rule you
 skip upfront comes back as false positives the user has to find later, in a
 join they now believe is clean.
 

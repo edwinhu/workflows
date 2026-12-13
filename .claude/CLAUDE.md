@@ -11,14 +11,14 @@
 | Pattern | Description | Check |
 |---------|-------------|-------|
 | **Iron Laws** | "NO X WITHOUT Y FIRST" - absolute constraints, not guidelines | ☐ |
-| **Fact Rows** | Incident-grounded declarative facts (numbers, thresholds, named incidents, tool quirks) with drive-consequence framing — supersedes excuse/reality Rationalization Tables (v5.36.0; litmus: delete any row a strong model could derive from the rule itself) | ☐ |
+| **Fact Rows** | Incident-grounded declarative facts (numbers, thresholds, named incidents, tool quirks), each with its consequence — supersedes excuse/reality Rationalization Tables (v5.36.0; litmus: delete any row a strong model could derive from the rule itself) | ☐ |
 | **Red Flags + STOP** | Action-targeted interrupts: "About to X → STOP (consequence)" — never intention-targeted ("if you catch yourself thinking"); mechanically-checkable flags become hooks | ☐ |
 | **Gate Functions** | Phase exit: exit code; judgment: calibrated Jev rule; no prose steps | ☐ |
 | **Flowcharts as Spec** | Process diagrams as authoritative definition, not just documentation | ☐ |
-| **Staged Review Loops** | Multiple review stages with re-review on issues | ☐ |
+| **Completion Checks** | One check of finished work against its criterion, with a retry limit — not per-step review | ☐ |
 | **Delete & Restart** | "Write code before test? Delete it. No exceptions." | ☐ |
 | **Skill Dependencies** | Cross-references that enforce workflow order | ☐ |
-| **Drive-Aligned Framing** | Frame violation as failure of the drive that motivated it (helpfulness > competence > efficiency > approval > honesty) — embedded in Iron Laws and fact rows, not standalone "Your Drive" tables (deprecated) | ☐ |
+| **Stated Consequences** | Each Iron Law and fact row says what the user loses if skipped — no "not helpful" label, no caps | ☐ |
 | **Trigger-Only Descriptions** | Brief triggers in description, process details in body only | ☐ |
 | **No Pause Between Tasks** | After completing task N, immediately start task N+1 | ☐ |
 
@@ -56,8 +56,8 @@ Local /code-review reads these; REVIEW.md carries the same rules for the managed
 
 ## State Files
 
-**IRON LAW: NO NEW STATE FILE WITHOUT AUDITING THE EXISTING ONES FIRST — AND THE AUDIT MEANS
-`ls .planning/ .planning/.state/ .work/` AND A GREP, NOT YOUR MEMORY OF THIS SECTION.**
+**Iron Law: no new state file without auditing the existing ones first — and the audit means
+`ls .planning/ .planning/.state/ .work/` and a grep, not your memory of this section.**
 
 State files metastasize because each one is individually justified and nobody counts the total:
 every addition arrives as "+1" against a baseline the author never checked (one proposal was

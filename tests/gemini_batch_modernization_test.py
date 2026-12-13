@@ -71,7 +71,7 @@ class ModernizationTests(unittest.TestCase):
 
     def test_retained_measurements_and_guards(self):
         skill = (SKILL / "SKILL.md").read_text()
-        self.assertIn("READ EXAMPLES BEFORE WRITING ANY CODE. NO EXCEPTIONS.", skill)
+        self.assertIn("Read the examples before writing any code.", skill)
         pdf = (SKILL / "references/files-api.md").read_text()
         for fact in ("send the PDF", "5,519,394", "7,050,563", "21,393", "1,313", "22%"):
             self.assertIn(fact, pdf)

@@ -29,7 +29,7 @@ Read top to bottom; the first row that matches wins.
 | lecture notes / slides for a course chapter | `/notes`, `/slides` | teaching plugin |
 | substantial work with no domain gate, but worth doing properly | `/work` | `Skill(skill="workflows:work")` |
 | extraction, coding, labeling or classification applied to each of many documents (roughly 10 or more), INCLUDING gold sets, "hand-coding" and annotation | `workflows:batch-router` | it picks Claude, OpenAI or Gemini batch; never an agent fan-out — the bulk-guard mod denies the 10th distinct document read |
-| a specialist's job with no workflow shape | **farm out to the agent** | see the Iron Law below |
+| a specialist's job with no workflow shape | its rules skill or agent | see Delegating below |
 | a substantive question, or any search for sources | **your own library FIRST** | see the Iron Law below — not `WebSearch` |
 | image, PDF, video, audio — understanding its content | **look-at** | `Read` images to 2 MB |
 | creating or substantially editing a skill / workflow / plugin | `workflows:skill-creator`, `workflows:workflow-creator`, `workflows:plugin-creator` | never the built-in creators |
@@ -78,7 +78,7 @@ session; a returned summary is never evidence, so always pass `--expect`.
 `~/.claude/hooks/main-thread-guard.sh` enforces the routing once you have chosen to delegate; the
 choice is the session's, by the test above.
 
-## IRON LAW: Search what the user already has before searching the web
+## Iron Law: Search what the user already has before searching the web
 
 Order, and stop at the first that answers:
 
@@ -94,7 +94,7 @@ exists to prevent — you will sound confident and miss what the user actually t
 docs (always verify live, your training data is stale), prices, releases, news, a named URL the
 user handed you, and library/tool documentation.
 
-## IRON LAW: Session transport priority
+## Iron Law: Session transport priority
 
 Session keywords — 'new session', 'separate session', 'background session', 'parallel session',
 'companion session', 'spawn an agent', 'kick off claude in <dir>', 'hand off to a session' — mean
@@ -106,9 +106,9 @@ workflows:skill-creator" in the prompt. Doing the task directly runs it in this 
 dies with the conversation and the user cannot revisit or monitor it. `Agent(run_in_background)`
 is not a spawned session for the same reason.
 
-## IRON LAW: Media goes through look-at
+## Iron Law: Media goes through look-at
 
-**Look-at first for all media.** An image of at most 2 MB may go to `Read` if the extraction falls short; a larger image, PDF, video or audio never does.
+`Read` an image of at most 2 MB directly. A larger image, a PDF, video or audio goes through look-at:
 
 ```bash
 Bash(
@@ -117,7 +117,7 @@ Bash(
 )
 ```
 
-## IRON LAW: A loaded skill's commands and parameters bind
+## Iron Law: A loaded skill's commands and parameters bind
 
 Follow a loaded skill's commands and required parameters as written; its step order binds only
 where the skill says order matters.

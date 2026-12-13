@@ -92,18 +92,13 @@ families, each a first call with valid arguments:
 
 ## Query Enforcement
 
-### IRON LAW: NO DATA CLAIM WITHOUT SAMPLE INSPECTION
+### Iron Law: No data claim without sample inspection
 
-Before claiming ANY LSEG query succeeded, follow these steps:
-1. **VALIDATE** field names exist (check prefixes: TR., CF_)
-2. **VALIDATE** RIC symbology is correct (.O, .N, .L, .T)
-3. **EXECUTE** the query
-4. **INSPECT** sample rows with `.head()` or `.sample()`
-5. **VERIFY** critical columns are not NULL
-6. **VERIFY** date range matches expectations
-7. **CLAIM** success only after all checks pass
+A query has succeeded when its result has the expected row count, no requested column is all NULL,
+and its date range is the one asked for. The API raises nothing when any of these fails (facts
+below), so a returned dataframe is not evidence until those three are checked.
 
-This is not negotiable. Skipping result inspection is NOT HELPFUL — the user builds analysis on data with undetected quality problems.
+Without result inspection, the user builds analysis on data with undetected quality problems.
 
 ### LSEG API Facts
 

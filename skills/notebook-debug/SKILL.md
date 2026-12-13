@@ -22,15 +22,15 @@ user-invocable: false
 
 This skill covers inspecting executed `.ipynb` files to debug runtime errors, regardless of how the notebook was created (marimo, jupytext, or plain Jupyter).
 
-**If debugging within a /ds workflow**, first read `.planning/LEARNINGS.md` for pipeline context and `.planning/PLAN.md` for task expectations.
+**If debugging within a /ds workflow**, first read the approved plan that `.planning/ACTIVE_WORKFLOW.md` points to: it states the pipeline and what each task must produce.
 
 ## Verification Enforcement
 
-### IRON LAW: NO 'NOTEBOOK WORKS' CLAIM WITHOUT TRACEBACK CHECK
+### Iron Law: No "notebook works" claim without the traceback check
 
 No claim that a notebook works until `nb-check.py` (Verification Checklist) exits 0 on the freshly executed ipynb; then read its outputs.
 
-This is not negotiable. Skipping traceback checks is NOT HELPFUL — the user opens a notebook that throws errors on first run.
+Without that check, the user opens a notebook that throws errors on first run.
 
 ### Notebook Execution Facts
 
@@ -49,11 +49,7 @@ This is not negotiable. Skipping traceback checks is NOT HELPFUL — the user op
 
 ### Verification Checklist
 
-Before claiming "notebook works":
-
-**Execution:**
-- [ ] Execute notebook to ipynb format
-- [ ] Use `--include-outputs` flag (for marimo)
+Before claiming "notebook works", execute it to ipynb (marimo: `--include-outputs`), then:
 
 **Check:** `python3 ${CLAUDE_SKILL_DIR}/scripts/nb-check.py <executed.ipynb>` — exit 0 is the proof it executed cleanly; exit 1 names each failing cell (inspect it with the Read tool), 2 means it could not read the notebook.
 

@@ -12,9 +12,9 @@ user-invocable: false
 
 Web-grounded deep research via Gemini Interactions API.
 
-## IRON LAW: Always Use the Script
+## Iron Law: Use the script
 
-**Never call the Gemini Interactions API manually. Always use `bun deep-research.ts`. This is non-negotiable.**
+**Run research through `bun deep-research.ts`, not the Gemini Interactions API by hand.**
 
 ```bash
 cd "${CLAUDE_SKILL_DIR}" && bun deep-research.ts "research query"

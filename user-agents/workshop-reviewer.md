@@ -1,7 +1,7 @@
 ---
 name: workshop-reviewer
 description: >
-  ALWAYS use when a Typst deck and its speaker notes already EXIST and the ask is to judge them —
+  Use when a Typst deck and its speaker notes already EXIST and the ask is to judge them —
   "is this deck up to spec", "grade the slides", "check the deck before I present", "does this
   violate the Typst conventions", "review the speaker notes", "something looks off on these slides".
   Grades `slides.typ` and `notes.typ` against the canonical Typst constraint corpus — bullet

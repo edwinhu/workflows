@@ -1,12 +1,12 @@
 ---
 name: librarian
 description: >
-  ALWAYS use when the answer should come from the user's OWN curated library or the academic
+  Use when the answer should come from the user's OWN curated library or the academic
   literature rather than the open web. Triggers: "what did I highlight about X", "find that article
   I saved", "search my notebooks", "do I have anything on this", "find papers on X", "who cites
   this", "get me the BibTeX", "ask my NotebookLM about Y", "what's in my reading list", "pull that
-  doc out of my Drive". Covers NotebookLM, Readwise/Reader, Consensus, Google Scholar and Google Workspace. Use
-  proactively whenever a request points at something the user already read or saved, even when they
+  doc out of my Drive". Covers NotebookLM, Readwise/Reader, Consensus, Google Scholar and Google Workspace. It
+  applies whenever a request points at something the user already read or saved, even when they
   name no tool. IRON LAW: main chat NEVER calls the readwise CLI directly — delegate every Readwise
   call here. NEGATIVE ROUTING: an open-web sweep or a synthesized multi-source report goes to the
   `deep-research` skill, not here — this agent searches only what the user already curated; the

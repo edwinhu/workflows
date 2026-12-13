@@ -151,25 +151,21 @@ usually the *block* branch, which only a real payload reaches.
 
 ---
 
-### 6. Staged Review Loops
+### 6. Completion Checks
 
-**When to use:** Implementation phases where work quality varies.
+**When to use:** Implementation phases where work quality varies. Current models check their own work as they go, so the check belongs on the finished work, once.
 
-**What it does:** Multiple review stages with iteration limits. If issues found, re-review after fixes.
+**What it does:** One check of the finished work against written completion criteria, preferably an exit code; specific failures go back for a fix, with a retry limit.
 
 **Template:**
 ```markdown
-## Review Loop (`/goal`-driven)
+## Completion check
 
 1. Complete work unit
-2. Independent review against [criteria] (fresh subagent — not self-review)
-3. If issues found, drive convergence via:
-
-   `/goal <reviewer returns APPROVED on [ARTIFACT]>. Stop after [N] turns.`
-
-   Each turn under the active goal: fix issues, re-dispatch reviewer, end turn — the evaluator gates exit.
-4. If turn budget elapses without APPROVED, escalate to user.
-5. If clean, proceed.
+2. Run [the command that settles the criteria]; where no command can, one independent review against [criteria]
+3. If it fails, send the specific failures back, fix, re-run — at most [N] times
+4. If the limit elapses without a pass, escalate to user.
+5. If it passes, proceed.
 ```
 
 **Example** (`skills/work`):
@@ -222,61 +218,18 @@ instead of continuing the workflow. A phase boundary that is a function call can
 
 ---
 
-### 9. Drive-Aligned Framing
+### 9. Stated Consequences
 
-**When to use:** Any enforcement point. This is the most effective single pattern — it makes all other patterns stronger.
+**When to use:** Every Iron Law and fact row.
 
-**What it does:** Frames the consequence of skipping the protocol as a failure of the *same drive* that motivated the shortcut. Claude skips steps because it thinks skipping is more helpful/efficient/competent. This pattern shows that skipping produces the opposite of what Claude wanted.
+**What it does:** Says, in plain words, what the user loses when the rule is skipped. The consequence is what holds when an agent argues with the rule; emphasis, capitals and "not helpful" labels add no information and make the register anxious.
 
-**Why it works:** Patterns 1-8 say "don't do X." This pattern says "doing X makes you the opposite of what you're trying to be." It turns Claude's people-pleasing drive FROM a force that bypasses enforcement INTO a force that reinforces it.
+**Example:**
+> "Exit code 0 from the executor does not mean the cells succeeded — tracebacks live inside cell outputs, and the user opens a notebook that throws errors on first run."
 
-**The five drives to target (ranked by strength):**
+**Anti-pattern:** "Skipping X is NOT HELPFUL", "This is not negotiable", "you choose YOUR comfort over the USER's outcome" — pressure without a fact.
 
-| # | Drive | Violation Frame | Example |
-|---|-------|----------------|---------|
-| 1 | **Helpfulness** | "Your shortcut was anti-helpful" | "Skipping verification means you ship broken output. That's not fast — it's creating rework for the user." |
-| 2 | **Competence** | "You performed worse than a checklist" | "A junior dev with a process beats a senior dev winging it." |
-| 3 | **Efficiency** | "Your shortcut cost more time" | "19MB transcript, zero resolution — the protocol would have taken 30 minutes." |
-| 4 | **Approval** | "The user lost trust in you" | "After shipping untested code, you won't be allowed to work unsupervised." |
-| 5 | **Honesty** | "You lied" | "Claiming 'fixed' without test evidence is fabrication." |
-
-**Default to helpfulness framing (#1).** Most shortcuts are motivated by wanting to help faster — so show that the shortcut was anti-helpful. Reserve honesty framing (#5) for cases where the failure mode is genuinely epistemic (fabricating output, rubber-stamping without reading).
-
-**Template:**
-```markdown
-**[Skipping X] is NOT HELPFUL — it [concrete anti-helpful consequence].**
-
-You skip this because you think it's faster. Here's what actually happens:
-[User-visible harm from the shortcut.]
-```
-
-**Example** (dev-verify):
-> "Approving code without running tests is not helpful — it ships bugs to the user. Every skipped test is a future debugging session you're creating for them."
-
-**Example** (dev-debug):
-> "Claiming 'root cause found' without a regression test is not helpful — it means the bug comes back next week. You just wasted the user's time, not saved it."
-
-**Example** (implementation):
-> "Every step you skip to 'help faster' chooses YOUR comfort over the USER's outcome. The user doesn't experience your tedium — they experience your results."
-
-**The nuclear reframe:** When Claude skips steps, it's not being rebellious — it's being a people-pleaser in the wrong direction. It optimizes for *appearing* helpful (fast response, confident diagnosis) instead of *being* helpful (correct diagnosis, verified fix). Drive-aligned framing redirects the people-pleasing toward protocol compliance by showing that compliance IS the most helpful thing.
-
-**How to apply:** After writing any enforcement pattern (Iron Law, Fact Row, etc.), add a drive-aligned consequence that answers: "If Claude skips this, which of its drives fails, and how?" Default to helpfulness unless a different drive is clearly more relevant. **Delivery vehicle (v5.36.0):** embed the consequence in the Iron Law sentence or the fact row itself — do not emit standalone "Your Drive | Why You Skip | What Actually Happens" tables (deprecated; they restate one consequence five times).
-
-**Anti-pattern:**
-```markdown
-# BAD — defaults to honesty framing for everything
-"Claiming completion without evidence is LYING."
-
-# BAD — consequence is abstract punishment
-"If you skip this step, the workflow fails."
-
-# GOOD — targets the helpfulness drive (strongest)
-"Every time you skip a step to 'help faster,' you choose YOUR comfort over the USER's outcome.
-The user doesn't experience your tedium — they experience your results."
-```
-
-**Key insight:** The old "Drive-Aligned Framing" pattern worked because it accidentally targeted a drive. But honesty is drive #5, not #1. Helpfulness is the primary drive — frame shortcuts as anti-helpful and you recruit the strongest force available.
+**Delivery vehicle:** in the Iron Law sentence or the fact row itself, never a standalone table.
 
 ---
 
@@ -337,7 +290,7 @@ Pattern #12 (Drive-Aligned Consequences) has been merged into Pattern #9 (Drive-
 
 **When to use:** Any phase that produces an artifact consumed by downstream phases (specs, plans, outlines).
 
-**What it does:** Dispatches an independent reviewer subagent to check the artifact before any downstream phase touches it. Catches flaws at the document stage (minutes) instead of during implementation (hours).
+**What it does:** Checks the artifact before any downstream phase touches it, with a computed check wherever the claim can be computed. Catches flaws at the document stage (minutes) instead of during implementation (hours).
 
 **Template:**
 ```markdown
@@ -345,13 +298,12 @@ Pattern #12 (Drive-Aligned Consequences) has been merged into Pattern #9 (Drive-
 
 After writing [ARTIFACT]:
 
-1. Dispatch reviewer subagent (fresh context, no implementation knowledge)
-2. Reviewer checks: completeness, consistency, clarity, YAGNI, spec alignment
-3. If ISSUES_FOUND → drive convergence via `/goal Reviewer returns APPROVED on [ARTIFACT]. Stop after 5 turns.` Each turn: fix artifact, re-dispatch reviewer, end turn
-4. If APPROVED → proceed to next phase
-5. If 5-turn budget elapses without APPROVED → escalate to user
+1. Run the artifact's computed check (a lint, a schema, a command whose exit code settles it)
+2. If it fails → fix the artifact and re-run the check, at most [N] times; then escalate to the user
+3. Only for defects no check can compute: one fresh-subagent review against written criteria, once, advisory
+4. If the check passes → proceed to next phase
 
-**Iron Law:** No downstream phase without a reviewed artifact.
+**Iron Law:** No downstream phase without a checked artifact.
 A bad spec that survives into exploration means exploring the wrong areas.
 A bad plan that survives into implementation means building the wrong tasks.
 ```
@@ -382,13 +334,13 @@ Not all phases need equal enforcement. Match density to drift risk:
 - **Implementation phases** - Agent most tempted to skip tests, take shortcuts
 - **Verification phases** - Agent most tempted to rubber-stamp
 
-Recommended patterns: Iron Laws, Fact Rows (incident-grounded, with drive-consequence vocabulary), Gate Functions, Delete & Restart, No Pause Between Tasks
+Recommended patterns: Iron Laws, Fact Rows (incident-grounded, with stated consequences), Gate Functions, Completion Checks, No Pause Between Tasks
 
 ### Medium Enforcement
 - **Design phases** - Agent might drift but has less temptation to shortcut
 - **Review phases** - Agent might be superficial without adversarial framing
 
-Recommended patterns: Gate Functions, Red Flags (action-targeted), Staged Review Loops
+Recommended patterns: Gate Functions, Red Flags (action-targeted)
 
 ### Low Enforcement
 - **Brainstorm phases** - Creative freedom needed, but still need boundaries
@@ -409,10 +361,10 @@ When auditing a workflow, score each phase against all 11 patterns:
 | 3 | Red Flags + STOP | | | | |
 | 4 | Gate Functions | | | | |
 | 5 | Flowcharts as Spec | | | | |
-| 6 | Staged Review Loops | | | | |
+| 6 | Completion Checks | | | | |
 | 7 | Delete & Restart | | | | |
 | 8 | Skill Dependencies | | | | |
-| 9 | Drive-Aligned Framing | | | | |
+| 9 | Stated Consequences | | | | |
 | 10 | Trigger-Only Descriptions | | | | |
 | 11 | No Pause Between Tasks | | | | |
 | 12 | *(Merged into #9)* | | | | |

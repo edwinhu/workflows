@@ -31,12 +31,12 @@ describe("session-start", () => {
   const MAX_BYTES = 8400;
   const ROUTING = "## The routing table";
   const DELEGATION = "## Delegating to the persona agents";
-  const TRANSPORT = "## IRON LAW: Session transport priority";
+  const TRANSPORT = "## Iron Law: Session transport priority";
   const DEEPER = "## Deeper reference";
-  const SEARCH_PREFIX = "## IRON LAW: Search what the user already has";
-  const LOOK_AT = "## IRON LAW: Media goes through look-at";
+  const SEARCH_PREFIX = "## Iron Law: Search what the user already has";
+  const LOOK_AT = "## Iron Law: Media goes through look-at";
   const RED_FLAGS = "## Red flags — STOP";
-  const BIND_HEADING = "IRON LAW: A loaded skill's commands and parameters bind";
+  const BIND_HEADING = "Iron Law: A loaded skill's commands and parameters bind";
   // The present section "## IRON LAW: Follow a loaded skill exactly" says: "follow its patterns,
   // required parameters, and step sequence as written".
   const STEP_SEQUENCE = /step sequence as written/i;

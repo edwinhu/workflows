@@ -133,7 +133,7 @@ Legibility does not constrain this choice — ink, dek and dateline land within
 for dark backgrounds and are invisible here. Use `wsj.svg`, `nyt-dark.svg`,
 `ft-dark.svg`, `abc-news-dark.svg`.
 
-### IRON LAW: real vector logos only
+### Iron Law: Real vector logos only
 
 If you catch yourself writing an SVG with `<text>` elements spelling out the
 publication name — stop. That is a placeholder, not a logo, and it ships with the

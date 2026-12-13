@@ -176,7 +176,7 @@ describe("farm resume outcome", () => {
     expect(r.promptLength).toBe("CONTINUE-PROMPT".length);
     // The continuation is the row's prompt with the same standing text any row gets.
     expect(x.prompt.startsWith("CONTINUE-PROMPT")).toBe(true);
-    expect(x.prompt).toContain("You MUST actually perform this work with real tool calls.");
+    expect(x.prompt).toContain("Do this work with real tool calls.");
     expect(x.prompt).toContain("This run is stopped after");
     expect(x.after).not.toContain("RESULT-TEXT-NEVER-LOGGED");
   });

@@ -1,7 +1,7 @@
 ---
 name: ds-reviewer
 description: >
-  ALWAYS use when empirical work already EXISTS and the ask is to judge it — "review my data
+  Use when empirical work already EXISTS and the ask is to judge it — "review my data
   pipeline", "is this analysis sound", "check the data quality", "did I do this right", "why does my
   sample drop rows", "audit this script before I trust the numbers", "grade this against the DS
   constraints". Grades the code and its outputs against the indexed DS constraints (C1-C6 common,

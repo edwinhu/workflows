@@ -186,7 +186,7 @@ hooks:
 | Enforce with Hook | Keep as Prompt |
 |-------------------|----------------|
 | File path/extension guards | Fact rows (incident-grounded) |
-| Missing prerequisite file checks | Iron Laws with drive-consequence framing |
+| Missing prerequisite file checks | Iron Laws with their stated consequence |
 | Tool parameter validation | Red flags (judgment-based, action-targeted) |
 | Post-edit lint/format checks | "Why" explanations |
 | Outline-before-prose guards | Deviation rule classification |
@@ -240,7 +240,7 @@ Score against all 12 patterns. Use the scoring template from the checklist. Focu
 
 5. **Trigger-Only Descriptions** — decided by A-DESC on every changed description; not scored by hand.
 
-6. **Drive-Aligned Framing** — Do Iron Laws and fact rows carry helpfulness-first consequences? "Skipping X is not helpful — [concrete user harm]" is stronger than "incorrect" or "premature" because it targets the model's strongest drive. Embed in the law or fact row itself — standalone "Your Drive | Why You Skip" tables are deprecated (they restate one consequence five times).
+6. **Stated Consequences** — Does each Iron Law and fact row say what the user loses when it is skipped ("the user opens a notebook that throws errors on first run")? State it plainly in the law or row itself; no "not helpful" label, no all-caps, no "not negotiable" closer.
 
 7. **Skill Dependencies** — Does each phase explicitly read and invoke the next phase? Without explicit chaining, the agent will stop and wait.
 
@@ -250,7 +250,7 @@ Score against all 12 patterns. Use the scoring template from the checklist. Focu
 
 9. **Delete & Restart** — For protocol violations, does the skill mandate deletion of contaminated work?
 
-10. **Staged Review Loops** — Do implementation sections have review loops with iteration limits?
+10. **Completion Checks** — Does each implementation section end on one check of the finished work against its written criterion, with a retry limit? A review after every step is not this pattern.
 
 11. **Flowcharts as Spec** — For complex processes, is there an ASCII diagram that serves as the authoritative definition?
 
@@ -263,7 +263,7 @@ Score against patterns 2, 3, 5, and 10:
 - **Fact Rows** — What are the tool's non-derivable gotchas? (e.g., "the API validates format, not correctness — an empty response returns 200"; rate limits; auth quirks)
 - **Red Flags + STOP** — What wrong actions can the agent take? (e.g., calling a destructive API without confirmation)
 - **Trigger-Only Descriptions** — A-DESC
-- **Staged Review Loops** — For multi-step tool interactions, add review after each step
+- **Completion Checks** — One check of the tool's finished result against what it should contain (a row count, an exit code), not a review after each step
 
 #### For Knowledge Skills (Low Enforcement)
 

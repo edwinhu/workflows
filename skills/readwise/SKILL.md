@@ -15,33 +15,10 @@ user-invocable: false
 
 ## Iron Law: Main chat never calls the Readwise CLI
 
-Every Readwise operation goes through the librarian sub-agent, because the librarian keeps raw library
-output out of the main conversation.
-
-Main chat does not:
-- Run `readwise` CLI commands directly
-- Run `readwise-custom` CLI commands directly
-- "Just quickly check" highlights
-
-If you're about to do anything Readwise in main chat, stop and spawn a librarian sub-agent instead.
-
-### Permission Model
-
-| Context | Readwise CLI | readwise-custom CLI |
-|---------|-------------|-------------------|
-| Main chat | **FORBIDDEN** | **FORBIDDEN** |
-| Librarian sub-agent | ALLOWED | ALLOWED |
-
-### Red Flag Detection
-
-```
-STOP if you catch yourself thinking:
-- "Let me quickly search Readwise..."
-- "I'll just run readwise reader-search-documents..."
-- "I'll just run readwise-custom search..."
-
-These thoughts in MAIN CHAT = VIOLATION. Delegate instead.
-```
+This skill runs forked into the librarian (`context: fork`, `agent: librarian`), so raw library
+output stays out of the main conversation. If you are reading this, you are the librarian: run the
+`readwise` and `readwise-custom` commands below yourself. A main session reaches Readwise only by
+invoking this skill or dispatching `librarian`.
 
 ### Correct Pattern
 

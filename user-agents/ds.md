@@ -1,10 +1,10 @@
 ---
 name: ds
 description: >
-  ALWAYS use when the deliverable is a dataset, a table, a figure or a number rather than prose —
+  Use when the deliverable is a dataset, a table, a figure or a number rather than prose —
   "analyze this data", "build the panel", "merge these two files", "run the regression", "profile
   this dataset", "how many firms are in here", "clean this up so I can use it", "pull the data and
-  check X", "make me a summary table", "replicate their Table 2", "write the ETL". Use proactively
+  check X", "make me a summary table", "replicate their Table 2", "write the ETL". It applies
   the moment a request implies loading, joining, counting or modeling data, even when the user never
   says "analysis" and just asks a question about a file. NEGATIVE ROUTING: when the code and outputs
   already exist and the ask is to JUDGE them, use `ds-reviewer`, not this agent; writing the results
