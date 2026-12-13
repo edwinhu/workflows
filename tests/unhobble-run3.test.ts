@@ -81,8 +81,21 @@ const SPECIALIST_ROW_NOW =
 
 /** The 2026-12-13 prompt audit rewrote the specialist routing row; map the old row to the new one. */
 function mapSpecialistRow(lines: string[]): string[] {
-  return lines.map((l) => (l === SPECIALIST_ROW_WAS ? SPECIALIST_ROW_NOW : l));
+  return lines
+    .map((l) => (l === SPECIALIST_ROW_WAS ? SPECIALIST_ROW_NOW : l))
+    .map((l) => (l === DEV_ROW_WAS ? DEV_ROW_NOW : l))
+    .flatMap((l) => (l === WORK_NOTE_WAS[0] ? [WORK_NOTE_NOW] : l === WORK_NOTE_WAS[1] ? [] : [l]))
 }
+
+/** The 2026-12-13 harness audit routes /dev by size and folds the /work note into one line. */
+const DEV_ROW_WAS = '| a feature, bug fix, or engineering change | `/dev` | `Skill(skill="dev")` |'
+const DEV_ROW_NOW =
+  '| a code change across many files, run unattended, or gated | `/dev` | `Skill(skill="dev")`; smaller: inline, test first |'
+const WORK_NOTE_WAS = [
+  "A domain workflow beats `/work` when the task has its shape — it brings a gate `work` does not have.",
+  "`/work` is not a universal wrapper.",
+]
+const WORK_NOTE_NOW = "A domain workflow beats `/work` when the task has its shape: it brings a gate `work` lacks."
 
 /** The ```bash fenced block(s) inside a section, fences included. */
 function bashBlocks(section: string[]): string[] {
