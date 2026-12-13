@@ -22,7 +22,7 @@ Read top to bottom; the first row that matches wins.
 | already-invoked skill (`<command-name>/dev</command-name>` in this turn) | it is **already loaded** | just follow it — never re-invoke |
 | the prompt opens `Implement the following plan:` and the plan's frontmatter has `workflow: <name>` | that skill | `Skill(skill="workflows:<name>")` (as written when plugin-qualified) FIRST — the context was cleared at approval; never `work`, never inline |
 | anything "in a new / background / separate / companion session" | **agent-spawn** skill | it is the transport; the real task goes inside its prompt |
-| a feature, bug fix, or engineering change | `/dev` | `Skill(skill="dev")` |
+| a code change across many files, run unattended, or gated | `/dev` | `Skill(skill="dev")`; smaller: inline, test first |
 | data: build/merge/model/profile a dataset, a table, a figure, a number | `/ds` | `Skill(skill="ds")` |
 | long-form prose a human reads: article, memo, brief, chapter | `/writing` | `Skill(skill="writing")` |
 | a Typst talk built from a research paper | `/workshop` | `Skill(skill="workshop")` |
@@ -36,8 +36,7 @@ Read top to bottom; the first row that matches wins.
 | setting a stopping condition, or briefing a session that will outlive your attention | `/work` | `Skill(skill="workflows:work")` — its hold section owns the goal check and the arm |
 | a lookup, a one-line answer, a typo fix, conversation | do it inline | no ceremony |
 
-A domain workflow beats `/work` when the task has its shape — it brings a gate `work` does not have.
-`/work` is not a universal wrapper.
+A domain workflow beats `/work` when the task has its shape: it brings a gate `work` lacks.
 
 When a workflow row matches, invoke it before reading code or gathering context: that reading is
 the workflow's own first phase.

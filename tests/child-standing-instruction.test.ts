@@ -44,6 +44,18 @@ const INSTRUCTION =
   'continue. While the deliverable is unmet, taking the next step is your turn. End your turn only ' +
   'when you are genuinely blocked, and then say exactly what blocks you.'
 
+/**
+ * Sonnet 5.5 at low effort can report a code change done without a check that exercises it
+ * (claude-api model-migration, Sonnet 5.5 Behavioral shifts). Script rows run at low, so every
+ * unattended child carries this too. Same byte constraints as INSTRUCTION.
+ */
+const VERIFY =
+  'When you change code that can be run, built, or type-checked, run a real check that exercises the ' +
+  'change before reporting it done: the tests, type-checker or build of the project, or the changed ' +
+  'command itself. A syntax-only check, or a check command that failed to start, does not count. Only ' +
+  'if no real check can run here, say which one you did not run and why instead of reporting the ' +
+  'change as done.'
+
 const scratch: string[] = []
 afterAll(() => scratch.forEach((d) => rmSync(d, { recursive: true, force: true })))
 
@@ -99,6 +111,7 @@ describe('the early-stop standing instruction reaches every unattended child pro
     // The row's own prompt must still be there: appending the instruction must not replace it.
     expect(p).toContain('ROW-PROMPT-SENTINEL')
     expect(p, show('farm.sh', p)).toContain(INSTRUCTION)
+    expect(p, show('farm.sh', p)).toContain(VERIFY)
   }, 120_000)
 
   test('farm-team.sh: it is written into the prompt file the lead is fed on stdin', () => {
@@ -132,6 +145,7 @@ describe('the early-stop standing instruction reaches every unattended child pro
 
     expect(prompt).toContain('TEAM-BRIEF-SENTINEL')
     expect(prompt, show('farm-team.sh', prompt)).toContain(INSTRUCTION)
+    expect(prompt, show('farm-team.sh', prompt)).toContain(VERIFY)
   }, 120_000)
 
   test('grind.sh: it is in the GRIND_PROTOCOL block of every iteration prompt', () => {
@@ -171,5 +185,6 @@ describe('the early-stop standing instruction reaches every unattended child pro
     expect(prompt).toContain('GRIND-BODY-SENTINEL')
     expect(prompt).toContain('GRIND_PROTOCOL:')
     expect(prompt, show('grind.sh', prompt)).toContain(INSTRUCTION)
+    expect(prompt, show('grind.sh', prompt)).toContain(VERIFY)
   }, 120_000)
 })

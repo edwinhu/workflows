@@ -17,7 +17,7 @@ carries, `grep -il <term>` over this skill's own `references/` directory.
 
 
 
-Multi-backend vision router for images, PDFs, video, diagrams and other media. Defaults to `agy -p` on the `vision` kind in `${CLAUDE_PLUGIN_ROOT}/scripts/lib/routing.json` (resolved by `route.ts`) — Gemini via Antigravity OAuth, unmetered — which reads images, PDFs and video natively. Audio auto-routes to the metered `api` backend, the only one that handles it. Three further unmetered CLI backends (`claude-code -p`, `codex exec`, Copilot on GPT-5.4) give independent second opinions.
+Multi-backend vision router for images, PDFs, video, diagrams and other media. Defaults to `claude-code -p` on the calling session's own model (the last assistant turn in its transcript), unmetered through the pooled OAuth accounts. `gemini` and `codex` are the same Read-only call on the `gemini-code` and `codex-code` wrappers, with `--model` choosing among their models. `agy`, `codex-exec` and Copilot remain for video and second opinions. Audio auto-routes to the metered `api` backend, the only one that handles it.
 
 ## Tool Selection Enforcement
 
@@ -63,7 +63,7 @@ Multi-backend vision router for images, PDFs, video, diagrams and other media. D
 ## How It Works
 
 1. Provide a file path and a specific goal (what to extract)
-2. `look_at.sh` routes to the selected backend (`agy` by default)
+2. `look_at.sh` routes to the selected backend (`claude` by default)
 3. The backend analyzes the file and extracts requested information
 4. Only the relevant extracted information is returned (saves context tokens)
 
@@ -76,24 +76,24 @@ description: "look-at: [goal text]"
 ```
 
 ```bash
-# Default (agy — Gemini via Antigravity OAuth, unmetered)
+# Default (claude-code -p on this session's model, unmetered)
 "${CLAUDE_SKILL_DIR}/scripts/look_at.sh" \
     --file "/path/to/file.pdf" \
     --goal "Extract the title and date from this document"
 
-# A different model family (agy, codex, copilot all work the same way)
+# A different model family, optionally a named model from that wrapper
 "${CLAUDE_SKILL_DIR}/scripts/look_at.sh" \
     --file "/path/to/diagram.png" \
     --goal "Describe the architecture" \
-    --backend codex
+    --backend gemini --model gemini-3-flash
 
-# Four independent looks at once (claude, agy, codex, copilot)
+# Three independent looks at once (claude, gemini, codex)
 "${CLAUDE_SKILL_DIR}/scripts/look_at.sh" \
     --file "/path/to/diagram.png" \
     --goal "Score this diagram 0-10" \
     --consensus
 
-# PDFs and video need no flags — agy reads both natively
+# PDFs need no flags; for video pass --backend agy
 "${CLAUDE_SKILL_DIR}/scripts/look_at.sh" \
     --file "/path/to/file.pdf" \
     --goal "Extract the table data"
@@ -114,9 +114,11 @@ description: "look-at: [goal text]"
 
 | Backend | CLI | Model | Cost | Best For |
 |---------|-----|-------|------|----------|
-| `claude` | `claude-code -p` | `claude-opus-5[1m]` unless `--model` | Pooled OAuth via CLIProxyAPI | Unmetered second opinion from a different family |
-| `agy` (default) | `agy -p` | `route.ts` kind `vision` unless `--model` | Antigravity OAuth — unmetered | Images, PDFs **and video**, all read natively. No audio |
-| `codex` | `codex exec` | Codex default | Subscription | Attaches the image with `-i`, so it needs no read tool at all |
+| `claude` (default) | `claude-code -p` | the calling session's model unless `--model`; the wrapper's default outside a session | Pooled OAuth via CLIProxyAPI | Images and PDFs, read natively |
+| `gemini` | `gemini-code -p` | the wrapper's default unless `--model` | Antigravity OAuth — unmetered | A Gemini opinion on the same Read-only call |
+| `codex` | `codex-code -p` | the wrapper's default unless `--model` | ChatGPT/Codex subscription | A GPT opinion on the same Read-only call |
+| `agy` | `agy -p` | `route.ts` kind `vision` unless `--model` | Antigravity OAuth — unmetered | **Video**, plus images and PDFs. No audio |
+| `codex-exec` | `codex exec` | Codex default | Subscription | Attaches the image with `-i`, so it needs no read tool at all |
 | `copilot` | `copilot -p` | GPT-5.4 | Copilot subscription | Fourth opinion. PDFs rasterized first |
 | `api` | `look_at.py` | role `vision`, `thinking_level=high` | **Metered — your `GOOGLE_API_KEY`** | **Audio auto-routes here** — no unmetered backend handles it. Not in `--consensus` |
 
@@ -124,17 +126,17 @@ description: "look-at: [goal text]"
 `claude` would bill this session's own account — `claude-code` routes through CLIProxyAPI to the
 pooled OAuth accounts, which is the cost this backend exists to avoid.
 
-Only `claude` ingests PDFs directly. `agy` and `copilot` get page PNGs from `pdftoppm`; `codex`
-gets every page attached as a separate `-i`.
-
-The old `gemini` backend is gone; the consumer `gemini` binary was sunset 2026-06-18. Unmetered Gemini now comes from `agy` (Antigravity OAuth), which is the default. `gemini-code` is NOT usable here: on Claude Code 2.1.238 it exits 0 having produced no output, rejecting its own default model as `unrecognized_model` even though the proxy serves it.
+`claude`, `gemini`, `codex` and `agy` read PDFs through their Read tool. `copilot` gets page PNGs
+from `pdftoppm`; `codex-exec` gets every page attached as a separate `-i`. The `gemini-code` and
+`codex-code` wrappers print an `unrecognized_model` line on stderr and still answer (verified
+2026-12-13).
 
 ## Consensus Mode
 
-`--consensus` runs a comma-separated list of backends **in parallel** and outputs each result under a labeled header (`=== CLAUDE (claude-code) ===`, `=== AGY (Antigravity) ===`, …). The list is optional and defaults to all four CLI backends:
+`--consensus` runs a comma-separated list of backends **in parallel** and outputs each result under a labeled header (`=== CLAUDE (claude-code) ===`, `=== GEMINI (gemini-code) ===`, …). The list is optional and defaults to one model family per wrapper:
 
 ```bash
---consensus                            # claude,agy,codex,copilot
+--consensus                            # claude,gemini,codex
 --consensus claude,codex               # narrow it to two
 ```
 
@@ -164,7 +166,7 @@ Use this extracted information directly in continued work without loading the fu
 
 ## Model Options (`api` backend only)
 
-These apply to `--backend api`, which is metered. The `claude` backend takes `--model` as a Claude model alias; `copilot` is pinned to GPT-5.4.
+These apply to `--backend api`, which is metered. `claude`, `gemini` and `codex` take `--model` as a model their wrapper serves; `copilot` is pinned to GPT-5.4.
 
 | Model | Use Case | Speed | Cost |
 |-------|----------|-------|------|
@@ -264,9 +266,9 @@ For complex visual reasoning tasks, use the `--agentic` flag to enable code exec
 
 ## Environment Setup
 
-The four CLI backends need nothing beyond their own binaries being installed and signed in
-(`claude-code`, `agy`, `codex`, `copilot`). No API key, no Python environment. `agy`, `codex` and
-`copilot` additionally need `pdftoppm` (poppler-utils) to accept a PDF.
+The CLI backends need nothing beyond their own binaries being installed and signed in
+(`claude-code`, `gemini-code`, `codex-code`, `agy`, `codex`, `copilot`). No API key, no Python
+environment. `codex-exec` and `copilot` additionally need `pdftoppm` (poppler-utils) to accept a PDF.
 
 Only `--backend api` needs setup, and only because it is metered:
 
@@ -280,7 +282,7 @@ with a message that reads like an auth problem.
 
 ## Cost Optimization
 
-- **`claude`, `agy`, `codex` and `copilot` are subscription backends — none bills per call.** `api`
+- **Every backend but `api` runs on a subscription — none bills per call.** `api`
   is the only metered path; reach for it only when you need agentic mode.
 - Only extracts requested information (saves on output tokens)
 - Avoids loading full files into main conversation context
@@ -290,8 +292,8 @@ with a message that reads like an auth problem.
 
 | Issue | Solution |
 |-------|----------|
-| A CLI backend fails | Check that binary is installed and signed in: `claude-code`, `agy`, `codex`, `copilot` |
-| `codex` blocks on stdin | The prompt must follow `--`; `-i/--image` is variadic and otherwise swallows it |
+| A CLI backend fails | Check that binary is installed and signed in: `claude-code`, `gemini-code`, `codex-code`, `agy`, `codex`, `copilot` |
+| `codex-exec` blocks on stdin | The prompt must follow `--`; `-i/--image` is variadic and otherwise swallows it |
 | Backend hangs or recurses | Confirm `look_at.sh` is the entry point — it sets `LOOK_AT_NESTED=1`; calling `claude-code -p` by hand does not, and `image-read-guard.ts` will then deny the child's Read |
 | API key not set (`api` backend) | Set `GOOGLE_API_KEY` or `GEMINI_API_KEY` |
 | File not found | Use absolute paths, verify file exists |

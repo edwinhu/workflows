@@ -15,24 +15,29 @@ Required:
   --goal, -g       Vision prompt / goal text
 
 Options:
-  --backend, -b    Vision backend: agy (default), claude, codex, copilot, api
+  --backend, -b    Vision backend: claude (default), gemini, codex, agy,
+                   codex-exec, copilot, api
   --consensus [L]  Run several backends in parallel and label each result.
-                   L is a comma-separated list; default is all four CLI backends.
-  --model, -m      Override model (claude and api backends)
+                   L is a comma-separated list; default is claude,gemini,codex.
+  --model, -m      Model for the backend (all but copilot). Without it, claude
+                   uses the calling session's model, and every other backend
+                   its own default.
   --agentic, -a    Enable agentic mode (only for api backend)
   --verbose, -v    Debug output to stderr
   -h, --help       Show this help
 
-Backends:
-  claude   claude-code -p (CLIProxyAPI wrapper over the pooled Claude OAuth
-           accounts, NOT plain `claude`). Unmetered. Reads images and PDFs
-           natively — prefer it for PDFs, which agy must rasterize first.
-  agy      agy -p (Antigravity CLI). DEFAULT, on route.ts kind 'vision'
-           (scripts/lib/routing.json) — Gemini via Antigravity
-           OAuth, unmetered. Reads images, PDFs and video natively. No audio:
-           those auto-route to api.
-  codex    codex exec (attaches the image with -i, no read tool needed).
-           PDFs are rasterized and every page attached.
+Backends (gemini and codex are the same Read-only claude-code -p call on
+another CLIProxyAPI wrapper, so --model picks among that wrapper's models):
+  claude      claude-code -p over the pooled Claude OAuth accounts, NOT plain
+              `claude`. DEFAULT. Unmetered. Runs on the model of the session
+              that called look-at (its transcript's last assistant turn), so
+              the reader is the model that asked. Reads images and PDFs.
+  gemini      gemini-code -p (Gemini via Antigravity OAuth). Unmetered.
+  codex       codex-code -p (the ChatGPT/Codex subscription). Unmetered.
+  agy         agy -p (Antigravity CLI), on route.ts kind 'vision'
+              (scripts/lib/routing.json). Reads images, PDFs and video.
+  codex-exec  codex exec (attaches the image with -i, no read tool needed).
+              PDFs are rasterized and every page attached.
   copilot  GitHub Copilot CLI (GPT-5.4). PDFs are rasterized first.
   api      Python google-genai SDK on the 'vision' role in
            scripts/lib/gemini-models.json, at thinking_level=high.
@@ -42,7 +47,7 @@ EOF
   exit "${1:-0}"
 }
 
-FILE="" GOAL="" BACKEND="agy" CONSENSUS=false CONSENSUS_LIST="claude,agy,codex,copilot"
+FILE="" GOAL="" BACKEND="claude" CONSENSUS=false CONSENSUS_LIST="claude,gemini,codex"
 MODEL="" AGENTIC=false VERBOSE=false
 
 while [[ $# -gt 0 ]]; do
@@ -76,12 +81,25 @@ route_audio_to_api() {
   esac
 }
 
+# Video: the claude-code wrappers' Read tool has no video path, and agy reads it natively.
+route_video_to_agy() {
+  case "${FILE,,}" in
+    *.mp4|*.mov|*.webm|*.mkv|*.avi|*.m4v)
+      case "$BACKEND" in
+        claude|gemini|codex)
+          echo "[look-at] video: using --backend agy (the claude-code wrappers cannot read video)." >&2
+          BACKEND="agy" ;;
+      esac ;;
+  esac
+}
+
 [[ -z "$FILE" ]] && { echo "Error: --file is required" >&2; usage 1; }
 [[ -z "$GOAL" ]] && { echo "Error: --goal is required" >&2; usage 1; }
 [[ -f "$FILE" ]] || { echo "Error: file not found: $FILE" >&2; exit 1; }
 
 FILE="$(cd "$(dirname "$FILE")" && pwd)/$(basename "$FILE")"
 route_audio_to_api
+route_video_to_agy
 IMAGE_DIR="$(dirname "$FILE")"
 FULL_PROMPT="Read the file at $FILE. $GOAL"
 
@@ -103,19 +121,35 @@ rasterize_pdf() {
   printf '%s' "$tmpdir"
 }
 
-run_claude() {
-  if $VERBOSE; then echo "[look-at] backend=claude${MODEL:+ model=$MODEL}" >&2; fi
-  local args=(-p "$FULL_PROMPT" --allowed-tools Read --add-dir "$IMAGE_DIR")
-  [[ -n "$MODEL" ]] && args+=(--model "$MODEL")
-  # claude-code, not claude: it routes through CLIProxyAPI to the pooled OAuth
-  # accounts and defaults to claude-opus-5[1m]. Plain `claude` bills this
-  # session's own account, which is the cost this backend exists to avoid.
-  #
-  # LOOK_AT_NESTED tells image-read-guard.ts to stand down inside this child.
-  # Without it the guard denies the child's Read and points it back at this
-  # script, which spawns another child: unbounded recursion, not a slow call.
-  LOOK_AT_NESTED=1 claude-code "${args[@]}"
+# The model of the Claude Code session that called this script: the latest assistant turn in its
+# transcript, so a /model switch mid-session is followed. Empty outside a session or when the
+# transcript cannot be found, and the wrapper then uses its own default.
+parent_model() {
+  local sid="${CLAUDE_CODE_SESSION_ID:-}" t
+  [[ -n "$sid" ]] || return 0
+  for t in "$HOME"/.claude/projects/*/"$sid".jsonl; do
+    [[ -f "$t" ]] || continue
+    # <synthetic> marks harness-written turns, which name no real model.
+    jq -r 'select(.type == "assistant") | .message.model // empty | select(startswith("claude-"))' "$t" 2>/dev/null | tail -n 1
+    return 0
+  done
 }
+
+# claude, gemini and codex: one Read-only claude-code -p call on a CLIProxyAPI wrapper. The
+# wrappers bill their pooled subscriptions, never this session's own account (plain `claude`).
+#
+# LOOK_AT_NESTED tells image-read-guard.ts to stand down inside this child. Without it the
+# guard denies the child's Read and points it back at this script, which spawns another child:
+# unbounded recursion, not a slow call.
+run_wrapper() {
+  local wrapper="$1" model="$2"
+  if $VERBOSE; then echo "[look-at] backend=$wrapper${model:+ model=$model}" >&2; fi
+  local args=(-p "$FULL_PROMPT" --allowed-tools Read --add-dir "$IMAGE_DIR")
+  [[ -n "$model" ]] && args+=(--model "$model")
+  LOOK_AT_NESTED=1 "$wrapper" "${args[@]}"
+}
+
+run_claude() { run_wrapper claude-code "${MODEL:-$(parent_model)}"; }
 
 run_copilot() {
   if $VERBOSE; then echo "[look-at] backend=copilot model=gpt-5.4" >&2; fi
@@ -193,20 +227,24 @@ run_api() {
 
 run_backend() {
   case "$1" in
-    claude)  run_claude ;;
-    agy)     run_agy ;;
-    codex)   run_codex ;;
-    copilot) run_copilot ;;
-    api)     run_api ;;
-    *) echo "Error: unknown backend '$1' (use claude, agy, codex, copilot, or api)" >&2; return 1 ;;
+    claude)     run_claude ;;
+    gemini)     run_wrapper gemini-code "$MODEL" ;;
+    codex)      run_wrapper codex-code "$MODEL" ;;
+    agy)        run_agy ;;
+    codex-exec) run_codex ;;
+    copilot)    run_copilot ;;
+    api)        run_api ;;
+    *) echo "Error: unknown backend '$1' (use claude, gemini, codex, agy, codex-exec, copilot, or api)" >&2; return 1 ;;
   esac
 }
 
 label_for() {
   case "$1" in
-    claude)  echo "CLAUDE (claude-code)" ;;
-    agy)     echo "AGY (Antigravity)" ;;
-    codex)   echo "CODEX" ;;
+    claude)     echo "CLAUDE (claude-code)" ;;
+    gemini)     echo "GEMINI (gemini-code)" ;;
+    codex)      echo "CODEX (codex-code)" ;;
+    codex-exec) echo "CODEX (exec)" ;;
+    agy)        echo "AGY (Antigravity)" ;;
     copilot) echo "COPILOT (GPT-5.4)" ;;
     api)     echo "GEMINI API" ;;
     *)       echo "${1^^}" ;;

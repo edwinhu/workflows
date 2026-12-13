@@ -1027,6 +1027,9 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
     const candidates = new Map<string, number>()
     let inFence = false
     let inRunSizing = false
+    // Context and Background describe the system as it is; an inline span there names a command,
+    // it does not claim one runs. A fenced block there is still read as a stated command.
+    let inContext = false
     let inComment = false
     for (const [i, line] of p.planText.split('\n').entries()) {
       const t = line.trim()
@@ -1038,14 +1041,17 @@ const lint = async (p: Plan, agentExists: (name: string) => boolean = n => agent
         inComment = !t.includes('-->')
         continue
       }
-      if (/^##\s/.test(t)) inRunSizing = /run sizing/i.test(t)
+      if (/^##\s/.test(t)) {
+        inRunSizing = /run sizing/i.test(t)
+        inContext = /^##\s+(context|background)\b/i.test(t)
+      }
       if (inRunSizing) continue
       if (t.startsWith('```')) {
         inFence = !inFence
         continue
       }
       if (t.startsWith('|')) continue
-      for (const c of inFence ? (t ? [t] : []) : spansIn(line))
+      for (const c of inFence ? (t ? [t] : []) : inContext ? [] : spansIn(line))
         if (isProseCommand(c) && !candidates.has(collapse(c))) candidates.set(collapse(c), i + 1)
     }
     for (const [cmd, line] of candidates)

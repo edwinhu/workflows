@@ -573,7 +573,9 @@ const lensLegModel = isModel(lensArg.model) ? lensArg.model
   : isModel(kindModels.review) ? (isModel(lensModel) ? lensModel : kindModels.review)
   : (lens.model || lensModel)
 // Per-leg reasoning effort: null omits the key and inherits the session default. The implementer
-// default follows the current model guidance (start at high; xhigh where a gain is measured).
+// default `high` is unmeasured (docs/DESIGN-routing.md, 2026-12-10). "Start at high" is Fable 5.2's
+// guidance; implementers default to sonnet (claude-sonnet-5-5), whose guidance starts agentic coding
+// at `medium`. Move it by work.byEffort under the decision rule, not by this comment.
 // Verifiers judge ONE task against ONE criterion with the evidence handed to them —
 // bounded, so they sit lower. The scored leg reports COUNT FIELDS and the JS computes the composite,
 // so it has no judgement to downgrade.

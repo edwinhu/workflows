@@ -985,6 +985,47 @@ test('a bare script path WITH an argument in prose is still a stated command', a
   expect(f).toHaveLength(1)
 })
 
+test('an inline span in Context prose describes the system, not the gate', async () => {
+  const md = [
+    '| id | name | work | writablePaths | acceptance | redCommand |',
+    '| --- | --- | --- | --- | --- | --- |',
+    '| T1 | one | do it | src/ | `bash scripts/check.sh` exits 0 | `bash scripts/check.sh` |',
+    '',
+    '## Context',
+    '',
+    'Today `work-hold.sh --disarm` and `bun hooks/work-hold.ts --uncap` both restore the record.',
+  ].join('\n')
+  expect(await rules(parseMarkdown(md))).not.toContain('prose-command')
+})
+
+test('a fenced command in Context is still a stated command', async () => {
+  const md = [
+    '| id | name | work | writablePaths | acceptance | redCommand |',
+    '| --- | --- | --- | --- | --- | --- |',
+    '| T1 | one | do it | src/ | `bash scripts/check.sh` exits 0 | `bash scripts/check.sh` |',
+    '',
+    '## Context',
+    '',
+    '```bash',
+    'scripts/check-slides.sh --target notes',
+    '```',
+  ].join('\n')
+  expect(await rules(parseMarkdown(md))).toContain('prose-command')
+})
+
+test('the same inline span under Verification is still flagged', async () => {
+  const md = [
+    '| id | name | work | writablePaths | acceptance | redCommand |',
+    '| --- | --- | --- | --- | --- | --- |',
+    '| T1 | one | do it | src/ | `bash scripts/check.sh` exits 0 | `bash scripts/check.sh` |',
+    '',
+    '## Verification',
+    '',
+    'Run `bun hooks/work-hold.ts --uncap` and confirm the style is restored.',
+  ].join('\n')
+  expect(await rules(parseMarkdown(md))).toContain('prose-command')
+})
+
 test('a misaligned task-table row is flagged, naming the row', async () => {
   const md = [
     '| id | name | work | writablePaths | acceptance | redCommand |',

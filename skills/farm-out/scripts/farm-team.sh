@@ -40,6 +40,8 @@ EOF
   cat <<'EOF'
 
 No one is watching this run. There is no one to answer a question, accept an offer, or take a next step you merely name. Do not end your turn with a progress report, a summary that announces the next step instead of taking it, a list of decisions that do not block you, or an offer to continue. While the deliverable is unmet, taking the next step is your turn. End your turn only when you are genuinely blocked, and then say exactly what blocks you.
+
+When you change code that can be run, built, or type-checked, run a real check that exercises the change before reporting it done: the tests, type-checker or build of the project, or the changed command itself. A syntax-only check, or a check command that failed to start, does not count. Only if no real check can run here, say which one you did not run and why instead of reporting the change as done.
 EOF
 } > "$TMP/prompt.txt"
 

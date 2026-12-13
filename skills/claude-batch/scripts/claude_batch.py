@@ -49,6 +49,11 @@ FORBIDDEN = ("stream", "speed", "fallbacks")
 # Removed by anthropic-version 2026-10-21 (ANTHROPIC_VERSION): each 400s per row, even at its default.
 # https://platform.claude.com/docs/en/api/migration-2026-10-21
 REMOVED_2026_10_21 = ("temperature", "top_p", "top_k")
+# Each 400s on every row of these models (claude-api model-migration: Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.x).
+NO_DISABLED_THINKING = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2")
+NO_BUDGET_TOKENS = NO_DISABLED_THINKING + ("claude-haiku-5-5", "claude-opus-5", "claude-sonnet-5",
+                                           "claude-opus-4-8", "claude-opus-4-7")
+NO_FORCED_TOOL = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2")
 MAX_REQ, MAX_BYTES = LIMITS["anthropic"]
 MAX_FILE_BYTES = 500 * 2**20
 EXPIRES_RANGE = (3600, 7_776_000)
@@ -97,6 +102,17 @@ def validate(path: Path) -> tuple[list[dict], list[str]]:
                         f"line {n}: params.{k} is removed in anthropic-version {ANTHROPIC_VERSION} "
                         "(400 on every model); delete it — models 4.7+ already sample only at the default"
                     )
+            model = p.get("model") if isinstance(p.get("model"), str) else ""
+            th = p.get("thinking") if isinstance(p.get("thinking"), dict) else {}
+            if th.get("type") == "disabled" and model in NO_DISABLED_THINKING:
+                errors.append(f"line {n}: thinking.type disabled 400s on {model}; omit thinking and lower output_config.effort"
+                              + (", or send {type: between_tools}" if model == "claude-sonnet-5-5" else ""))
+            if (th.get("type") == "enabled" or "budget_tokens" in th) and model in NO_BUDGET_TOKENS:
+                errors.append(f"line {n}: a thinking budget_tokens 400s on {model}; set output_config.effort instead")
+            tc = p.get("tool_choice") if isinstance(p.get("tool_choice"), dict) else {}
+            if tc.get("type") in ("any", "tool") and model in NO_FORCED_TOOL:
+                errors.append(f"line {n}: tool_choice {tc['type']} 400s on {model}; use auto with strict: true "
+                              "on the tool, or output_config.format")
             msgs = p.get("messages")
             if isinstance(msgs, list):
                 for m in msgs:
@@ -277,6 +293,11 @@ def cmd_results(a) -> int:
                 cost += price(msg.get("model", ""), msg.get("usage", {}), sync=False) or 0.0
                 stop = msg.get("stop_reason")
                 has_text = any(blk.get("type") == "text" and blk.get("text") for blk in msg.get("content") or [])
+                if stop == "refusal":
+                    # Batches reject `fallbacks`, so a decline is re-submitted on another model by hand.
+                    category = (msg.get("stop_details") or {}).get("category")
+                    incomplete.append({"custom_id": cid, "stop_reason": stop, "reason": f"refused ({category})"})
+                    continue
                 if stop == "max_tokens" or (stop == "end_turn" and not has_text):
                     incomplete.append({"custom_id": cid, "stop_reason": stop,
                                        "reason": "max_tokens reached" if stop == "max_tokens" else "no text block"})
@@ -291,8 +312,10 @@ def cmd_results(a) -> int:
                "missing": missing, "unexpected": unexpected, "input_checked": bool(wanted)}
     print(json.dumps(summary, indent=2))
     if incomplete:
-        print(f"{len(incomplete)} row(s) incomplete (not written to --out): max_tokens was likely exhausted by thinking; raise it",
-              file=sys.stderr)
+        refused = sum(1 for r in incomplete if r["stop_reason"] == "refusal")
+        print(f"{len(incomplete)} row(s) incomplete (not written to --out): {refused} refused (re-submit those "
+              "custom_ids on another model; bio and reasoning_extraction declines are not retried by fallback), "
+              f"{len(incomplete) - refused} hit max_tokens or returned no text (raise max_tokens)", file=sys.stderr)
     return 1 if problems or incomplete or missing or unexpected else 0
 
 

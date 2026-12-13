@@ -158,7 +158,9 @@ const USING_SKILLS = usingSkillsBodies();
 
 function normalise(text: string, dir: string): string {
   // Before the path pass: the body carries plugin-root paths of its own.
-  const deskilled = USING_SKILLS.reduce((acc, body) => acc.split(body).join("<USING-SKILLS>"), text);
+  // The body's content hash moves with every edit to it, like the body itself.
+  const deskilled = USING_SKILLS.reduce((acc, body) => acc.split(body).join("<USING-SKILLS>"), text)
+    .replace(/using-skills@[0-9a-f]{12}/g, "using-skills@<SHA12>");
   const pathed = [[dir, "<SANDBOX>"], [REPO, "<REPO>"], [tmpdir(), "<TMP>"]]
     .sort((a, b) => b[0].length - a[0].length)
     .reduce((acc, [from, to]) => acc.split(from).join(to), deskilled);
