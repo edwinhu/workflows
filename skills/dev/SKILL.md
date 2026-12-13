@@ -27,7 +27,10 @@ command that fails now and passes later is not ready to plan.
 `work`'s Phase 1, on these axes. Ask them after `work`'s bounded first look and **before any
 reconnaissance**. The first look settles axis 3 (test framework and exact command) and axis 8
 (language) when the README, manifest or test config states them; code says how the system works,
-not what the user wants, so axes 1 and 2 are asked unless the request states them.
+not what the user wants, so axes 1 and 2 are asked unless the request states them. The first look
+also globs `.claude/skills/run-*/SKILL.md` and `.claude/skills/verify/SKILL.md` at the repo root (the
+recipe `/run-skill-generator` commits); a match is read within the 6 files. No match changes nothing:
+say once that `/run-skill-generator` would record one, and never require it.
 
 1. **Outcome** — what behaviour exists after this run that does not exist now, and what does done
    look like for one user.
@@ -104,7 +107,7 @@ trade-offs, and obtain an explicit choice. A sole viable option still needs its 
 `work`'s Phase 2. The plan opens with frontmatter `workflow: dev` — required, so a context clear at
 approval resumes here and not in `work`.
 
-Three domain requirements on the table:
+Domain requirements on the table:
 
 - **`redCommand` per implementation task** — one invocation, no shell operators, failing now for the
   intended missing behaviour and passing once the task is done. It goes in the plan's Run sizing
@@ -122,6 +125,11 @@ Three domain requirements on the table:
   implementer's output *and* a precondition of its own red gate. A scaffold as wide as a task's
   writable surface is `scaffold-swallows-task` at plan-lint, and it is the guard turned off with
   extra steps.
+- **A run recipe, when the first look found one** — a task whose behaviour shows only in the running
+  app (UI, CLI output, server responses) takes as `redCommand` a script in the target repo that
+  launches the app by the recipe's steps, asserts on what it observes and exits non-zero on a
+  mismatch, so it stays one invocation; its `refs` name the recipe and any recorded `verify/SKILL.md`.
+  The workflow never invokes `/verify`, which is user-only (`disable-model-invocation`).
 
 ## Phase 3 — GOAL
 
