@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [6.82.0] - 2026-12-13
+
+### Added
+
+- **`/afk` paces its own wakes and switches to the Proactive output style:** one-shot `CronCreate` wakes (20-30 min idle, the real wait for external state, none past the stamp) plus a 3-hourly backstop gated on `CronList`, replacing the hourly heartbeat. `work-hold.ts --style` records the prior `outputStyle` on the afk hold and every release and expiry path restores it.
+- **look-at defaults to `claude-code -p` on the calling session's model** (its transcript's last assistant turn). `--backend gemini` and `--backend codex` run the same Read-only call on `gemini-code` / `codex-code`, `--model` picking among their models; video routes to `agy`; the old `codex exec` path is `codex-exec`.
+
+### Changed
+
+- **`/dev` is routed by size:** a change across many files, run unattended or with a gated acceptance; a smaller one with the user present is done inline, test first. `farmOutOnly` is off for this repo.
+- **Harness audit for the 5.5 models:** claude-batch lists a `refusal` row as incomplete instead of writing it to `--out`, and its validator refuses disabled thinking, `budget_tokens` and forced `tool_choice` on the models that reject them; unattended farm, team and grind children carry a verification paragraph; the image-read guard states the 2 MB rule; session-start skips the using-skills body on a resume whose transcript already holds the same version.
+- **plan-lint `prose-command` exempts inline spans under Context/Background**, which describe the system rather than state a gate.
+
+### Fixed
+
+- **`tests/lib/sync-spawn-scan.ts` and `tests/lib/test-timeout-scan.ts` are restored:** pruned in 6.80.0 as unused, they are imported by teaching's suite.
+
 ## [6.81.0] - 2026-12-13
 
 ### Changed
