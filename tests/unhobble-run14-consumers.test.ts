@@ -8,7 +8,7 @@
  *     and that file carries the heading "What the findings file must contain".
  *   - elide-case's pointer to the mechanicalChecks row names references/args.md.
  *   - workflow.js's RETURN CONTRACT comment cites references/args.md for the param table.
- *   - CHANGELOG.md's Unreleased section names the three new reference files.
+ *   - CHANGELOG.md's 6.80.0 section names the three new reference files.
  *
  * Run: bash scripts/test.sh ./tests/unhobble-run14-consumers.test.ts
  */
@@ -93,9 +93,9 @@ describe('workflow.js cites the param table where it now lives', () => {
 })
 
 describe('CHANGELOG records the split', () => {
-  test('the Unreleased section names args.md, engine.md and readonly-audit.md', () => {
+  test('the 6.80.0 section names args.md, engine.md and readonly-audit.md', () => {
     const lines = read('CHANGELOG.md').split('\n')
-    const at = lines.indexOf('## [Unreleased]')
+    const at = lines.indexOf('## [6.80.0] - 2026-12-10')
     expect(at).toBeGreaterThan(-1)
     let end = at + 1
     while (end < lines.length && !/^## \[/.test(lines[end])) end++

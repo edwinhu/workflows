@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [6.81.0] - 2026-12-13
+
+### Changed
+
+- **Shipped prompt text drops the remaining boosters and insistence lines (prompt audit of 2026-12-13, Opus 5.5 target):** 21 all-caps `IRON LAW` headings across `using-skills`, `notebook-debug`, `marimo`, `jupytext`, `lseg-data`, `deep-research`, `research`, `fuzzy-name-matching`, `headline-card`, `nlm`, `workflow-creator` and `.claude/CLAUDE.md` now read `Iron Law: <name>` in sentence case, as `skills/skill-creator/SKILL.md` already prescribed. The "This is not negotiable", "NOT HELPFUL" and "NO EXCEPTIONS" closers in 11 skills are gone, and each keeps its concrete consequence. The farm child's standing text (`farm.sh`, `farm-team.sh`, `grind.sh`) and the `farm.sh` Workflow-wait note are plain sentences.
+- **The authoring standard checks finished work once instead of reviewing every step:** `.claude/CLAUDE.md`, `skills/skill-creator/SKILL.md` and `references/enforcement-checklist.md` replace Staged Review Loops with Completion Checks (one check of the finished work against its written criterion, with a retry limit) and Drive-Aligned Framing with Stated Consequences. Pattern 13's template now uses a computed check and calls a reviewer subagent only for defects no check can compute, which matches the key insight printed under it.
+- **Rituals replaced by completion criteria:** `lseg-data`'s seven-step VALIDATE-to-CLAIM list is now a three-part criterion (row count, no all-NULL column, date range). The marimo, jupytext and notebook-debug checklists keep the command, the `nb-check.py` exit-0 criterion and the by-eye output check. `rules/ds-impatience-over-process.md` names the checks the plan sets and no longer mentions the retired brainstorm interview.
+- **Subagent descriptions say "Use when" instead of "ALWAYS use when", and "It applies whenever" instead of "Use proactively":** all nine `user-agents/*.md`, so that they match the conditional delegation rule in `using-skills`.
+- **`using-skills` lets `Read` take an image of at most 2 MB directly;** a larger image, a PDF, video and audio still go through look-at.
+
+### Fixed
+
+- **Stale pointers:** `rules/ds-data-quality-checks.md` named `skills/ds-verify/references/ds-checks.md`, which does not exist; it now names `skills/ds/references/ds-checks.md`. A `using-skills` routing row pointed at a delegation Iron Law that no longer exists; it now points at the Delegating section. `notebook-debug` read `.planning/LEARNINGS.md` and `.planning/PLAN.md`; it now reads the plan that `.planning/ACTIVE_WORKFLOW.md` names. `readwise`'s body, which the forked librarian reads, no longer tells that reader to spawn a librarian.
+- **The session-start header is quieter and makes no false platform claim:** the header now reads "Session environment (detected at session start; no need to re-check)", and a local session reports "Local GUI available" instead of "Full GUI/Hyprland access available", which was also printed on macOS.
+- **`tests/unhobble-run14-consumers.test.ts` reads the 6.80.0 section, where the `work` split is recorded:** after the release, the `[Unreleased]` section it read was empty, so the test failed.
+
 ## [6.80.1] - 2026-12-10
 
 ### Fixed
