@@ -36,7 +36,7 @@ one call), `scripts/work-pending.sh` (is a dispatch owed?), `scripts/compose-goa
 and its ceiling), `scripts/human-review-gate.sh`, `scripts/work-result.sh`.
 Nothing here depends on any plugin.
 
-After touching `workflow.js`, run the gate's own test suite: `references/engine.md`.
+Before editing `workflow.js`, load `Skill(skill="workflow-authoring")`; after, run the gate's own test suite: `references/engine.md`.
 
 ## State
 

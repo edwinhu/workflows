@@ -88,7 +88,8 @@ phase is a real fan-out with its own gate over its own index — expanding N out
 rendering a spec into a deck — such that re-expressing it as task rows would *lose structure*.
 Longer is not lost. Then the plan must record **which work generalization was considered and why
 it did not fit**, and the script is referenced as `{scriptPath: "<absolute path>"}`, never by bare
-name. In that case
+name. Load `Skill(skill="workflow-authoring")`, the Workflow script API and its gotchas, before
+writing it. In that case
 [`references/gate-laws.md`](${CLAUDE_PLUGIN_ROOT}/skills/workflow-creator/references/gate-laws.md)
 governs the gate you are writing. Otherwise it still repays reading, because it describes the gate
 you are *inheriting* — those laws are what `work`'s own gate is built to satisfy.
