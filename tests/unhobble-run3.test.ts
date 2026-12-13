@@ -21,7 +21,9 @@ const BASE_COMMIT = "a893df6fa";
 const BASE_BYTES = 10288;
 
 const DELEGATION_HEADING = "## Delegating to the persona agents";
-const TRANSPORT_HEADING = "## IRON LAW: Session transport priority";
+const TRANSPORT_HEADING = "## Iron Law: Session transport priority";
+/** The heading's spelling at BASE_COMMIT; the 2026-12-13 prompt audit lowercased the label. */
+const BASE_TRANSPORT_HEADING = "## IRON LAW: Session transport priority";
 
 function current(): string {
   return readFileSync(SKILL, "utf8");
@@ -52,7 +54,7 @@ function section(lines: string[], heading: string, label: string): string[] {
   return lines.slice(at, next < 0 ? lines.length : next);
 }
 
-function regions(text: string, label: string): Regions {
+function regions(text: string, label: string, transportHeading = TRANSPORT_HEADING): Regions {
   const lines = text.split("\n");
   const del = lines.indexOf(DELEGATION_HEADING);
   expect(del, `${label}: no line "${DELEGATION_HEADING}"`).toBeGreaterThanOrEqual(0);
@@ -61,7 +63,7 @@ function regions(text: string, label: string): Regions {
   return {
     beforeDelegation: lines.slice(0, del),
     delegation: lines.slice(del, next),
-    transport: section(lines, TRANSPORT_HEADING, label),
+    transport: section(lines, transportHeading, label),
   };
 }
 
@@ -70,6 +72,16 @@ const MEDIA_ROW = "| image, PDF, video, audio — understanding its content | **
 /** Lines with the media routing row's last cell masked: run 17 rewords that one cell. */
 function maskMediaCell(lines: string[]): string[] {
   return lines.map((l) => (l.startsWith(MEDIA_ROW) ? `${MEDIA_ROW} <cell> |` : l));
+}
+
+const SPECIALIST_ROW_WAS =
+  "| a specialist's job with no workflow shape | **farm out to the agent** | see the Iron Law below |";
+const SPECIALIST_ROW_NOW =
+  "| a specialist's job with no workflow shape | its rules skill or agent | see Delegating below |";
+
+/** The 2026-12-13 prompt audit rewrote the specialist routing row; map the old row to the new one. */
+function mapSpecialistRow(lines: string[]): string[] {
+  return lines.map((l) => (l === SPECIALIST_ROW_WAS ? SPECIALIST_ROW_NOW : l));
 }
 
 /** The ```bash fenced block(s) inside a section, fences included. */
@@ -130,17 +142,19 @@ describe("delegation text", () => {
   });
 
   test(`the region before the delegation section and the session transport section match ${BASE_COMMIT}`, () => {
-    const was = regions(committed(), BASE_COMMIT);
+    const was = regions(committed(), BASE_COMMIT, BASE_TRANSPORT_HEADING);
     const now = regions(current(), "worktree");
 
     expect(was.beforeDelegation.length).toBeGreaterThan(0);
-    expect(maskMediaCell(now.beforeDelegation)).toEqual(maskMediaCell(was.beforeDelegation));
+    expect(maskMediaCell(now.beforeDelegation)).toEqual(
+      maskMediaCell(mapSpecialistRow(was.beforeDelegation)),
+    );
     const mediaRow = now.beforeDelegation.filter((l) => l.startsWith(MEDIA_ROW));
     expect(mediaRow).toHaveLength(1);
     expect(mediaRow[0]).toMatch(/2 MB/);
     expect(mediaRow[0]).toMatch(/`Read`/);
     expect(was.transport.length).toBeGreaterThan(1);
-    expect(now.transport).toEqual(was.transport);
+    expect(now.transport).toEqual([TRANSPORT_HEADING, ...was.transport.slice(1)]);
 
     const pipeRows = (s: string[]) => s.filter((l) => l.startsWith("|"));
     expect(pipeRows(was.delegation).length).toBeGreaterThan(0);
