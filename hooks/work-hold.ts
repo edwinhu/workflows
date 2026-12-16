@@ -1061,7 +1061,7 @@ type DecisionResult = { stdout: string; unavailable: null } | { stdout: null; un
  * reaches every caller as a reply with no answers, and the empty account reads as a parse failure.
  * Null when curl itself failed (unreachable, timed out).
  */
-function curlPost(url: string, key: string, payload: string, maxTime: number): { status: number; body: string } | null {
+function curlPost(url: string, key: string, payload: string, maxTime: number, authHeader = 'Authorization: Bearer '): { status: number; body: string } | null {
   const r = spawnSync(
     'curl',
     ['-sS', '--max-time', String(maxTime), '-X', 'POST', url,
@@ -1071,7 +1071,7 @@ function curlPost(url: string, key: string, payload: string, maxTime: number): {
     // The spawn timeout is a backstop 30 s behind curl's own cap: 90 s at the default 60.
     {
       encoding: 'utf8',
-      input: `header = ${curlQuote(`Authorization: Bearer ${key}`)}\ndata-binary = ${curlQuote(payload)}\n`,
+      input: `header = ${curlQuote(`${authHeader}${key}`)}\ndata-binary = ${curlQuote(payload)}\n`,
       timeout: (maxTime + 30) * 1000,
     },
   )
@@ -1079,6 +1079,97 @@ function curlPost(url: string, key: string, payload: string, maxTime: number): {
   const raw = r.stdout || ''
   const nl = raw.lastIndexOf('\n')
   return { body: nl >= 0 ? raw.slice(0, nl) : raw, status: Number(nl >= 0 ? raw.slice(nl + 1).trim() : 0) }
+}
+
+const GEMINI_DECISIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/decisions'
+/** gemini-decision-2 is billed $0.10/M input tokens; output is always 0 tokens. */
+const GEMINI_DECISION_PRICE_PER_M = 0.10
+
+/** The key the Google Decisions transport uses: $GEMINI_API_KEY, else the agenix secret. Null with the reason. */
+export function geminiKey(): Key {
+  return keyFrom('GEMINI_API_KEY', 'gemini-api-key', 'gemini')
+}
+
+/** A model decisionsCall sends to Google's Decisions API rather than OpenRouter. */
+export function isGeminiDecisionModel(model: string): boolean {
+  return model.startsWith('gemini-decision')
+}
+
+/**
+ * Google's Decisions API (Gemini Developer API, v1beta), chosen by model name. Its answers already
+ * have Jev's shape; usage is renamed to Jev's fields and priced, and the reply is tagged
+ * `provider: "google"`. It NEVER falls back to Jev or OpenAI: a gemini model is asked for on purpose
+ * (an A/B), and a silent substitute would be scored as Gemini's. $GEMINI_DECISIONS_URL names the
+ * endpoint; a stubbed Jev with no Gemini URL is refused rather than sent to the real one.
+ */
+function geminiDecisions(
+  state: string,
+  questions: Record<string, Question>,
+  model: string,
+  rec: Record<string, unknown>,
+  maxTime: number,
+  cache: boolean | undefined,
+): DecisionResult {
+  const started = Date.now()
+  const base = { ...rec, provider: 'google' }
+  const url = process.env.GEMINI_DECISIONS_URL || (jevStubbed() ? null : GEMINI_DECISIONS_URL)
+  if (!url) {
+    const why = 'gemini decisions endpoint not set (Jev is stubbed; set $GEMINI_DECISIONS_URL)'
+    logCall({ ...base, cache: 'off', unavailable: why })
+    return { stdout: null, unavailable: why }
+  }
+  const payload = JSON.stringify({ model, input: state, questions })
+  const cacheDir = cache === false ? null : jevCacheDir()
+  const ttl = cacheTtlMs()
+  const cachePath = cacheDir && ttl > 0
+    ? join(cacheDir, createHash('sha256').update(url).update('\0').update(payload).digest('hex') + '.json')
+    : null
+  if (cachePath) {
+    try {
+      if (started - statSync(cachePath).mtimeMs <= ttl) {
+        const body = readFileSync(cachePath, 'utf8')
+        const hit = JSON.parse(body)
+        if (Object.keys(questions).every(q => hit?.answers?.[q])) {
+          const saved = typeof hit?.usage?.cost === 'number' ? hit.usage.cost : null
+          logCall({ ...base, cache: 'hit', inTokens: 0, outTokens: 0, cost: 0, saved, ms: Date.now() - started })
+          return { stdout: body, unavailable: null }
+        }
+      }
+    } catch {}
+  }
+  const k = geminiKey()
+  if (k.key === null) {
+    logCall({ ...base, cache: cachePath ? 'miss' : 'off', unavailable: k.missing })
+    return { stdout: null, unavailable: k.missing }
+  }
+  const done = { ...base, cache: cachePath ? 'miss' : 'off' }
+  const r = curlPost(url, k.key, payload, maxTime, 'x-goog-api-key: ')
+  if (!r) {
+    logCall({ ...done, ms: Date.now() - started, unavailable: 'gemini decisions endpoint unreachable' })
+    return { stdout: null, unavailable: 'gemini decisions endpoint unreachable' }
+  }
+  let reply: any = null
+  try {
+    reply = JSON.parse(r.body)
+  } catch {}
+  const inTokens = typeof reply?.usage?.total_input_tokens === 'number' ? reply.usage.total_input_tokens : null
+  const cost = inTokens === null ? null : (inTokens * GEMINI_DECISION_PRICE_PER_M) / 1e6
+  const answered = r.status >= 200 && r.status < 300 && Object.keys(questions).every(q => reply?.answers?.[q])
+  const err = reply?.error ? `${reply.error.code ?? ''} ${String(reply.error.message ?? '').trim()}`.trim().slice(0, 300) : ''
+  const why = answered ? null : `gemini decisions HTTP ${r.status}${err ? `: ${err}` : ' (no answers)'}`
+  logCall({ ...done, ms: Date.now() - started, status: r.status, inTokens, outTokens: 0, cost, ...(why ? { unavailable: why } : {}) })
+  if (why) return { stdout: null, unavailable: why }
+  const body = JSON.stringify({ provider: 'google', model, answers: reply.answers, usage: { input_tokens: inTokens, output_tokens: 0, cost } })
+  if (cachePath) {
+    try {
+      mkdirSync(cacheDir!, { recursive: true })
+      const tmp = `${cachePath}.${process.pid}.tmp`
+      writeFileSync(tmp, body)
+      renameSync(tmp, cachePath)
+      sweepCache(cacheDir!, ttl, started)
+    } catch {}
+  }
+  return { stdout: body, unavailable: null }
 }
 
 const OPENAI_DECISIONS_URL = 'https://api.openai.com/v1/decisions'
@@ -1155,6 +1246,7 @@ export function lunaFallback(state: string, questions: Record<string, Question>,
  * When Jev fails — curl failed, HTTP 429, 402 or any 5xx, or a reply that does not answer every
  * question — the OpenAI Decisions fallback (lunaFallback) is asked once, unless opts.fallback is false;
  * without its answer the caller gets Jev's own result unchanged. A Jev that answers is never second-guessed.
+ * A `gemini-decision*` model goes to geminiDecisions instead, with no fallback at all.
  */
 export function decisionsCall(
   state: string,
@@ -1177,6 +1269,7 @@ export function decisionsCall(
     stateBytes: Buffer.byteLength(state),
     questions: Object.keys(questions).length,
   }
+  if (isGeminiDecisionModel(model)) return geminiDecisions(state, questions, model, rec, maxTime, opts.cache)
   const orLuna = (jev: DecisionResult): DecisionResult =>
     (opts.fallback === false ? null : lunaFallback(state, questions, rec, maxTime)) ?? jev
 
