@@ -35,12 +35,15 @@ MARK_RX = re.compile(r'\[\^(\d+)\]')
 # A clause of a footnote that cites something: a reporter or journal cite, a code section, a short
 # form, a URL, a year in parentheses, or a pandoc/Typst cite key.
 CITE_RX = re.compile(
-    r'\b\d+\s+(?:[A-Z][A-Za-z.\'&]*\s?){1,6}\d+\b|\bU\.S\.C\.|\bC\.F\.R\.|§|\bsupra\b|\binfra\b|'
+    r'\b\d+\s+(?:[A-Z][A-Za-z.\'&]*\s?){1,6}\d+\b|'
+    r'\b\d+\s+(?:[A-Z][A-Za-z.\'&]*(?:\d(?:d|th))?\s+){1,5}(?:\d(?:d|th)\s+)?at\s+\d+\b|'  # 931 F. Supp. 2d at 306
+    r'\b(?:Jan|Feb|Mar|Apr|May|June|July|Aug|Sept|Oct|Nov|Dec)\.? \d{1,2}, (?:1[89]|20)\d\d\b|'  # a dated periodical
+    r'\bU\.S\.C\.|\bC\.F\.R\.|§|\bsupra\b|\binfra\b|'
     r'(?<![\w.])[Ii]d\.|\bhttps?://|\((?:[^()]*\s)?(?:1[89]|20)\d\d\)|\[@[\w:-]+|\bL\. ?Rev\.|'
     r'\bJ\.\s|\bRel(?:ease)?\. No\.|\bFed\. Reg\.|\bet al\.')
 SIGNAL_RX = re.compile(r'^(?:(?:see also|see generally|see|but see|but cf\.|cf\.|compare|accord|e\.g\.,?|'
                        r'contra|also)\s*,?\s*)+', re.IGNORECASE)
-DATE_PAREN_RX = re.compile(r'\([^()]{0,60}\b(?:1[89]|20)\d\d\)')
+DATE_PAREN_RX = re.compile(r'\([^()]{0,100}\b(?:1[89]|20)\d\d\)')
 
 
 def clip(s, n=CLIP):
@@ -254,9 +257,25 @@ def scope_note(changed):
             if changed is not None else None)
 
 
+def _sentences_outside_parens(text):
+    """`text` split at SENT_RX boundaries that sit outside parentheses and brackets: an abbreviation
+    inside a cite's parenthetical ("(Eur. Corp. Governance Inst., ... 2026)") ends no sentence."""
+    depth, cuts = [0] * (len(text) + 1), 0
+    for i, c in enumerate(text):
+        cuts += 1 if c in '([' else -1 if c in ')]' and cuts else 0
+        depth[i + 1] = cuts
+    out, start = [], 0
+    for m in SENT_RX.finditer(text):
+        if depth[m.start()] == 0:
+            out.append(text[start:m.start()])
+            start = m.end()
+    out.append(text[start:])
+    return out
+
+
 def pieces(note_text):
     """A footnote's citation sentences, each split into its semicolon clauses, in order."""
-    return [c for part in SENT_RX.split(note_text) for c in clauses(part) if c]
+    return [c for part in _sentences_outside_parens(note_text) for c in clauses(part) if c]
 
 
 KINDS = [
