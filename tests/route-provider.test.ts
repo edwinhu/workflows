@@ -97,14 +97,14 @@ describe('the committed routing.json', () => {
     expect(t.candidates.flash).toBeUndefined()
   })
 
-  test("review's chain is sonnet, then opus, sol, neon — the pick is still sonnet", () => {
+  test("review's chain is astra, then sol, opus, neon, sonnet — a codex model checks work Claude wrote", () => {
     const t = JSON.parse(readFileSync(COMMITTED, 'utf8'))
-    expect(t.kinds.review).toEqual({ pick: 'sonnet', fallbacks: ['opus', 'sol', 'neon'], effort: 'high' })
+    expect(t.kinds.review).toEqual({ pick: 'astra', fallbacks: ['sol', 'opus', 'neon', 'sonnet'], effort: 'high' })
   })
 
-  test('a codex review row resolves to sol', async () => {
+  test('a codex review row resolves to astra', async () => {
     expectConstrained(parseDecision(await decide({ kind: 'review', provider: 'codex' }, COMMITTED)),
-      { provider: 'codex', model: 'gpt-6.2-sol', kind: 'review', candidate: 'sol', effort: 'high' })
+      { provider: 'codex', model: 'gpt-6.3-astra', kind: 'review', candidate: 'astra', effort: 'high' })
   })
 
   test('a gemini review row resolves to neon', async () => {
@@ -119,15 +119,15 @@ describe('the committed routing.json', () => {
       { provider: 'gemini', model: 'gemini-4-hydrogen-xhigh', kind: 'vision', candidate: 'hydrogen', effort: 'medium' })
   })
 
-  test('a claude review row resolves to sonnet', async () => {
+  test('a claude review row resolves to opus, the first claude link in the chain', async () => {
     expectConstrained(parseDecision(await decide({ kind: 'review', provider: 'claude' }, COMMITTED)),
-      { provider: 'claude', model: 'claude-sonnet-5-5', kind: 'review', candidate: 'sonnet', effort: 'high' })
+      { provider: 'claude', model: 'claude-opus-5-5', kind: 'review', candidate: 'opus', effort: 'high' })
   })
 
-  test('an unconstrained review row still picks sonnet', async () => {
+  test('an unconstrained review row picks astra', async () => {
     const d = parseDecision(await decide({ kind: 'review' }, COMMITTED))
     expect({ candidate: d.candidate, model: d.model, source: d.source })
-      .toEqual({ candidate: 'sonnet', model: 'claude-sonnet-5-5', source: 'table' })
+      .toEqual({ candidate: 'astra', model: 'gpt-6.3-astra', source: 'table' })
   })
 })
 

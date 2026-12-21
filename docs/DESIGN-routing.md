@@ -86,7 +86,7 @@ and never fails the refresh. Keys are read at runtime only (`OPENROUTER_API_KEY`
 `$XDG_RUNTIME_DIR/agenix/artificial-analysis-api-key`; else `op read` from the `Shared with Agents` vault), never written
 to `routing.json`, a log or stdout. **`--propose` is advisory**: it prints suggested `kinds` changes
 with a reason each (`--json` too) and writes nothing; the user approves by editing `kinds`. It never
-moves the Claude defaults (judgement → opus; script, review → sonnet); rule in the `route.ts` header.
+moves the user's picks (judgement → opus; script → sonnet; review → gpt-6.3-astra since 2026-12-21, so a codex model checks work Claude wrote); rule in the `route.ts` header.
 
 **Rank order** (user decision 2026-10-02: the AA ranking comes before popularity). Every ordering
 among eligible candidates, in the pick/fallback rule and in Discovery, is: (1) `intelligenceIndex`

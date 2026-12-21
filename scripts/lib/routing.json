@@ -1,6 +1,6 @@
 {
   "_comment": "The farm-out routing table, read by scripts/lib/route.ts. kinds are hand-edited and reviewed; candidate availability, price and asOf change ONLY through `bun scripts/lib/route.ts --refresh`, the only sanctioned way to update them, and its diff is reviewed before commit. Models are pinned full ids: an unpinned wrapper slot is wrapper-local and can name another family.",
-  "asOf": "2026-12-01",
+  "asOf": "2026-12-21",
   "candidates": {
     "sonnet": {
       "provider": "claude",
@@ -13,9 +13,9 @@
         "completion": 0.00001
       },
       "signals": {
-        "usageRank": 19,
-        "intelligenceIndex": 54.7,
-        "asOf": "2026-12-01"
+        "usageRank": 15,
+        "intelligenceIndex": 52,
+        "asOf": "2026-12-21"
       }
     },
     "haiku": {
@@ -29,9 +29,9 @@
         "completion": 5e-7
       },
       "signals": {
-        "usageRank": 18,
-        "intelligenceIndex": 36.5,
-        "asOf": "2026-12-01"
+        "usageRank": 13,
+        "intelligenceIndex": 34,
+        "asOf": "2026-12-21"
       }
     },
     "opus": {
@@ -45,9 +45,9 @@
         "completion": 0.00002
       },
       "signals": {
-        "usageRank": 6,
-        "intelligenceIndex": 59.1,
-        "asOf": "2026-12-01"
+        "usageRank": 4,
+        "intelligenceIndex": 55,
+        "asOf": "2026-12-21"
       }
     },
     "luna": {
@@ -62,8 +62,8 @@
       },
       "signals": {
         "usageRank": 5,
-        "intelligenceIndex": 27.9,
-        "asOf": "2026-12-01"
+        "intelligenceIndex": 24,
+        "asOf": "2026-12-21"
       }
     },
     "sol": {
@@ -77,9 +77,9 @@
         "completion": 0.00001
       },
       "signals": {
-        "usageRank": 43,
-        "intelligenceIndex": 57.3,
-        "asOf": "2026-12-01"
+        "usageRank": 20,
+        "intelligenceIndex": 54,
+        "asOf": "2026-12-21"
       }
     },
     "flash38": {
@@ -93,9 +93,9 @@
         "completion": 0.000004125
       },
       "signals": {
-        "usageRank": 23,
-        "intelligenceIndex": 30.7,
-        "asOf": "2026-12-01"
+        "usageRank": 25,
+        "intelligenceIndex": null,
+        "asOf": "2026-12-21"
       }
     },
     "hydrogen": {
@@ -109,9 +109,9 @@
         "completion": 0.0000075
       },
       "signals": {
-        "usageRank": 58,
-        "intelligenceIndex": 54.1,
-        "asOf": "2026-12-01"
+        "usageRank": 41,
+        "intelligenceIndex": 50,
+        "asOf": "2026-12-21"
       }
     },
     "neon": {
@@ -125,9 +125,25 @@
         "completion": 0.000015
       },
       "signals": {
-        "usageRank": 33,
-        "intelligenceIndex": 61.5,
-        "asOf": "2026-12-01"
+        "usageRank": 14,
+        "intelligenceIndex": 59,
+        "asOf": "2026-12-21"
+      }
+    },
+    "astra": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "owner": "openai",
+      "openrouter": "openai/gpt-6.3-astra",
+      "available": true,
+      "price": {
+        "prompt": 0.000008,
+        "completion": 0.00004
+      },
+      "signals": {
+        "usageRank": 53,
+        "intelligenceIndex": 61,
+        "asOf": "2026-12-21"
       }
     }
   },
@@ -147,11 +163,12 @@
       "effort": "high"
     },
     "review": {
-      "pick": "sonnet",
+      "pick": "astra",
       "fallbacks": [
-        "opus",
         "sol",
-        "neon"
+        "opus",
+        "neon",
+        "sonnet"
       ],
       "effort": "high"
     },

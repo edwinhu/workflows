@@ -373,19 +373,25 @@ test('propose: never a dearer, unavailable, or other-provider candidate', async 
   }
 }, 30_000)
 
-test('propose: the Claude default picks are never proposed away', async () => {
+test('propose: the user\'s protected picks are never proposed away', async () => {
   // Each default has a same-provider rival at <= price with a higher index; none moves.
   const table = proposeTable(t => {
     t.candidates.sonnet.signals = sig(90)
     t.candidates.opus.signals = sig(95)
     t.candidates.opus.price.prompt = 1e-6
+    // review is on codex since 2026-12-21: astra, with a cheaper, higher-index codex rival.
+    t.candidates.astra = { provider: 'codex', model: 'gpt-6.3-astra', owner: 'openai', openrouter: 'openai/gpt-6.3-astra',
+      available: true, price: { prompt: 8e-6, completion: 4e-5 }, signals: sig(60) }
+    t.candidates.rival = { provider: 'codex', model: 'gpt-9-rival', owner: 'openai', openrouter: 'openai/gpt-9-rival',
+      available: true, price: { prompt: 1e-6, completion: 5e-6 }, signals: sig(99) }
+    t.kinds.review = { ...t.kinds.review, pick: 'astra' }
   })
   const r = await run(['--propose', '--json', '--table', table], {})
   expect(r.code).toBe(0)
   const byKind = Object.fromEntries(JSON.parse(r.stdout).proposals.map((p: any) => [p.kind, p]))
   expect(byKind.judgement?.to.pick ?? 'opus').toBe('opus')
   expect(byKind.script?.to.pick ?? 'sonnet').toBe('sonnet')
-  expect(byKind.review?.to.pick ?? 'sonnet').toBe('sonnet')
+  expect(byKind.review?.to.pick ?? 'astra').toBe('astra')
 }, 30_000)
 
 test('propose --json: fallbacks reorder by index, usage, price among available, unavailable last, none dropped', async () => {

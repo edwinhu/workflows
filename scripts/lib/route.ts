@@ -61,8 +61,8 @@
  *
  * --propose reads signals, prices and availability and prints suggested `kinds` changes; the user
  * decides and hand-edits the table. Its rule, per kind, exactly:
- *   pick       PROTECTED on the user's Claude defaults (decided 2026-10-02) — judgement while its
- *              pick is claude-opus-5-5, script and review while theirs is claude-sonnet-5-5 — never
+ *   pick       PROTECTED on the user's picks (2026-10-02; review 2026-12-21) — judgement while its
+ *              pick is claude-opus-5-5, script while claude-sonnet-5-5, review while gpt-6.3-astra — never
  *              proposed away. Otherwise replaced by the AVAILABLE candidate of the SAME provider
  *              whose intelligenceIndex is strictly higher and whose price.prompt is <= the pick's
  *              (both known), in RANK ORDER; same-provider keeps vision on gemini, the one look-at's
@@ -688,11 +688,11 @@ async function refreshCli(tableArg?: string): Promise<number> {
 
 // --------------------------------------------------------------------------------- propose
 
-/** The user's Claude defaults (decided 2026-10-02): propose() never moves these picks. */
+/** The user's picks (Claude defaults 2026-10-02; review on codex 2026-12-21): propose() never moves these. */
 const PROTECTED_PICKS: Partial<Record<Kind, string>> = {
   judgement: 'claude-opus-5-5',
   script: 'claude-sonnet-5-5',
-  review: 'claude-sonnet-5-5',
+  review: 'gpt-6.3-astra',
 }
 
 export interface Proposal {
