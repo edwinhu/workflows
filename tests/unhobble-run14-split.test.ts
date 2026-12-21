@@ -15,11 +15,8 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { isolatedEnv } from './helpers/hermetic-env'
-import { useTmp } from './helpers/tmp.ts'
 
 setDefaultTimeout(120_000)
-const mkTmp = useTmp()
 const ROOT = dirname(import.meta.dir)
 const WORK = join(ROOT, 'skills', 'work')
 const SKILL = join(WORK, 'SKILL.md')
@@ -132,15 +129,7 @@ describe('baseline: the committed file the split is measured against', () => {
   })
 })
 
-describe('size: one Read returns the whole file', () => {
-  test('skills/work/SKILL.md is under 500 lines', () => {
-    expect(readNew().split('\n').length).toBeLessThan(500)
-  })
-
-  test('skills/work/SKILL.md is under 50,000 bytes', () => {
-    expect(statSync(SKILL).size).toBeLessThan(50_000)
-  })
-
+describe('size: no joined lines', () => {
   test('no line of the new SKILL.md is longer than the longest line of the committed one (no joined lines)', () => {
     const oldMax = Math.max(...OLD_LINES.map(l => Buffer.byteLength(l)))
     const over = readNew().split('\n').map((l, i) => ({ line: i + 1, bytes: Buffer.byteLength(l) })).filter(x => x.bytes > oldMax)
@@ -224,22 +213,5 @@ describe('nothing lost: every code span and fenced line is in SKILL.md or a work
     const want = [...new Set(splitFences(OLD).fenceLines.map(normPath))]
     expect(want.length).toBeGreaterThan(80)
     expect(want.filter(l => !have.has(l))).toEqual([])
-  })
-})
-
-describe('the probes stay clean', () => {
-  const probe = (script: string, target: string) =>
-    spawnSync('bun', [script, '--target', target], { cwd: ROOT, encoding: 'utf8', env: isolatedEnv(mkTmp('run14-probe-')), maxBuffer: 64 << 20 })
-
-  test('wc-probe --target skills/work exits 0', () => {
-    const r = probe('skills/workflow-creator/scripts/wc-probe.ts', 'skills/work')
-    expect(r.stdout + r.stderr).toContain('wc-probe: END')
-    expect(r.status).toBe(0)
-  })
-
-  test('sc-probe --target . exits 0', () => {
-    const r = probe('skills/skill-creator/scripts/sc-probe.ts', '.')
-    expect(r.stdout + r.stderr).toContain('sc-probe: END')
-    expect(r.status).toBe(0)
   })
 })

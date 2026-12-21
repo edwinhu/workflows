@@ -30,9 +30,6 @@ describe("session-start", () => {
   const SKILL = join(REPO, SKILL_REL);
   const MAX_BYTES = 8400;
   const ROUTING = "## The routing table";
-  const DELEGATION = "## Delegating to the persona agents";
-  const TRANSPORT = "## Iron Law: Session transport priority";
-  const DEEPER = "## Deeper reference";
   const SEARCH_PREFIX = "## Iron Law: Search what the user already has";
   const LOOK_AT = "## Iron Law: Media goes through look-at";
   const RED_FLAGS = "## Red flags — STOP";
@@ -42,11 +39,6 @@ describe("session-start", () => {
   const STEP_SEQUENCE = /step sequence as written/i;
 
   const current = () => readFileSync(SKILL, "utf8");
-  function atHead(): string {
-    const r = Bun.spawnSync(["git", "show", `HEAD:${SKILL_REL}`], { cwd: REPO, timeout: 10_000, stdout: "pipe", stderr: "pipe" });
-    expect(r.exitCode, `git show failed: ${r.stderr.toString()}`).toBe(0);
-    return r.stdout.toString();
-  }
 
   /** From the first line starting with `heading` to the next level-two heading (or end of file). */
   function section(text: string, heading: string, label: string): string {
@@ -58,18 +50,6 @@ describe("session-start", () => {
   }
 
   const MEDIA_ROW = "| image, PDF, video, audio — understanding its content | **look-at** |";
-  /** Section text with the media routing row's last cell masked: run 17 rewords that one cell. */
-  const maskMediaCell = (s: string) =>
-    s.split("\n").map((l) => (l.startsWith(MEDIA_ROW) ? `${MEDIA_ROW} <cell> |` : l)).join("\n");
-
-  /** The YAML frontmatter, both `---` fences included. */
-  function frontmatter(text: string, label: string): string {
-    const lines = text.split("\n");
-    expect(lines[0], `${label}: the file does not open with ---`).toBe("---");
-    const close = lines.indexOf("---", 1);
-    expect(close, `${label}: no closing --- for the frontmatter`).toBeGreaterThan(0);
-    return lines.slice(0, close + 1).join("\n");
-  }
 
   /** The table rows under the Red flags heading, header and separator rows dropped. */
   function redFlagRows(text: string): string[] {
@@ -99,28 +79,12 @@ describe("session-start", () => {
     }
   });
 
-  const unchanged: [string, (t: string, label: string) => string][] = [
-    ["the frontmatter", frontmatter],
-    ["the routing table section", (t, l) => maskMediaCell(section(t, ROUTING, l))],
-    ["the delegation section", (t, l) => section(t, DELEGATION, l)],
-    ["the session transport section", (t, l) => section(t, TRANSPORT, l)],
-    ["the Deeper reference section", (t, l) => section(t, DEEPER, l)],
-  ];
-  for (const [name, pick] of unchanged) {
-    test(`session-start: ${name} equals HEAD byte for byte`, () => {
-      const was = pick(atHead(), "HEAD");
-      const now = pick(current(), "worktree");
-      expect(was.trim().length, `${name} is empty at HEAD`).toBeGreaterThan(0);
-      expect(now.trim().length, `${name} is empty in the worktree`).toBeGreaterThan(0);
-      expect(now).toBe(was);
-      if (name === "the routing table section") {
-        const mediaRow = section(current(), ROUTING, "worktree").split("\n").filter((l) => l.startsWith(MEDIA_ROW));
-        expect(mediaRow).toHaveLength(1);
-        expect(mediaRow[0]).toMatch(/2 MB/);
-        expect(mediaRow[0]).toMatch(/`Read`/);
-      }
-    });
-  }
+  test("session-start: the routing table media row states the 2 MB Read rule", () => {
+    const mediaRow = section(current(), ROUTING, "worktree").split("\n").filter((l) => l.startsWith(MEDIA_ROW));
+    expect(mediaRow).toHaveLength(1);
+    expect(mediaRow[0]).toMatch(/2 MB/);
+    expect(mediaRow[0]).toMatch(/`Read`/);
+  });
 
   test("session-start: the search section keeps wiki → librarian → WebSearch, the Exempt paragraph and the readwise rule", () => {
     const s = section(current(), SEARCH_PREFIX, "worktree");

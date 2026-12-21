@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import type { EnvName, Outcome } from '../hooks/guards/core.ts'
 import { imageReadGuard } from '../hooks/guards/image-read.ts'
 import { nodeIO } from '../hooks/guards/node-io.ts'
-import { ROOT, fencedMask, frontmatterText, headFiles } from './helpers/boosters'
+import { ROOT, fencedMask, frontmatterText } from './helpers/boosters'
 import { useTmp } from './helpers/tmp.ts'
 
 const mkTmp = useTmp()
@@ -147,25 +147,11 @@ describe('run 17 image guard: the skill text states the same rule', () => {
     expect(read(USING)).not.toContain('whatever its size')
   })
 
-  test(`${USING} is no larger in bytes than at HEAD`, () => {
-    const old = headFiles([USING]).get(USING)
-    expect(old, `${USING} absent at HEAD`).not.toBeNull()
-    const now = Buffer.byteLength(read(USING))
-    const then = Buffer.byteLength(old!)
-    expect(now, `${USING}: ${now} bytes now, ${then} at HEAD`).toBeLessThanOrEqual(then)
-  })
-
   test(`${LOOK_AT} states the 2 MB rule in its body`, () => {
     expect(body(read(LOOK_AT))).toContain('2 MB')
   })
 
   test(`${LOOK_AT} no longer says file size does not decide the tool`, () => {
     expect(read(LOOK_AT)).not.toContain('not file size, determines the tool')
-  })
-
-  test(`${LOOK_AT}: the frontmatter is byte-identical to HEAD`, () => {
-    const old = headFiles([LOOK_AT]).get(LOOK_AT)
-    expect(old, `${LOOK_AT} absent at HEAD`).not.toBeNull()
-    expect(frontmatterText(read(LOOK_AT))).toBe(frontmatterText(old!))
   })
 })

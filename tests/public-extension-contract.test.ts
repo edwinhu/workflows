@@ -10,7 +10,6 @@ const TARGET_VERSION = "6.82.0";
 // runtime runs that body inside an async function. `node --check` on the file as written parses it as
 // an ES module, where the body's top-level `return` is a SyntaxError on any Node that sniffs
 // `export` (v26). So check the shape the runtime consumes: meta at module scope, body wrapped.
-// Same split as tests/helpers/workflow-module.mjs.
 function checkWorkflowScript(path: string) {
   const source = readFileSync(path, "utf8");
   const header = /^export const meta = \{[\s\S]*?\n\}\n/.exec(source);

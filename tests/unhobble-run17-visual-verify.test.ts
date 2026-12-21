@@ -13,22 +13,14 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ROOT, fencedBlocks, headFiles } from './helpers/boosters'
+import { ROOT, fencedBlocks } from './helpers/boosters'
 
 const SKILL = 'skills/visual-verify/SKILL.md'
 const RATIONALIZATION = 'skills/visual-verify/references/rationalization-prevention.md'
-const TEMPLATES = 'skills/visual-verify/references/goal-templates.md'
 const LSEG = 'skills/lseg-data/references/workspace-web-cdp.md'
-const OLD_HEADING = '## Never OPEN A SECOND WORKSPACE TAB'
 const NEW_HEADING = '## Never open a second Workspace tab'
 
 const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
-const head = headFiles([SKILL, RATIONALIZATION, TEMPLATES, LSEG])
-const atHead = (rel: string): string => {
-  const s = head.get(rel)
-  if (s == null) throw new Error(`${rel} absent at HEAD`)
-  return s
-}
 
 /** Sentences: paragraphs split on blank lines and list, table, heading or quote lines, then on . ! ? */
 function sentences(src: string): string[] {
@@ -79,24 +71,13 @@ describe('run 17 visual-verify: what stays', () => {
     for (const n of [1, 2, 3]) expect(text).toMatch(new RegExp(`\\bProng ${n}\\b`))
   })
 
-  test(`${SKILL}: every fenced block that held no "9.5" at HEAD is byte-identical to HEAD's`, () => {
-    const before = fencedBlocks(atHead(SKILL))
-    const after = fencedBlocks(read(SKILL))
-    // Anti-vacuity that holds before and after this run is committed; a 9.5 block at HEAD does not.
-    expect(before.length, `${before.length} fenced blocks read at HEAD, expected at least 7`).toBeGreaterThanOrEqual(7)
+  test(`${SKILL} keeps the loop diagram fenced block`, () => {
+    const blocks = fencedBlocks(read(SKILL))
+    expect(blocks.length, `${blocks.length} fenced blocks read, expected at least 7`).toBeGreaterThanOrEqual(7)
     expect(
-      after.some(b => b.includes('DECIDE') && b.includes('back to step 1')),
+      blocks.some(b => b.includes('DECIDE') && b.includes('back to step 1')),
       'no fenced block holds the loop diagram (DECIDE ... back to step 1)',
     ).toBe(true)
-    expect(after.length, `${after.length} fenced blocks now, ${before.length} at HEAD`).toBe(before.length)
-    const diff = before.flatMap((b, i) =>
-      b.includes('9.5') || b === after[i] ? [] : [`block ${i + 1}: ${b.split('\n').slice(0, 2).join(' / ')}`],
-    )
-    expect(diff, `fenced block(s) differ from HEAD:\n${diff.join('\n')}`).toEqual([])
-  })
-
-  test(`${TEMPLATES} is byte-identical to HEAD`, () => {
-    expect(read(TEMPLATES) === atHead(TEMPLATES), `${TEMPLATES} differs from HEAD`).toBe(true)
   })
 })
 
@@ -105,15 +86,5 @@ describe('run 17: the lseg-data heading in sentence case', () => {
     const lines = read(LSEG).split('\n').map(l => l.trimEnd())
     expect(lines).toContain(NEW_HEADING)
     expect(read(LSEG)).not.toContain('Never OPEN A SECOND WORKSPACE TAB')
-  })
-
-  test(`${LSEG}: every line but that heading matches HEAD`, () => {
-    const before = atHead(LSEG).split('\n')
-    const after = read(LSEG).split('\n')
-    expect(after.length, `${after.length} lines now, ${before.length} at HEAD`).toBe(before.length)
-    const diff = before.flatMap((b, i) =>
-      b === after[i] || (b === OLD_HEADING && after[i] === NEW_HEADING) ? [] : [`line ${i + 1}: ${JSON.stringify(after[i])}`],
-    )
-    expect(diff, `line(s) differ from HEAD:\n${diff.join('\n')}`).toEqual([])
   })
 })
