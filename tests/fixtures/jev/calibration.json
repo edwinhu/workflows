@@ -207,6 +207,7 @@
       "rules": {
         "L-ID": [
           { "kind": "violating", "path": "tests/fixtures/jev/L-ID/vio" },
+          { "kind": "violating", "path": "tests/fixtures/jev/real/L-ID-two-source-antecedent", "source": "Invented note pair modelled on a real cite-checker insertion (Nov. 2026): 'See id. at 41103.' opens a note whose antecedent note cites a release and an author, supra. Violating: the antecedent cites two sources. Labelled by the repo owner 2026-12-15." },
           { "kind": "compliant", "path": "tests/fixtures/jev/L-ID/sat" },
           { "kind": "compliant", "path": "tests/fixtures/jev/real/L-opv-glj", "source": "opv paper/typst/opv-body.typ @7f256aeb (Hu, Malenko & Zytnick, Other People's Votes, accepted at Georgetown L.J. vol. 115.4), lines 11-25 and 55-69 (Introduction opening; Part I.A opening), read-only copy; accepted law review prose" },
           { "kind": "compliant", "path": "tests/fixtures/jev/real/L-mirror-intro-partI", "source": "mirror paper/typst/body.typ (working tree of @9009293a, rendered 2026-09-16; Mirror Voting, submitted to law reviews 2026-08-08), lines 1-70 (abstract, Introduction, Part I.A-I.B.1; starts at line 1 so literal supra note numbers resolve); submitted law review prose" }
