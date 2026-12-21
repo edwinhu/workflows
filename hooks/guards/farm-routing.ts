@@ -3,12 +3,13 @@
 // never load in a plugin eval or on another machine, and there the fallback to Agent went unrefused.
 //
 // Denied: every Workflow call, and an Agent/Task call whose subagent_type is not a named agent.
-// Named agents are deliberate choices, not loose delegation. Never rewritten, never approved.
+// Named agents are deliberate choices, not loose delegation; web-fetch is the harness's WebFetch
+// stand-in for sessions without that tool. Never rewritten, never approved.
 import type { Guard } from './core.ts'
 
 const ROUTED = new Set(['Agent', 'Task', 'Workflow'])
 
-const NAMED_AGENT = /^(?:Explore|Plan|librarian|codex:rescue|statusline-setup|workflows:.*|plugin-dev:.*)$/
+const NAMED_AGENT = /^(?:Explore|Plan|librarian|web-fetch|codex:rescue|statusline-setup|workflows:.*|plugin-dev:.*)$/
 
 export const farmRoutingGuard: Guard = async (payload, io) => {
   const tool = String(payload?.tool_name ?? '')

@@ -335,6 +335,17 @@ describe("routing guard", () => {
       },
     )
 
+    // The harness offers web-fetch as the WebFetch stand-in for sessions without that tool, and
+    // calls using it ordinary tool use; denying it pushed sessions to raw curl dumps.
+    test('Agent web-fetch is allowed, as the WebFetch stand-in', async () => {
+      const r = await run('Agent', { subagent_type: 'web-fetch', prompt: 'read https://example.com' })
+      expect(r.deny).toBeUndefined()
+    })
+
+    test('Agent web-fetch-ish near miss is still denied', async () => {
+      expect((await run('Agent', { subagent_type: 'web-fetcher', prompt: 'x' })).deny).toBeDefined()
+    })
+
     test('Task general-purpose is denied', async () => {
       const r = await run('Task', { subagent_type: 'general-purpose', prompt: 'x' })
       expect(r.deny).toBeDefined()
