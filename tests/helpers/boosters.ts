@@ -24,7 +24,6 @@
  * Used by: tests/unhobble-run16-boosters-data.test.ts, tests/unhobble-run16-boosters-core.test.ts,
  * tests/unhobble-run16-descriptions.test.ts.
  */
-import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
@@ -307,32 +306,6 @@ export function formatAnchors(broken: BrokenAnchor[], cap = 40): string {
   const shown = broken.slice(0, cap).map(b => `  ${b.file}:${b.line} #${b.slug}`)
   const more = broken.length > cap ? [`  ... and ${broken.length - cap} more`] : []
   return [`${broken.length} in-file anchor(s) resolve to no heading:`, ...shown, ...more].join('\n')
-}
-
-// ---------------------------------------------------------------------------------------- HEAD reads
-
-/** File contents at git HEAD for each repo-relative path; null when the path is absent at HEAD. */
-export function headFiles(rels: string[]): Map<string, string | null> {
-  const out = new Map<string, string | null>()
-  if (rels.length === 0) return out
-  const r = spawnSync('git', ['cat-file', '--batch'], {
-    cwd: ROOT,
-    input: rels.map(p => `HEAD:${p}`).join('\n') + '\n',
-    maxBuffer: 256 * 1024 * 1024,
-  })
-  if (r.status !== 0) throw new Error(`git cat-file --batch failed: ${r.stderr?.toString()}`)
-  const buf = r.stdout as Buffer
-  let pos = 0
-  for (const rel of rels) {
-    const nl = buf.indexOf(0x0a, pos)
-    const header = buf.subarray(pos, nl).toString('utf8')
-    pos = nl + 1
-    if (header.endsWith(' missing') || header.endsWith(' ambiguous')) { out.set(rel, null); continue }
-    const size = Number(header.split(' ')[2])
-    out.set(rel, buf.subarray(pos, pos + size).toString('utf8'))
-    pos += size + 1
-  }
-  return out
 }
 
 // -------------------------------------------------------------------------------------- frontmatter

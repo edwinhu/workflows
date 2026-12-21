@@ -9,8 +9,8 @@
 # tests/hook-golden.test.ts was genuinely failing.
 #
 # TWO SOURCES, and the second is the bigger one:
-#   1. tests/*.test.mjs — four standalone harnesses that print their own tally and exit. They are
-#      still enforced: tests/self-reporting-harnesses.test.ts spawns each and asserts its exit code.
+#   1. tests/*.test.mjs — standalone harnesses that printed their own tally and exited. All are gone
+#      or now plain bun:test files; never add one that calls process.exit at module scope.
 #   2. scratch/ — three stale snapshots of this repo, holding 41 test files of which 21 call
 #      process.exit. They are old copies, were never meant to be run, and any one of them scheduled
 #      early ends the run.
@@ -23,7 +23,4 @@ pathIgnorePatterns = [
   # The watcher mod's kit tests import claude-code/testing and run under `claude plugin test`
   # (scripts/mod-test.sh); tests/farm-watch-runs.test.ts runs them from here.
   "**/hooks/mod-tests/**",
-  "**/tests/agent-contract.test.mjs",
-  "**/tests/overflow-check.test.mjs",
-  "**/tests/writing-prose-check.test.mjs",
 ]

@@ -13,7 +13,8 @@
 //     Style now arrives from the writing plan. Porting that test would have re-asserted a removed
 //     behaviour and pinned the retired file back into the design.
 //
-// Run: bun tests/writing-prose-check.test.mjs
+// Run: bun test tests/writing-prose-check.test.mjs (each check is its own bun:test case)
+import { test, expect } from 'bun:test'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -22,10 +23,9 @@ import { useTmp } from './helpers/tmp.ts'
 
 const mkTmp = useTmp()
 
-let PASS = 0, FAIL = 0
+// Checks are computed while the file loads; each becomes a bun:test case carrying its own detail.
 const ok = (name, condition, extra = '') => {
-  if (condition) PASS++
-  else { FAIL++; console.log(`FAIL  ${name}${extra ? ` — ${extra}` : ''}`) }
+  test(name, () => { expect(Boolean(condition), extra || name).toBe(true) })
 }
 const tmp = () => mkTmp('prose-check-')
 const write = (dir, name, body) => { const p = join(dir, name); writeFileSync(p, body); return p }
@@ -304,5 +304,3 @@ const MEMO_BODY = '#set page(margin: 1in)\n\nThis article delves into the rich t
   ok('a non-lecture .typ still gets the nominalization rule', m.includes('nominalization'), JSON.stringify(m))
 }
 
-console.log(`${PASS} passed, ${FAIL} failed`)
-if (FAIL > 0) process.exit(1)
