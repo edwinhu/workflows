@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [6.84.0] - 2026-12-21
+
+### Added
+
+- **`/dev` uses a target repo's recorded run recipe when it has one:** the bounded first look globs `.claude/skills/run-*/SKILL.md` and `.claude/skills/verify/SKILL.md`. A task whose behaviour shows only in the running app takes as its `redCommand` a script that launches the app by the recipe and asserts on what it observes, and its `refs` name the recipe. A repo without a recipe runs as before; the workflow never invokes the user-only `/verify`. `tests/dev-run-recipe.test.ts` runs the globs over fixture repos.
+- **`gemini-decision*` models go to Google's Decisions API** (`v1beta/decisions`), with no fallback to Jev or OpenAI, so an A/B is never contaminated. The default model and its fallback are unchanged.
+
+### Changed
+
+- **The two places that write Workflow-tool JavaScript load `workflow-authoring` first:** `skills/work/SKILL.md` before an edit to `workflow.js`, and `skills/workflow-creator/SKILL.md` before a domain script.
+
+## [6.83.0] - 2026-12-21
+
+### Changed
+
+- **`work` runs a round in its own run tree when the project directory is shared and dirty,** and lands its diff only on PASS.
+- **farm-out review rows go to gpt-6.3-astra first,** so a codex model checks work Claude wrote; rows killed at a cap are recorded as capped.
+- **Test suite pruned:** HEAD-equality checks, a duplicate DQ suite, orphaned fixtures and a tautological suite removed; `scripts/test-sweep.ts` shortlists stale tests by measured coverage, and a lint refuses new HEAD content reads.
+
 ## [6.82.0] - 2026-12-13
 
 ### Added
