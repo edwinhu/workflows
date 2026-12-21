@@ -14,7 +14,9 @@ const ROOT = dirname(import.meta.dir)
 test('no test file reads a tracked file at git HEAD', () => {
   const ls = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean)
   const tracked = new Set(ls)
-  const tests = ls.filter(p => /\.test\.(ts|tsx|js|mjs|sh)$|(^|\/)test_[^/]*\.py$|_test\.py$/.test(p) && !p.startsWith('scratch/'))
+  const tests = ls.filter(p => /\.test\.(ts|tsx|js|mjs|sh)$|(^|\/)test_[^/]*\.py$|_test\.py$/.test(p) && !p.startsWith('scratch/')
+    // the detector's own unit tests hold sample HEAD reads as inputs, not as checks
+    && p !== 'tests/test-sweep.test.ts')
   expect(tests.length).toBeGreaterThan(100)
   const hits: string[] = []
   for (const p of tests) {
