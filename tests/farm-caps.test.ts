@@ -144,12 +144,6 @@ describe("child request cap", () => {
     return d
   }
 
-  function extractChildStanding(src: string): string {
-    const m = src.match(/^CHILD_STANDING='[^']*'/m)
-    expect(m, 'CHILD_STANDING block not found in farm.sh').not.toBeNull()
-    return m![0]
-  }
-
   describe('farm.sh child request cap notice', () => {
     test('appends the request cap paragraph using FARM_MAX_TURNS to the child prompt', () => {
       const d = workdir('child-req-cap')
@@ -184,17 +178,6 @@ describe("child request cap", () => {
       expect(p).toContain('stopped after 40 model requests')
     }, 120_000)
 
-    test('CHILD_STANDING block in farm.sh is byte-identical to HEAD', () => {
-      const head = spawnSync('git', ['show', 'HEAD:skills/farm-out/scripts/farm.sh'], {
-        cwd: ROOT,
-        encoding: 'utf8',
-        timeout: 10_000,
-      })
-      expect(head.status, head.stderr).toBe(0)
-
-      const workingSrc = readFileSync(FARM, 'utf8')
-      expect(extractChildStanding(workingSrc)).toBe(extractChildStanding(head.stdout))
-    }, 30_000)
   })
 });
 

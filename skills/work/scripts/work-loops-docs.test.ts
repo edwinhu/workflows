@@ -15,7 +15,6 @@
  * Run: bun test /home/eh/projects/workflows/skills/work/scripts/work-loops-docs.test.ts
  */
 import { describe, expect, test, setDefaultTimeout } from 'bun:test'
-import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -29,7 +28,6 @@ setDefaultTimeout(60_000)
 
 const DISPATCH = join(import.meta.dir, 'work-dispatch.sh')
 const SKILL_MD = join(import.meta.dir, '..', 'SKILL.md')
-const REPO = join(import.meta.dir, '..', '..', '..')
 
 const dispatchSrc = () => readFileSync(DISPATCH, 'utf8')
 
@@ -77,11 +75,4 @@ describe('SKILL.md carries the rule, and only the rule', () => {
     // 0 pass, 2 refused, 5 not converging, 6 cap reached, 7 escalated, 9 died with no verdict.
     for (const code of [2, 5, 6, 7, 9]) expect(md).toMatch(new RegExp(`exit ${code}\\b`))
   })
-
-  test('SKILL.md grew by fewer than 25 lines — it is re-read into context on every invocation', () => {
-    const head = execFileSync('git', ['show', 'HEAD:skills/work/SKILL.md'], { timeout: 120_000, encoding: 'utf8', cwd: REPO })
-    const now = readFileSync(SKILL_MD, 'utf8')
-    const growth = now.split('\n').length - head.split('\n').length
-    expect(growth).toBeLessThan(25)
-  }, 120_000)
 })

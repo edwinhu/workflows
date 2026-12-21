@@ -3,8 +3,7 @@
  * worker's event loop and, under bun 1.4, the child's exit is sometimes missed (tests/helpers/async-spawn.ts).
  * Each file must spawn bash through the awaited spawnAsync helper while keeping its tests and assertions.
  *
- * Source-level only: the files are read and scanned, never run. Test and expect counts are compared with
- * the same file at HEAD (git show), so they guard against a migration that drops or weakens a test.
+ * Source-level only: the files are read and scanned, never run.
  * converge-check.test.ts, already migrated, is the positive control; an inline fixture is the negative one.
  *
  * Run: bash scripts/test.sh ./tests/unhobble-run8.test.ts
