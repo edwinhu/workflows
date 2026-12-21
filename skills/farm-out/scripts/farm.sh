@@ -865,6 +865,10 @@ PY
       failure="${failure:+$failure; }$gate_wf constraint gate failed (workflow-check $gate_wf): $(printf '%s' "$gate_out" | head -n 40)"
     fi
   fi
+  # The cap goes first: the orphaned job and the missing expect are what the kill left behind.
+  if [ "$wd_exceeded" = "true" ]; then
+    failure="capped: $wd_capped W=$wd_tokens/${budget:-4000000} requests=$wd_turns/${max_turns:-250}${failure:+; $failure}"
+  fi
   mapfile -t missing < <(verify "$fresh0" "${expects[@]:-}")
   # verify prints one blank line when nothing is missing; drop it.
   [ "${#missing[@]}" -eq 1 ] && [ -z "${missing[0]}" ] && missing=()
@@ -928,9 +932,10 @@ PY
                       (($r.failure // "") | capture("(^|; )(?<d>[A-Za-z0-9_./-]+) constraint gate")? | .d + "-constraints")]) as $c
            | {type: "verdict", rowId: $m.rowId, verdict: "wrong",
               why: ("auto [\($m.kind // "-")/\($m.route.model // ($r.models[0] // "-"))]: "
-                    + ([if ($r.missing|length) > 0 then "expect missing: \($r.missing|join(", "))" else empty end,
+                    + ([if (($r.failure // "") | startswith("capped:")) then $r.failure else empty end,
+                        if ($r.missing|length) > 0 then "expect missing: \($r.missing|join(", "))" else empty end,
                         if $gone then "GONE: child ended with no result (exit \($r.exit))" else empty end,
-                        ($r.failure // empty)] | join("; "))),
+                        (($r.failure // empty) | select(startswith("capped:") | not))] | join("; "))),
               checks: $c, kind: $m.kind, model: ($m.route.model // $r.models[0]), ts: $ts, auto: true}') \
          || ! append_outcome "$line"; then
         printf 'farm: could not record the automatic verdict of row %s in %s\n' "$(printf '%s' "$meta" | jq -r '.rowId')" "$OUTCOMES" >&2

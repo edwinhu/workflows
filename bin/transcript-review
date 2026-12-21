@@ -323,10 +323,17 @@ def is_test_runner_output(tool_name: str, txt: str) -> bool:
     return False
 
 
+CAPPED_RE = re.compile(r"(?:^|; |: )capped: (tokens|requests)\b", re.IGNORECASE)
+
+
 def classify_farm_failure_kind(text: str, fallback_norm: bool = False) -> str:
     """Map a farm failure or verdict `why` string to a concise failure kind."""
     s = AUTO_WHY_PREFIX_RE.sub("", text).strip()
     low = s.lower()
+    # The watchdog's kill comes first: an orphaned job or a missing expect is what it left behind.
+    mc = CAPPED_RE.search(s)
+    if mc:
+        return f"capped ({mc.group(1).lower()})"
     if low.startswith("cross-provider:") or "cross-provider:" in low:
         return "cross-provider"
     if "dev constraint gate failed" in low or low.startswith("dev-gate:"):
@@ -676,6 +683,10 @@ def scan_farm_outcomes(
                 label = str(d.get("label") or "").strip()
                 ok_val = d.get("ok") if isinstance(d.get("ok"), bool) else None
                 proj = Path(cwd).name if cwd else "farm-outcomes"
+                capped = str(d.get("capped") or "").strip()
+                # A row written before farm.sh named the cap in `failure` carries it only here.
+                if capped and not CAPPED_RE.search(failure):
+                    failure = f"capped: {capped}" + (f"; {failure}" if failure else "")
                 rows[rid] = (ln, proj, label, ok_val, failure)
                 if label:
                     label_latest_rid[label] = rid
@@ -690,7 +701,7 @@ def scan_farm_outcomes(
                 if verdict == "wrong" and why:
                     rinfo = rows.get(rid)
                     if rinfo and rinfo[2]:
-                        kind = classify_farm_failure_kind(why)
+                        kind = classify_farm_failure_kind(rinfo[4] if CAPPED_RE.search(rinfo[4]) else why)
                         if kind != "fail" and rinfo[2] not in label_failure_kinds:
                             label_failure_kinds[rinfo[2]] = kind
 
@@ -711,6 +722,8 @@ def scan_farm_outcomes(
             proj = rinfo[1] if rinfo else "farm-outcomes"
             label = rinfo[2] if rinfo else ""
             text = why or (rinfo[4] if rinfo and rinfo[4] else "verdict wrong")
+            if rinfo and CAPPED_RE.search(rinfo[4]) and not CAPPED_RE.search(text):
+                text = f"{rinfo[4]}; {text}"
         elif rinfo is not None and rinfo[3] is False:
             ln, proj, label, _, failure = rinfo
             text = failure if failure else f"row failed ({label or 'unknown'})"

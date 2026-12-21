@@ -102,6 +102,16 @@ describe("caps", () => {
     expect(row.capped).toBe('tokens')
   })
 
+  test('caps: a capped row\'s failure names the cap first, so the orphan and the missing expect read as its consequences', () => {
+    const { r, rows, results } = rig({ FARM_MAX_TURNS: '250', FARM_TASK_BUDGET: '300' })
+    const res = results.find((x) => x && x.label === 't1')
+    expect(res, r.stdout).toBeDefined()
+    expect(res.failure, JSON.stringify(res)).toMatch(/^capped: tokens W=\d+\/300\b/)
+    const row = rows.find((x) => x.label === 't1')
+    expect(row, JSON.stringify(rows)).toBeDefined()
+    expect(row.failure).toMatch(/^capped: tokens W=\d+\/300\b/)
+  })
+
   test('caps: an uncapped row carries capped null in its JSON and outcomes row', () => {
     const { r, rows, results } = rig({ FARM_MAX_TURNS: '250', FARM_TASK_BUDGET: '4000000', STUB_FINISH: '1' })
     expect(r.stderr).toMatch(/DONE t1 ok\b/)

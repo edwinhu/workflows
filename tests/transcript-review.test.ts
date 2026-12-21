@@ -736,3 +736,62 @@ test('clusters user permission denials as user_denied with tool name, not tool_e
 })
 
 
+
+test('a row the watchdog capped clusters as capped (tokens), whatever its failure text or auto verdict blames', () => {
+  const dir = mkTmp('trv-capped-')
+  const root = join(dir, 'projects')
+  mkdirSync(root, { recursive: true })
+
+  const outcomesPath = join(dir, 'farm-outcomes.jsonl')
+  writeJsonl(outcomesPath, [
+    // Written before farm.sh named the cap in `failure`: only the capped field says why it died.
+    {
+      type: 'row',
+      rowId: '20261128T190000Z-300-cap00001-0',
+      ts: T_IN_1,
+      cwd: '/home/eh/projects/workflows',
+      label: 'capped-bg',
+      ok: false,
+      capped: 'tokens',
+      tokensW: 8614383,
+      failure: 'ended with background job running: node scratch/server.mjs',
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190000Z-300-cap00001-0',
+      verdict: 'wrong',
+      why: 'auto [script/stub]: ended with background job running: node scratch/server.mjs',
+      ts: T_IN_1,
+      auto: true,
+    },
+    // Capped with no failure text: the auto verdict blames only the missing expect.
+    {
+      type: 'row',
+      rowId: '20261128T190100Z-301-cap00002-0',
+      ts: T_IN_1,
+      cwd: '/home/eh/projects/workflows',
+      label: 'capped-missing',
+      ok: false,
+      capped: 'tokens',
+      tokensW: 4000123,
+    },
+    {
+      type: 'verdict',
+      rowId: '20261128T190100Z-301-cap00002-0',
+      verdict: 'wrong',
+      why: 'auto [script/stub]: expect missing: /tmp/x.md',
+      ts: T_IN_1,
+      auto: true,
+    },
+  ])
+
+  const outPath = join(dir, 'report.md')
+  const res = runReview(['--root', root, '--since', SINCE, '--until', UNTIL, '--outcomes', outcomesPath, '--out', outPath])
+  expect(res.status, res.stderr).toBe(0)
+  const report = readFileSync(outPath, 'utf8')
+  expect(report).toContain('farm wrong — capped (tokens)')
+  expect(report).not.toContain('farm wrong — background job')
+  expect(report).not.toContain('farm wrong — expect missing')
+  expect(res.stdout).toContain('2x')
+  expect(res.stdout).toContain('capped (tokens)')
+})
