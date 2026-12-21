@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -228,6 +228,20 @@ async function openViewer(opts: FakeInitOptions = {}): Promise<Page> {
   return page;
 }
 
+let savedTmpdir: string | undefined;
+
+function findChromeExecutable(): string {
+  const candidates = [
+    process.env.CHROME_BIN,
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ];
+  for (const c of candidates) if (c && existsSync(c)) return c;
+  throw new Error("no Chrome/Chromium executable found; set CHROME_BIN");
+}
+
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "audit-viewer-page-"));
   const findingsPath = join(tmpDir, "findings.json");
@@ -287,13 +301,21 @@ beforeAll(async () => {
   ], { timeout: 60_000 });
   expect(setDocsRes.exitCode).toBe(0);
 
-  const chromeTmpDir = join(tmpDir, "chrome-tmp");
+  const chromeTmpDir = join(tmpDir, "c");
   mkdirSync(chromeTmpDir, { recursive: true });
-  browser = await chromium.launch({
-    executablePath: "/usr/bin/chromium",
-    headless: true,
-    env: { ...process.env, TMPDIR: chromeTmpDir },
-  });
+  // Playwright makes its profile and artifacts dirs under os.tmpdir() of this process, so point it at tmpDir.
+  savedTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = chromeTmpDir;
+  try {
+    browser = await chromium.launch({
+      executablePath: findChromeExecutable(),
+      headless: true,
+      env: { ...process.env, TMPDIR: chromeTmpDir },
+    });
+  } finally {
+    if (savedTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = savedTmpdir;
+  }
 }, 30_000);
 
 afterAll(async () => {
