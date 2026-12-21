@@ -71,7 +71,7 @@ bug generator, and the tiebreak rule is the bug.
 | governance opt-in | `.claude-workflows.json`, repo root, **committed** | the user |
 | plan approval | the `ExitPlanMode` call in the session transcript — no file | the harness; `skills/work/scripts/plan-approved.py` reads it |
 | run binding | the `work:dispatch` spec hash, over the block's canonical JSON, so prose edits never move it | derived by `work-dispatch.sh --spec-hash`; never stored as an authority |
-| run record | `.work/<run-id>/`: `args.json`, `result.json` (earlier rounds `result-round<N>.json`), `run.log`, `plan-<hash12>.md` (the archived plan) | `work-dispatch.sh` |
+| run record | `.work/<run-id>/`: `args.json`, `result.json` (earlier rounds `result-round<N>.json`), `run.log`, `plan-<hash12>.md`, `tree/` (DESIGN-run-tree) | `work-dispatch.sh` |
 | plan and cursor | `<plansDirectory>/<slug>.md`; `.planning/ACTIVE_WORKFLOW.md` | plan mode; `work-dispatch.sh` (`workflow:`), `writing_receipt.py` (`style:`) |
 | human review | tuicr's session, or the doc's comments under `--surface` — no file | `human-review-gate.sh` prints the verdict |
 | writing compatibility shim | `.planning/.state/review.json` | `skills/writing/scripts/writing_receipt.py`, derived from `work`'s approvals for `writing_section_index.py` |

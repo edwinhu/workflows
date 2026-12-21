@@ -7,7 +7,8 @@
 // It answers the two prompts a work round sends:
 //   AGENTS  "Call the Workflow tool with scriptPath <wrapper>" — runs farm.sh's generated wrapper
 //           through work-stage.mjs's loader, with agent() answered here: implement:<id> writes the
-//           edits in STUB_EDITS ({relpath: content}, relative to the cwd) and reports them; every
+//           edits in STUB_EDITS ({relpath: content}, relative to the cwd) and STUB_APPEND ({relpath:
+//           line}, appended per call) and reports them; every
 //           other label takes workflow-harness.mjs's default reply. Emulates the harness by writing
 //           {summary, result} to tasks/<id>.output under $TMPDIR/claude-<uid>/... and emitting the
 //           Workflow tool_result + system task_notification so farm.sh extracts .result itself.
@@ -16,7 +17,7 @@
 // STUB_FAULT injects one canary failure class: tool-error (a hook error line in the reply),
 // zero-usage (tool calls at 0 tokens), kill-farm (SIGKILL the farm.sh that launched the lens row,
 // so its START never gets a DONE). No network, no model.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { load } from '../../skills/work/scripts/work-stage.mjs'
 import { replies } from '../../skills/work/scripts/workflow-harness.mjs'
@@ -49,6 +50,8 @@ if (wf) {
     },
   })
   const edits = JSON.parse(process.env.STUB_EDITS || '{}')
+  // STUB_APPEND {relpath: line}: one line appended per implementer call, so a test can need two rounds.
+  const appends = JSON.parse(process.env.STUB_APPEND || '{}')
   const fallback = replies()
   const agent = async (_p, opts) => {
     toolUse('Agent', { description: opts.label })
@@ -57,7 +60,8 @@ if (wf) {
         mkdirSync(dirname(resolve(p)), { recursive: true })
         writeFileSync(resolve(p), body)
       }
-      return { id: opts.label.slice('implement:'.length), done: true, changedFiles: Object.keys(edits), evidence: 'stub implementer wrote the edit' }
+      for (const [p, line] of Object.entries(appends)) appendFileSync(resolve(p), `${line}\n`)
+      return { id: opts.label.slice('implement:'.length), done: true, changedFiles: [...Object.keys(edits), ...Object.keys(appends)], evidence: 'stub implementer wrote the edit' }
     }
     return fallback(opts.label, _p, opts)
   }

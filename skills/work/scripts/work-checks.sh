@@ -140,7 +140,11 @@ def baseline_env():
     # The run's baseline tree for any rule command, wrapper or not; rule-check.ts reads it when --since is absent.
     # The round's pair (work-redispatch.sh stamps it) lets scope-check.sh exempt an edit made between rounds.
     keys = {'WORK_RUN_BASELINE': 'runBaseline', 'WORK_ROUND_BASELINE': 'roundBaseline', 'WORK_PRIOR_ROUND_END': 'priorRoundEnd'}
-    return {var: str(args[k]) for var, k in keys.items() if args.get(k) and re.fullmatch(r'[0-9a-f]{40,64}', str(args[k]))}
+    env = {var: str(args[k]) for var, k in keys.items() if args.get(k) and re.fullmatch(r'[0-9a-f]{40,64}', str(args[k]))}
+    # A round isolated in the run tree (run-tree.py): scope-check.sh judges its paths against the plan's own projectDir.
+    if isinstance(args.get('isolatedFrom'), str) and args['isolatedFrom']:
+        env['WORK_ISOLATED_FROM'] = args['isolatedFrom']
+    return env
 
 def run_rules(cmd):
     cmd = since_cmd(cmd)

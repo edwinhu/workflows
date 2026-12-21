@@ -43,6 +43,16 @@ die() { printf 'work-round: %s\n' "$*" >&2; emit "DONE work-round fail $(enc "$*
 RAW="$RUN/raw.json" CHECKS="$RUN/checks.json" ROWS="$RUN/rows.json" LENS="$RUN/lens.json"
 rm -f -- "$RAW" "$CHECKS" "$ROWS" "$LENS"
 
+# A shared dirty projectDir runs the round in RUN/tree (run-tree.py; docs/DESIGN-run-tree.md): every stage
+# below then sees the tree, through a temp copy of ARGS pointed at it; work-result.sh lands a PASS's diff.
+RUN_ARGS=$ARGS
+iso=$(python3 "$HERE/run-tree.py" prepare "$ARGS" "$RUN") || die "run-tree.py could not prepare the run tree"
+if [ -n "$iso" ]; then
+  CWD=${iso%%$'\t'*}; ARGS=${iso#*$'\t'}
+  trap 'rm -f -- "$ARGS"' EXIT
+  echo "work-round: isolated in $CWD"
+fi
+
 step "1/5 agents (farm.sh --workflow)"
 # JEV_EDIT_MOD=1: the implementers are headless farm children, which the per-edit Jev mod (hooks/jev/)
 # skips unless asked; they are the ones its feedback is for. The lens row below stays without it.
@@ -70,6 +80,6 @@ bash "$FARM" --provider "${lprov:-$HOST}" --tasks "$ROWS" --cwd "$CWD" \
 
 step "5/5 gate (work-stage.mjs assemble)"
 bun "$HERE/work-stage.mjs" assemble --args "$ARGS" --raw "$RAW" --checks "$CHECKS" --lens "$LENS" \
-  --out "$RESULT" || die "assemble failed; no result written"
+  --out "$RESULT" --stamp-args "$RUN_ARGS" || die "assemble failed; no result written"
 emit "DONE work-round ok"
 echo "work-round: result -> $RESULT"

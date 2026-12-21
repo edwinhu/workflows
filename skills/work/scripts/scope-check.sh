@@ -11,6 +11,8 @@
 # both readable trees, a path changed between them and not changed since is exempt: an edit made between rounds,
 # not by this round's tasks. stray = changed(run baseline->now) - [changed(prior end->round baseline) - changed(round
 # baseline->now)]. Either absent or unreadable, nothing is exempt.
+# With $WORK_ISOLATED_FROM (work-checks.sh exports args.isolatedFrom: the round runs in the run tree), each path is
+# judged as that directory's, where the plan's writablePaths are rooted.
 # Exit 0 = every changed path is declared. 1 = stray path(s), each named. 2 = plan, baseline or git unreadable.
 set -uo pipefail
 
@@ -57,6 +59,7 @@ while IFS= read -r line; do
   [ -n "$rel" ] || continue
   case "$rel" in .planning/*) continue ;; esac
   [ "$PROJ/$rel" = "$PLAN" ] && continue
+  [ -n "${WORK_ISOLATED_FROM:-}" ] && [ "$WORK_ISOLATED_FROM/$rel" = "$PLAN" ] && continue
   if [ "${line:0:1}" = "=" ]; then EXEMPT+=("$rel"); else LIST+=("$rel"); fi
 done <<< "$CHANGED"
 N=$(( ${#LIST[@]} + ${#EXEMPT[@]} ))
@@ -66,9 +69,10 @@ if [ "${#EXEMPT[@]}" -gt 0 ]; then
 fi
 if [ "${#LIST[@]}" -gt 0 ]; then
   # one process decides every path: work-dispatch.sh --stray prints the paths no task covers or scaffolds
-  OUT="$(printf '%s\0' "${LIST[@]/#/$PROJ/}" | bash "$HERE/work-dispatch.sh" --stray "$PLAN")"; c=$?
+  ROOT=${WORK_ISOLATED_FROM:-$PROJ}
+  OUT="$(printf '%s\0' "${LIST[@]/#/$ROOT/}" | bash "$HERE/work-dispatch.sh" --stray "$PLAN")"; c=$?
   [ "$c" -eq 2 ] && { echo "scope-check: $PLAN has no readable work:dispatch block or no writablePaths — scope is undecidable" >&2; exit 2; }
-  while IFS= read -r abs; do [ -n "$abs" ] && STRAY+=("${abs#"$PROJ"/}"); done <<< "$OUT"
+  while IFS= read -r abs; do [ -n "$abs" ] && STRAY+=("${abs#"$ROOT"/}"); done <<< "$OUT"
 fi
 
 if [ "$N" -eq 0 ]; then

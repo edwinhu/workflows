@@ -16,7 +16,8 @@
 # `farm-extract` via farm.sh extracting .result from tasks/<id>.output) and its source artifact still
 # matches by sha256 and contents; claimed non-zero failures still re-run so probe-side flakes are
 # refused rather than trusted. Any absence or mismatch falls back to re-running every declared check
-# in projectDir. Exit code -1 (unreported probe sentinel) is skipped as a FAIL, not refused.
+# in projectDir (in the run tree, for a round run-tree.py isolated). Exit code -1 (unreported probe sentinel)
+# is skipped as a FAIL, not refused. A PASS from the run tree lands its diff in projectDir before exit 0.
 set -euo pipefail
 
 # key -> required JSON type. Must stay identical to the gate return at the tail of
@@ -154,6 +155,19 @@ CWD=$(jq -r '.projectDir // empty' -- "$ARGS")
 [ -n "$CWD" ] || die "$ARGS declares no projectDir — the cwd a check must be re-run from is unknown"
 [ -d "$CWD" ] || die "projectDir is not a directory: $CWD"
 
+# A round isolated in the run tree (run-tree.py) is adjudicated there, with the commands as it ran them:
+# projectDir is a shared tree whose other sessions' edits the round was kept away from.
+ADJ_ARGS=$ARGS
+if [ -e "$(dirname -- "$FILE")/tree/.git" ]; then
+  iso=$(python3 "$(dirname "${BASH_SOURCE[0]}")/run-tree.py" prepare "$ARGS" "$(dirname -- "$FILE")") \
+    || die "REFUSED — run-tree.py cannot re-point the adjudication at the run tree"
+  if [ -n "$iso" ]; then
+    CWD=${iso%%$'\t'*}; ADJ_ARGS=${iso#*$'\t'}
+    trap 'rm -f -- "$ADJ_ARGS"' EXIT
+    WORK_ISOLATED_FROM=$(jq -r '.isolatedFrom' -- "$ADJ_ARGS"); export WORK_ISOLATED_FROM
+  fi
+fi
+
 # A malformed declaration would make the jq below emit nothing, and an empty loop is a silent skip.
 jq -e '
   (.mechanicalChecks // []) as $m
@@ -165,7 +179,7 @@ jq -e '
 
 # work-checks.sh ran each check with WORK_RUN_BASELINE = args.runBaseline; a run-scoped leg re-run
 # without it scans the whole tree (scratch/, .work/) and disagrees with the claim.
-RUN_BASELINE=$(jq -r '.runBaseline // empty' -- "$ARGS")
+RUN_BASELINE=$(jq -r '.runBaseline // empty' -- "$ADJ_ARGS")
 if [[ "$RUN_BASELINE" =~ ^[0-9a-f]{40,64}$ ]]; then export WORK_RUN_BASELINE="$RUN_BASELINE"; else unset WORK_RUN_BASELINE; fi
 
 # Provenance check: skip shell re-runs only when args.json.resultProvenance cryptographically ties
@@ -176,7 +190,7 @@ PROV_KIND=""
 TRUST_SKIPPED=0
 TRUST_RERAN=0
 if [ "$MECH_COUNT" -gt 0 ]; then
-  PROV_STATUS=$(python3 - "$FILE" "$ARGS" "$UNWRAPPED" <<'PY'
+  PROV_STATUS=$(python3 - "$FILE" "$ADJ_ARGS" "$UNWRAPPED" <<'PY'
 import hashlib, json, os, sys
 
 file_path, args_path, unwrapped = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -370,7 +384,7 @@ while IFS=' ' read -r name64 cmd64; do
     } >&2
     exit 2
   fi
-done < <(jq -r '(.mechanicalChecks // [])[] | "\(.name | @base64) \(.cmd | @base64)"' -- "$ARGS")
+done < <(jq -r '(.mechanicalChecks // [])[] | "\(.name | @base64) \(.cmd | @base64)"' -- "$ADJ_ARGS")
 
 if [ "$TRUST_PROVENANCE" = 1 ]; then
   printf 'work-result.sh: mechanical checks trusted via %s provenance (skipped %s passing re-run(s), re-ran %s claimed failure(s))\n' \
@@ -409,3 +423,9 @@ fi
 
 # The verdict, carried by the exit code rather than left in a field a caller has to read.
 [ "$OVERALL" = true ] || exit 1
+
+# An adjudicated PASS from the run tree is not done until its diff is in projectDir.
+if [ "$ADJ_ARGS" != "$ARGS" ]; then
+  python3 "$(dirname "${BASH_SOURCE[0]}")/run-tree.py" land "$ARGS" "$(dirname -- "$FILE")" "$FILE" || {
+    echo "verdict: FAIL — the round passed in the run tree, but its diff did not land in projectDir (route: plan)"; exit 1; }
+fi

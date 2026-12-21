@@ -223,8 +223,11 @@ async function main() {
     const outText = JSON.stringify(result, null, 2) + '\n'
     const sha256 = buf => createHash('sha256').update(buf).digest('hex')
     const outReal = join(realpathSync(dirname(f.out)), basename(f.out))
+    // --stamp-args: the run's own args.json when the round ran on a temp copy (run-tree.py), so the stamp
+    // lands where work-result.sh reads it.
+    const stampPath = f['stamp-args'] || f.args
     const updatedArgs = {
-      ...args,
+      ...(stampPath === f.args ? args : readJson(stampPath)),
       resultProvenance: {
         kind: 'work-checks',
         outFile: outReal,
@@ -234,9 +237,9 @@ async function main() {
         assembledAt: new Date().toISOString(),
       },
     }
-    const argsTmp = `${f.args}.tmp.${process.pid}`
+    const argsTmp = `${stampPath}.tmp.${process.pid}`
     writeFileSync(argsTmp, JSON.stringify(updatedArgs, null, 2) + '\n')
-    renameSync(argsTmp, f.args)
+    renameSync(argsTmp, stampPath)
     // tmp + rename: the loop polls f.out with `-s`, so a truncate-then-write is a half-written verdict
     writeFileSync(f.out + '.tmp', outText)
     renameSync(f.out + '.tmp', f.out)
